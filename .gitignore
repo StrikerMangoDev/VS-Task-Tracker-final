@@ -1,0 +1,16 @@
+node_modules/
+.next/
+out/
+build/
+coverage/
+.vercel/
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts
+.env*
+!.env.example
+prisma/*.db
+prisma/*.db-*
+prisma/*.sqlite*
+public/uploads/
+scripts/update-user-ids-to-mtt.js

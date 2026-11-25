@@ -1,0 +1,8049 @@
+'use client';
+
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '@/components/ui/dialog';
+import { KpiCard } from '@/components/dashboard/KpiCard';
+import { format, startOfMonth, endOfMonth, addDays } from 'date-fns';
+import { Eye, Pencil, Calendar, LayoutDashboard, FileText, CheckCircle2, AlertCircle, PlusCircle, Target, Users, Play, CheckCircle, Pause, Trash2, Clock, Filter, History, ChevronDown, Check, Search, X, AlertTriangle, ClipboardList } from 'lucide-react';
+import { cn, adjustDueDateTime } from '@/lib/utils';
+import { useTheme } from '@/lib/theme';
+import { TaskHistoryDialog } from '@/components/TaskHistoryDialog';
+import { TaskBlockersSection, parseBlockersFromDesc } from '@/components/TaskBlockersSection';
+import { TaskKeyPointsEditor, TaskChecklistInteractiveView, parseChecklistFromDesc, encodeChecklistIntoDesc, TaskChecklistItem } from '@/components/TaskChecklistSection';
+
+function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, currentUserId, isSales = false, isSEO = false, departmentName = '', onEditTask, onDeleteTask, onHistoryTask }: any) {
+  // Only the assigned user can start/pause/complete or fill achievements/remarks
+  const isAssignedToCurrentUser = Boolean(
+    currentUserId && (task.assignedToId === currentUserId || task.assignedTo?.id === currentUserId)
+  );
+  const effectiveReadOnly = isReadOnly || !isAssignedToCurrentUser;
+
+  const isSEODepartment = isSEO || (modules || []).some((m: any) => (m.name || '').toLowerCase().includes('seo')) || (task.title || '').toLowerCase().includes('seo') || (task.description || '').toLowerCase().includes('seo');
+  const isEcommerceDepartment = (modules || []).some((m: any) => (m.name || '').toLowerCase().includes('commerce')) || (task.title || '').toLowerCase().includes('commerce') || (task.description || '').toLowerCase().includes('commerce');
+  const isSocialDept = isSales ? false : ((departmentName || '').toLowerCase().includes('social') || (modules || []).some((m: any) => (m.name || '').toLowerCase().includes('social')) || (task.description || '').toLowerCase().includes('social'));
+  const isStandardTaskDepartment = !isSocialDept && !isSales;
+
+  const get7PMCutoff = (startedAt: Date) => {
+    const cutoff = new Date(startedAt);
+    if (startedAt.getHours() >= 19) cutoff.setDate(cutoff.getDate() + 1);
+    cutoff.setHours(19, 0, 0, 0);
+    return cutoff;
+  };
+
+  const [currentStatus, setCurrentStatus] = useState(task.status);
+  const [currentStartedAt, setCurrentStartedAt] = useState(task.startedAt);
+  const [currentTimeSpent, setCurrentTimeSpent] = useState(task.timeSpent || 0);
+  const hasAutoPausedRef = React.useRef(false);
+
+  React.useEffect(() => {
+    setCurrentStatus(task.status);
+    setCurrentStartedAt(task.startedAt);
+    setCurrentTimeSpent(task.timeSpent || 0);
+  }, [task.status, task.startedAt, task.timeSpent]);
+
+  const [elapsed, setElapsed] = useState(() => {
+    if (task.status === 'IN_PROGRESS' && task.startedAt) {
+      const started = new Date(task.startedAt);
+      const cutoff = get7PMCutoff(started);
+      const effectiveEnd = new Date() > cutoff ? cutoff : new Date();
+      return (task.timeSpent || 0) + Math.max(0, Math.floor((effectiveEnd.getTime() - started.getTime()) / 1000));
+    }
+    return task.timeSpent || 0;
+  });
+
+  React.useEffect(() => {
+    if (currentStatus !== 'IN_PROGRESS') {
+      setElapsed(currentTimeSpent || 0);
+    }
+  }, [currentStatus, currentTimeSpent]);
+
+  const [isUpdating, setIsUpdating] = useState(false);
+  const [remark, setRemark] = useState(task.completionRemark || '');
+
+  const parseTaskDescription = (desc: string) => {
+    const moduleMatch = desc?.match(/MODULE:([^\s|]+)/);
+    const channelMatch = desc?.match(/CHANNEL:([^\s|]+)/);
+    const targetMatch = desc?.match(/TARGET:(\d+)/);
+    const achievedMatch = desc?.match(/ACHIEVED:(\d+)/);
+    const callAchievedMatch = desc?.match(/ACHIEVED_CALL:(\d+)/);
+    const amountAchievedMatch = desc?.match(/ACHIEVED_AMOUNT:(\d+)/);
+
+    const shortTargetMatch = desc?.match(/SHORT_TARGET:(\d+)/);
+    const longTargetMatch = desc?.match(/LONG_TARGET:(\d+)/);
+    const postTargetMatch = desc?.match(/POST_TARGET:(\d+)/);
+    const carouselTargetMatch = desc?.match(/CAROUSEL_TARGET:(\d+)/);
+    const bannerTargetMatch = desc?.match(/BANNER_TARGET:(\d+)/);
+    const thumbnailTargetMatch = desc?.match(/THUMBNAIL_TARGET:(\d+)/);
+
+    const shortAchievedMatch = desc?.match(/SHORT_ACHIEVED:(\d+)/);
+    const longAchievedMatch = desc?.match(/LONG_ACHIEVED:(\d+)/);
+    const postAchievedMatch = desc?.match(/POST_ACHIEVED:(\d+)/);
+    const carouselAchievedMatch = desc?.match(/CAROUSEL_ACHIEVED:(\d+)/);
+    const bannerAchievedMatch = desc?.match(/BANNER_ACHIEVED:(\d+)/);
+    const thumbnailAchievedMatch = desc?.match(/THUMBNAIL_ACHIEVED:(\d+)/);
+
+    const isSavedMatch = desc?.includes('IS_ACHIEVED_SAVED:true');
+
+    const descMatch = desc?.match(/DESC:([^|]+)/) || desc?.match(/DESCRIPTION:([^|]+)/);
+    const description = descMatch ? descMatch[1].trim() : '';
+
+    const bannerTargetVal = bannerTargetMatch ? bannerTargetMatch[1] : '';
+    const thumbTargetVal = thumbnailTargetMatch ? thumbnailTargetMatch[1] : '';
+    const bannerAchievedVal = bannerAchievedMatch ? bannerAchievedMatch[1] : '';
+    const thumbAchievedVal = thumbnailAchievedMatch ? thumbnailAchievedMatch[1] : '';
+
+    return {
+      moduleId: moduleMatch ? moduleMatch[1] : null,
+      channelId: channelMatch ? channelMatch[1] : null,
+      target: targetMatch ? targetMatch[1] : null,
+      description,
+      achieved: achievedMatch ? achievedMatch[1] : (callAchievedMatch ? callAchievedMatch[1] : ''),
+      callAchieved: callAchievedMatch ? callAchievedMatch[1] : '',
+      amountAchieved: amountAchievedMatch ? amountAchievedMatch[1] : '',
+      shortTarget: shortTargetMatch ? shortTargetMatch[1] : '',
+      longTarget: longTargetMatch ? longTargetMatch[1] : '',
+      postTarget: postTargetMatch ? postTargetMatch[1] : '',
+      carouselTarget: carouselTargetMatch ? carouselTargetMatch[1] : '',
+      bannerTarget: bannerTargetVal,
+      thumbnailTarget: thumbTargetVal,
+      shortAchieved: shortAchievedMatch ? shortAchievedMatch[1] : '',
+      longAchieved: longAchievedMatch ? longAchievedMatch[1] : '',
+      postAchieved: postAchievedMatch ? postAchievedMatch[1] : '',
+      carouselAchieved: carouselAchievedMatch ? carouselAchievedMatch[1] : '',
+      bannerAchieved: bannerAchievedVal,
+      thumbnailAchieved: thumbAchievedVal,
+      isSaved: isSavedMatch || !!achievedMatch || !!callAchievedMatch || !!amountAchievedMatch || !!shortAchievedMatch || !!longAchievedMatch || !!postAchievedMatch || !!carouselAchievedMatch || !!bannerAchievedMatch || !!thumbnailAchievedMatch,
+    };
+  };
+
+  const details = parseTaskDescription(task.description || '');
+
+  const [achievedVal, setAchievedVal] = useState(details.achieved || '');
+  const [callAchieved, setCallAchieved] = useState(details.callAchieved || '');
+  const [amountAchieved, setAmountAchieved] = useState(details.amountAchieved || '');
+  const [shortAchieved, setShortAchieved] = useState(details.shortAchieved || '');
+  const [longAchieved, setLongAchieved] = useState(details.longAchieved || '');
+  const [postAchieved, setPostAchieved] = useState(details.postAchieved || '');
+  const [carouselAchieved, setCarouselAchieved] = useState(details.carouselAchieved || '');
+  const [bannerAchieved, setBannerAchieved] = useState(details.bannerAchieved || '');
+  const [thumbnailAchieved, setThumbnailAchieved] = useState(details.thumbnailAchieved || '');
+  const [isAchievedSaved, setIsAchievedSaved] = useState(details.isSaved);
+  const [isSavingAchieved, setIsSavingAchieved] = useState(false);
+
+  React.useEffect(() => {
+    setAchievedVal(details.achieved || '');
+    setCallAchieved(details.callAchieved || '');
+    setAmountAchieved(details.amountAchieved || '');
+    setShortAchieved(details.shortAchieved || '');
+    setLongAchieved(details.longAchieved || '');
+    setPostAchieved(details.postAchieved || '');
+    setCarouselAchieved(details.carouselAchieved || '');
+    setBannerAchieved(details.bannerAchieved || '');
+    setThumbnailAchieved(details.thumbnailAchieved || '');
+    setIsAchievedSaved(details.isSaved);
+    if (task.completionRemark !== undefined) {
+      setRemark(task.completionRemark || '');
+    }
+  }, [task.description, task.completionRemark]);
+
+  const handleAction = async (action: 'START' | 'COMPLETE' | 'PAUSE') => {
+    if (effectiveReadOnly) return;
+    setIsUpdating(true);
+    try {
+      const res = await fetch(`/api/tasks/${task.id}/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, remark })
+      });
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.error || 'Failed to update task');
+      }
+      const data = await res.json();
+      const updatedTask = data.task || {
+        ...task,
+        status: action === 'START' ? 'IN_PROGRESS' : action === 'PAUSE' ? 'PAUSED' : 'COMPLETED',
+        completedAt: action === 'COMPLETE' ? new Date().toISOString() : task.completedAt,
+        startedAt: action === 'START' ? new Date().toISOString() : null
+      };
+
+      setCurrentStatus(updatedTask.status);
+      setCurrentStartedAt(updatedTask.startedAt);
+      if (updatedTask.timeSpent !== undefined) {
+        setCurrentTimeSpent(updatedTask.timeSpent);
+        setElapsed(updatedTask.timeSpent);
+      }
+      if (onStatusChange) {
+        onStatusChange(updatedTask);
+      }
+    } catch (err: any) {
+      console.error('Task action error:', err);
+      if (!effectiveReadOnly) {
+        alert(err.message || 'Action failed');
+      }
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
+  React.useEffect(() => {
+    let interval: NodeJS.Timeout;
+    if (currentStatus === 'IN_PROGRESS' && currentStartedAt) {
+      const started = new Date(currentStartedAt);
+      const cutoff = get7PMCutoff(started);
+
+      const updateElapsed = () => {
+        const now = new Date();
+        if (now >= cutoff) {
+          // Time reached 7:00 PM! Auto stop / pause
+          const cappedDiff = Math.max(0, Math.floor((cutoff.getTime() - started.getTime()) / 1000));
+          setElapsed((currentTimeSpent || 0) + cappedDiff);
+          if (!effectiveReadOnly && !hasAutoPausedRef.current) {
+            hasAutoPausedRef.current = true;
+            handleAction('PAUSE');
+          }
+          return;
+        }
+        const diff = Math.floor((now.getTime() - started.getTime()) / 1000);
+        setElapsed((currentTimeSpent || 0) + diff);
+      };
+
+      updateElapsed();
+      interval = setInterval(updateElapsed, 1000);
+    } else {
+      setElapsed(currentTimeSpent || 0);
+    }
+    return () => clearInterval(interval);
+  }, [currentStatus, currentStartedAt, currentTimeSpent, effectiveReadOnly]);
+
+  const formatTime = (totalSeconds: number) => {
+    const h = Math.floor(totalSeconds / 3600);
+    const m = Math.floor((totalSeconds % 3600) / 60);
+    const s = totalSeconds % 60;
+    return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  };
+
+  const getChannelName = (moduleId: string | null, channelId: string | null) => {
+    if (!channelId || channelId === 'NONE') return null;
+    const mod = modules?.find((m: any) => m.id === moduleId);
+    if (!mod || !mod.channels) return channelId; // fallback to ID
+    const ch = mod.channels.find((c: any) => c.id === channelId);
+    return ch ? ch.name : channelId;
+  };
+
+  const resolvedChannelName = getChannelName(details.moduleId, details.channelId);
+
+  const isNonCoreTask = (() => {
+    if (isStandardTaskDepartment || isSEODepartment || isEcommerceDepartment) return true;
+    const mod = modules?.find((m: any) => m.id === details.moduleId || m.id === task.moduleId);
+    if (mod) {
+      const name = mod.name.toLowerCase();
+      if (name.includes('brand') || name.includes('podcast') || name.includes('additional') || name.includes('seo') || name.includes('commerce')) return true;
+    }
+    const descLower = (task.description || '').toLowerCase();
+    if (descLower.includes('brand') || descLower.includes('podcast') || descLower.includes('additional') || descLower.includes('seo') || descLower.includes('commerce')) return true;
+    const titleLower = (task.title || '').toLowerCase();
+    if (titleLower.includes('brand') || titleLower.includes('podcast') || titleLower.includes('additional') || titleLower.includes('seo') || titleLower.includes('commerce')) return true;
+    return false;
+  })();
+
+  const isFutureTask = (() => {
+    if (isNonCoreTask) return false;
+    if (!task.dueDate) return false;
+    const taskDueDate = new Date(task.dueDate);
+    const todayEnd = new Date();
+    todayEnd.setHours(23, 59, 59, 999);
+    return taskDueDate > todayEnd;
+  })();
+
+  const handleSaveAchieved = async () => {
+    if (effectiveReadOnly) return;
+    const hasAny = achievedVal || callAchieved || amountAchieved || shortAchieved || longAchieved || postAchieved || carouselAchieved || bannerAchieved || thumbnailAchieved;
+    if (!hasAny && !remark?.trim()) return;
+    setIsSavingAchieved(true);
+    try {
+      const res = await fetch(`/api/tasks/${task.id}/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'SAVE_ACHIEVED',
+          achieved: achievedVal || callAchieved,
+          callAchieved: achievedVal || callAchieved,
+          amountAchieved,
+          shortAchieved,
+          longAchieved,
+          postAchieved,
+          carouselAchieved,
+          bannerAchieved,
+          thumbnailAchieved,
+          remark
+        })
+      });
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.error || 'Failed to save achieved values');
+      }
+      setIsAchievedSaved(true);
+      onStatusChange();
+    } catch (err: any) {
+      console.error('Save achieved error:', err);
+      if (!effectiveReadOnly) {
+        alert(err.message || 'Failed to save achieved values');
+      }
+    } finally {
+      setIsSavingAchieved(false);
+    }
+  };
+
+  const isAdditionalTask = (() => {
+    if (isStandardTaskDepartment || isSEODepartment || isEcommerceDepartment) return true;
+    const mod = modules?.find((m: any) => m.id === details.moduleId);
+    if (mod && (mod.name.toLowerCase().includes('additional') || mod.name.toLowerCase().includes('seo') || mod.name.toLowerCase().includes('commerce'))) return true;
+    const descLower = (task.description || '').toLowerCase();
+    if (descLower.includes('for additional task') || descLower.includes('module:1213a191') || descLower.includes('module:969e3c58')) return true;
+    if ((task.title || '').toLowerCase().includes('additional')) return true;
+    const mIdMatch = task.description?.match(/MODULE:([^|\s]+)/);
+    if (mIdMatch && mIdMatch[1]) {
+      const found = modules?.find((m: any) => m.id === mIdMatch[1]);
+      if (found && (found.name.toLowerCase().includes('additional') || found.name.toLowerCase().includes('seo') || found.name.toLowerCase().includes('commerce'))) return true;
+    }
+    return false;
+  })();
+
+  const isCreativeSub = !isAdditionalTask && (
+    !!(details.postTarget || details.carouselTarget || details.bannerTarget || details.thumbnailTarget) ||
+    task.title?.toLowerCase().includes('graphic') ||
+    task.title?.toLowerCase().includes('creative')
+  );
+  const isVideoSub = !isAdditionalTask && !isCreativeSub && (
+    !!(details.shortTarget || details.longTarget) || 
+    (!isSales && (resolvedChannelName || task.title?.toLowerCase().includes('social') || task.title?.toLowerCase().includes('video')))
+  );
+
+  return (
+    <div className="bg-white border border-gray-200/90 rounded-3xl p-6 md:p-8 shadow-xl mb-6 w-full flex flex-col gap-6 transition-all hover:shadow-2xl">
+      {/* Top Header Row: Title, Target Badge, Channel, and Time Taken Timer */}
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-gray-100">
+        <div>
+          <div className="flex items-center gap-3 flex-wrap">
+            <h3 className="font-black text-2xl text-gray-900 tracking-tight">
+              {task.title.replace('Daily Target: ', '')}
+            </h3>
+            {details.target !== null && details.target !== undefined && (
+              parseInt(details.target, 10) > 0 ? (
+                <span className="bg-amber-100/90 text-amber-800 font-extrabold text-sm px-4 py-1.5 rounded-full border border-amber-200 shadow-sm flex items-center gap-2">
+                  <span>Target: {details.target}</span>
+                  {!isAdditionalTask && (
+                    (details.shortTarget || details.longTarget) ? (
+                      <span className="text-xs font-semibold text-amber-900/80">
+                        (Short: {details.shortTarget || 0}, Long: {details.longTarget || 0})
+                      </span>
+                    ) : (details.postTarget || details.carouselTarget || details.thumbnailTarget || details.bannerTarget) ? (
+                      <span className="text-xs font-semibold text-amber-900/80">
+                        (Post: {details.postTarget || 0}, Carousel: {details.carouselTarget || 0}, Thumbnail: {details.thumbnailTarget || 0}, Banner: {details.bannerTarget || 0})
+                      </span>
+                    ) : null
+                  )}
+                </span>
+              ) : (
+                <span className="bg-gray-100 text-gray-600 font-semibold text-xs px-3 py-1 rounded-full border border-gray-200">
+                  No numeric target
+                </span>
+              )
+            )}
+            {resolvedChannelName && (
+              <span className="bg-blue-100/90 text-blue-800 font-extrabold text-sm px-4 py-1.5 rounded-full border border-blue-200 shadow-sm">
+                Channel: {resolvedChannelName}
+              </span>
+            )}
+            {onEditTask && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onEditTask(task)}
+                className="h-8 text-xs font-semibold text-[#CC9630] border-amber-300 hover:bg-amber-50 flex items-center gap-1.5 shadow-xs"
+              >
+                <Pencil className="h-3.5 w-3.5" /> Edit Task
+              </Button>
+            )}
+            {onHistoryTask && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onHistoryTask(task)}
+                className="h-8 text-xs font-semibold text-blue-600 border-blue-200 hover:bg-blue-50 flex items-center gap-1.5 shadow-xs"
+                title="View Task History"
+              >
+                <History className="h-3.5 w-3.5" /> History
+              </Button>
+            )}
+            {onDeleteTask && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onDeleteTask(task)}
+                className="h-8 text-xs font-semibold text-red-600 border-red-200 hover:bg-red-50 flex items-center gap-1.5 shadow-xs"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Delete Task
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Live Timer Box & Status Controls */}
+        <div className="flex items-center gap-4 flex-wrap">
+          <div className="flex items-center gap-3 bg-gray-900 text-white px-5 py-2.5 rounded-2xl shadow-md border border-gray-800">
+            <span className="text-xs font-bold uppercase tracking-wider text-gray-400">Time Taken</span>
+            <span className={`font-mono text-2xl font-black tracking-widest ${currentStatus === 'IN_PROGRESS' ? 'text-amber-400 animate-pulse' : 'text-white'}`}>
+              {formatTime(elapsed)}
+            </span>
+          </div>
+
+          {(() => {
+            const desc = task.description || '';
+            const tMatch = desc.match(/TIMELINE:([^|]+)/);
+            const tType = tMatch ? tMatch[1].trim() : (task.frequency || 'DAILY');
+            const wMatch = desc.match(/WEEK_DAYS:([^|]+)/);
+            const mMatch = desc.match(/MONTH_DAY:(\d+)/);
+            let display = 'Daily';
+            if (tType === 'WEEKLY') {
+              display = wMatch ? `Weekly (${wMatch[1].trim()})` : 'Weekly';
+            } else if (tType === 'MONTHLY') {
+              display = mMatch ? `Monthly (Day ${mMatch[1]})` : 'Monthly';
+            }
+
+            if (tType === 'DAILY') {
+              const now = new Date();
+              const isSunday = now.getDay() === 0;
+              const cutoffToday = new Date();
+              cutoffToday.setHours(19, 0, 0, 0);
+              const isOverdue = !isSunday && now > cutoffToday && currentStatus !== 'COMPLETED' && currentStatus !== 'VERIFIED';
+
+              return (
+                <>
+                  <span className="px-3.5 py-2.5 rounded-2xl text-xs md:text-sm font-bold border border-emerald-200 bg-emerald-50 text-emerald-800 shadow-sm flex items-center gap-1.5">
+                    🚀 Daily: 10:00 AM (Office Start)
+                  </span>
+                  <span className="px-3.5 py-2.5 rounded-2xl text-xs md:text-sm font-bold border border-indigo-200 bg-indigo-50 text-indigo-800 shadow-sm flex items-center gap-1.5">
+                    🗓️ Daily (Mon–Sat)
+                  </span>
+                  <span className={`px-4 py-2.5 rounded-2xl text-xs md:text-sm font-extrabold border shadow-sm flex items-center gap-2 ${
+                    isSunday ? 'bg-gray-100 text-gray-700 border-gray-200' : isOverdue ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-amber-100/90 text-amber-900 border-amber-200'
+                  }`}>
+                    {isSunday ? '🏖️ Sunday Off (No Assignment)' : '📅 Due: Today, 07:00 PM (Office End)'}
+                    {isOverdue && (
+                      <span className="text-[10px] bg-rose-600 text-white font-black px-2 py-0.5 rounded-full ml-1 animate-pulse">
+                        DUE
+                      </span>
+                    )}
+                  </span>
+                </>
+              );
+            }
+
+            if (tType === 'WEEKLY') {
+              const now = new Date();
+              const todayCode = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][now.getDay()];
+              const scheduledDays = wMatch ? wMatch[1].split(',').map((s: string) => s.trim().toUpperCase()) : [];
+              const isTodayScheduled = scheduledDays.length === 0 || scheduledDays.includes(todayCode);
+              const cutoffToday = new Date();
+              cutoffToday.setHours(19, 0, 0, 0);
+              const isOverdue = isTodayScheduled && now > cutoffToday && currentStatus !== 'COMPLETED' && currentStatus !== 'VERIFIED';
+
+              return (
+                <>
+                  <span className="px-3.5 py-2.5 rounded-2xl text-xs md:text-sm font-bold border border-blue-200 bg-blue-50 text-blue-800 shadow-sm flex items-center gap-1.5">
+                    🚀 Weekly: 10:00 AM (Office Start)
+                  </span>
+                  <span className="px-3.5 py-2.5 rounded-2xl text-xs md:text-sm font-bold border border-indigo-200 bg-indigo-50 text-indigo-800 shadow-sm flex items-center gap-1.5">
+                    🗓️ {display}
+                  </span>
+                  <span className={`px-4 py-2.5 rounded-2xl text-xs md:text-sm font-extrabold border shadow-sm flex items-center gap-2 ${
+                    !isTodayScheduled ? 'bg-gray-100 text-gray-700 border-gray-200' : isOverdue ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-amber-100/90 text-amber-900 border-amber-200'
+                  }`}>
+                    {!isTodayScheduled ? '⏸️ Not Scheduled Today' : '📅 Due: Today, 07:00 PM (Office End)'}
+                    {isOverdue && (
+                      <span className="text-[10px] bg-rose-600 text-white font-black px-2 py-0.5 rounded-full ml-1 animate-pulse">
+                        DUE
+                      </span>
+                    )}
+                  </span>
+                </>
+              );
+            }
+
+            if (tType === 'MONTHLY') {
+              const now = new Date();
+              const todayDateNum = now.getDate();
+              const startMatch = desc.match(/MONTH_START_DAY:(\d+)/) || desc.match(/MONTH_DAY:(\d+)/);
+              const endMatch = desc.match(/MONTH_END_DAY:(\d+)/);
+              const startDay = startMatch ? parseInt(startMatch[1], 10) : 1;
+              const endDay = endMatch ? parseInt(endMatch[1], 10) : startDay;
+              const minDay = Math.min(startDay, endDay);
+              const maxDay = Math.max(startDay, endDay);
+              const isTodayScheduled = todayDateNum >= minDay && todayDateNum <= maxDay;
+              const cutoffToday = new Date();
+              cutoffToday.setHours(19, 0, 0, 0);
+              const isOverdue = isTodayScheduled && now > cutoffToday && currentStatus !== 'COMPLETED' && currentStatus !== 'VERIFIED';
+
+              return (
+                <>
+                  <span className="px-3.5 py-2.5 rounded-2xl text-xs md:text-sm font-bold border border-purple-200 bg-purple-50 text-purple-800 shadow-sm flex items-center gap-1.5">
+                    🚀 Monthly: 10:00 AM (Office Start)
+                  </span>
+                  <span className="px-3.5 py-2.5 rounded-2xl text-xs md:text-sm font-bold border border-indigo-200 bg-indigo-50 text-indigo-800 shadow-sm flex items-center gap-1.5">
+                    🗓️ {display}
+                  </span>
+                  <span className={`px-4 py-2.5 rounded-2xl text-xs md:text-sm font-extrabold border shadow-sm flex items-center gap-2 ${
+                    !isTodayScheduled ? 'bg-gray-100 text-gray-700 border-gray-200' : isOverdue ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-amber-100/90 text-amber-900 border-amber-200'
+                  }`}>
+                    {!isTodayScheduled ? '⏸️ Not Scheduled Today' : '📅 Due: Today, 07:00 PM (Office End)'}
+                    {isOverdue && (
+                      <span className="text-[10px] bg-rose-600 text-white font-black px-2 py-0.5 rounded-full ml-1 animate-pulse">
+                        DUE
+                      </span>
+                    )}
+                  </span>
+                </>
+              );
+            }
+
+            return (
+              <>
+                {task.startDate && (
+                  <span className="px-3.5 py-2.5 rounded-2xl text-xs md:text-sm font-bold border border-emerald-200 bg-emerald-50 text-emerald-800 shadow-sm flex items-center gap-1.5">
+                    🚀 Start: {format(new Date(task.startDate), 'dd MMM yyyy, hh:mm a')}
+                  </span>
+                )}
+                <span className="px-3.5 py-2.5 rounded-2xl text-xs md:text-sm font-bold border border-indigo-200 bg-indigo-50 text-indigo-800 shadow-sm flex items-center gap-1.5">
+                  🗓️ {display}
+                </span>
+                {task.dueDate && (
+                  <span className={`px-4 py-2.5 rounded-2xl text-xs md:text-sm font-extrabold border shadow-sm flex items-center gap-2 ${
+                    new Date(task.dueDate) < new Date() && currentStatus !== 'COMPLETED' && currentStatus !== 'VERIFIED'
+                      ? 'bg-rose-100 text-rose-800 border-rose-300'
+                      : 'bg-amber-100/90 text-amber-900 border-amber-200'
+                  }`}>
+                    📅 Due: {format(new Date(task.dueDate), 'dd MMM yyyy, hh:mm a')}
+                    {new Date(task.dueDate) < new Date() && currentStatus !== 'COMPLETED' && currentStatus !== 'VERIFIED' && (
+                      <span className="text-[10px] bg-rose-600 text-white font-black px-2 py-0.5 rounded-full ml-1 animate-pulse">
+                        DUE
+                      </span>
+                    )}
+                  </span>
+                )}
+              </>
+            );
+          })()}
+
+          {isFutureTask ? (
+            <span className="bg-amber-100 text-amber-900 px-5 py-3 rounded-2xl text-sm font-extrabold border border-amber-200 shadow-sm flex items-center gap-2">
+              📅 Scheduled for {format(new Date(task.dueDate), 'dd MMM yyyy')}
+            </span>
+          ) : effectiveReadOnly ? (
+            <div className="flex items-center gap-2">
+              {currentStatus === 'ASSIGNED' && (
+                <span className="bg-gray-100 text-gray-700 px-5 py-2.5 rounded-2xl text-sm font-extrabold border border-gray-200 flex items-center">
+                  <span className="w-2.5 h-2.5 rounded-full bg-gray-400 mr-2.5"></span> Not Started Yet
+                </span>
+              )}
+              {currentStatus === 'PAUSED' && (
+                <span className="bg-amber-100 text-amber-800 px-5 py-2.5 rounded-2xl text-sm font-extrabold flex items-center border border-amber-300">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-600 mr-2.5"></span> Paused
+                </span>
+              )}
+              {currentStatus === 'IN_PROGRESS' && (
+                <span className="bg-blue-100 text-blue-800 px-5 py-2.5 rounded-2xl text-sm font-extrabold flex items-center border border-blue-300">
+                  <span className="w-2.5 h-2.5 rounded-full bg-blue-600 mr-2.5 animate-pulse"></span> Working
+                </span>
+              )}
+              {(currentStatus === 'COMPLETED' || currentStatus === 'VERIFIED') && (() => {
+                const completionDate = task.completedAt ? new Date(task.completedAt) : (task.updatedAt ? new Date(task.updatedAt) : null);
+                const isCompletedLate = task.dueDate && completionDate && new Date(task.dueDate) < completionDate;
+                return (
+                  <div className="flex flex-col items-start gap-1">
+                    <span className={`px-5 py-2.5 rounded-2xl text-sm font-extrabold flex items-center border ${
+                      isCompletedLate 
+                        ? 'bg-amber-100 text-amber-800 border-amber-300' 
+                        : 'bg-green-100 text-green-800 border-green-300'
+                    }`}>
+                      <CheckCircle className={`w-5 h-5 mr-2 ${isCompletedLate ? 'text-amber-600' : 'text-green-600'}`} />
+                      {isCompletedLate ? 'Complete (Due)' : (currentStatus === 'VERIFIED' ? 'Verified' : 'Completed')}
+                    </span>
+                    {completionDate && (
+                      <span className="text-xs text-gray-500 font-mono font-medium pl-1">
+                        Completed: {format(completionDate, 'dd MMM yyyy, hh:mm a')}
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          ) : (
+            <div className="flex items-center gap-3">
+              {currentStatus === 'ASSIGNED' && (
+                <Button 
+                  onClick={() => handleAction('START')} 
+                  disabled={isUpdating}
+                  className="bg-blue-600 hover:bg-blue-700 text-white text-base font-extrabold h-12 px-7 rounded-2xl shadow-lg transition-all"
+                >
+                  <Play className="w-5 h-5 mr-2 fill-current" /> Start
+                </Button>
+              )}
+              {currentStatus === 'PAUSED' && (
+                <Button 
+                  onClick={() => handleAction('START')} 
+                  disabled={isUpdating}
+                  className="bg-blue-600 hover:bg-blue-700 text-white text-base font-extrabold h-12 px-7 rounded-2xl shadow-lg transition-all"
+                >
+                  <Play className="w-5 h-5 mr-2 fill-current" /> Resume
+                </Button>
+              )}
+              {currentStatus === 'IN_PROGRESS' && (
+                <Button 
+                  onClick={() => handleAction('PAUSE')} 
+                  disabled={isUpdating}
+                  variant="outline"
+                  className="border-gray-300 text-gray-700 hover:bg-gray-100 text-base font-extrabold h-12 px-6 rounded-2xl shadow-sm transition-all"
+                >
+                  <Pause className="w-5 h-5 mr-2" /> Pause
+                </Button>
+              )}
+              {(currentStatus === 'IN_PROGRESS' || currentStatus === 'PAUSED') && (
+                <Button 
+                  onClick={() => handleAction('COMPLETE')} 
+                  disabled={isUpdating}
+                  className="bg-green-600 hover:bg-green-700 text-white text-base font-extrabold h-12 px-7 rounded-2xl shadow-lg transition-all"
+                >
+                  <CheckCircle className="w-5 h-5 mr-2" /> Complete
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Task Key Points & Checklist */}
+      <TaskChecklistInteractiveView
+        taskId={task.id}
+        initialItems={parseChecklistFromDesc(task.description || '')}
+        currentUserId={currentUserId}
+        isReadOnly={effectiveReadOnly}
+        onUpdate={onStatusChange}
+      />
+
+      {/* Task Description & Guidelines (if provided) */}
+      {details.description && (
+        <div className="bg-gradient-to-r from-amber-50/70 via-amber-50/30 to-white border border-amber-200/80 rounded-2xl p-5 shadow-xs">
+          <div className="flex items-center gap-2 font-bold text-xs uppercase tracking-wider text-[#A47148] mb-1.5">
+            <span className="text-sm">📝</span>
+            <span>Task Description & Guidelines</span>
+          </div>
+          <p className="text-xs text-gray-800 whitespace-pre-wrap leading-relaxed font-medium">
+            {details.description}
+          </p>
+        </div>
+      )}
+
+      {/* Main Form Inputs Section: Spacious Grid with Large Inputs */}
+      <div className="bg-gray-50/90 p-6 rounded-2xl border border-gray-200/90">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <h4 className="text-xs font-black text-gray-600 uppercase tracking-widest flex items-center gap-2">
+            <span>📊 Daily Work Achievement & Remarks</span>
+          </h4>
+          {effectiveReadOnly && (
+            <span className="text-[11px] font-bold text-amber-900 bg-amber-100/90 border border-amber-300 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
+              <Eye className="w-3.5 h-3.5 text-amber-700" />
+              <span>Assigned to {task.assignedTo?.name || 'Member'} — View-only</span>
+            </span>
+          )}
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+          {isAdditionalTask ? (
+            <div className="md:col-span-5 flex flex-col gap-1.5">
+              <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">
+                Target Achieved
+              </label>
+              <input 
+                type="number"
+                min="0"
+                step="1"
+                placeholder={effectiveReadOnly ? (achievedVal ? "" : "Not entered yet") : "Enter target achieved..."}
+                value={achievedVal}
+                onKeyDown={(e) => {
+                  if (['e', 'E', '+', '-', '.'].includes(e.key)) {
+                    e.preventDefault();
+                  }
+                }}
+                onChange={(e) => {
+                  const val = e.target.value.replace(/[^0-9]/g, '');
+                  setAchievedVal(val);
+                  setCallAchieved(val);
+                }}
+                disabled={isAchievedSaved || effectiveReadOnly || isSavingAchieved}
+                className={`h-12 px-4 py-2 text-base font-extrabold border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#CC9630] transition-all ${
+                  isAchievedSaved || effectiveReadOnly ? 'bg-gray-100 text-gray-700 cursor-not-allowed border-gray-200' : 'bg-white text-gray-900 border-gray-300 shadow-sm'
+                }`}
+              />
+            </div>
+          ) : isVideoSub ? (
+            <>
+              <div className="md:col-span-3 flex flex-col gap-1.5">
+                <label className="text-xs font-extrabold text-blue-700 uppercase tracking-wider">Short Video Achieved</label>
+                <input 
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="0"
+                  value={shortAchieved}
+                  onKeyDown={(e) => { if (['e', 'E', '+', '-', '.'].includes(e.key)) e.preventDefault(); }}
+                  onChange={(e) => {
+                    const val = e.target.value.replace(/[^0-9]/g, '');
+                    setShortAchieved(val);
+                    const s = parseInt(val || '0', 10);
+                    const l = parseInt(longAchieved || '0', 10);
+                    setAchievedVal(String(s + l));
+                    setCallAchieved(String(s + l));
+                  }}
+                  disabled={isAchievedSaved || effectiveReadOnly || isSavingAchieved}
+                  className={`h-12 px-4 py-2 text-base font-extrabold border rounded-xl ${effectiveReadOnly ? 'bg-gray-100 text-gray-700 cursor-not-allowed border-gray-200' : 'bg-blue-50/50 border-blue-200 text-blue-900 focus:bg-white'}`}
+                />
+              </div>
+
+              <div className="md:col-span-3 flex flex-col gap-1.5">
+                <label className="text-xs font-extrabold text-purple-700 uppercase tracking-wider">Long Video Achieved</label>
+                <input 
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="0"
+                  value={longAchieved}
+                  onKeyDown={(e) => { if (['e', 'E', '+', '-', '.'].includes(e.key)) e.preventDefault(); }}
+                  onChange={(e) => {
+                    const val = e.target.value.replace(/[^0-9]/g, '');
+                    setLongAchieved(val);
+                    const s = parseInt(shortAchieved || '0', 10);
+                    const l = parseInt(val || '0', 10);
+                    setAchievedVal(String(s + l));
+                    setCallAchieved(String(s + l));
+                  }}
+                  disabled={isAchievedSaved || effectiveReadOnly || isSavingAchieved}
+                  className={`h-12 px-4 py-2 text-base font-extrabold border rounded-xl ${effectiveReadOnly ? 'bg-gray-100 text-gray-700 cursor-not-allowed border-gray-200' : 'bg-purple-50/50 border-purple-200 text-purple-900 focus:bg-white'}`}
+                />
+              </div>
+
+              <div className="md:col-span-2 flex flex-col gap-1.5">
+                <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">Total Videos</label>
+                <div className="h-12 px-3 py-2 flex items-center justify-center font-black text-lg bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-xl">
+                  {achievedVal || 0}
+                </div>
+              </div>
+            </>
+          ) : isCreativeSub ? (
+            <>
+              <div className="md:col-span-2 flex flex-col gap-1.5">
+                <label className="text-xs font-extrabold text-emerald-700 uppercase tracking-wider">Post Achieved</label>
+                <input 
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="0"
+                  value={postAchieved}
+                  onKeyDown={(e) => { if (['e', 'E', '+', '-', '.'].includes(e.key)) e.preventDefault(); }}
+                  onChange={(e) => {
+                    const val = e.target.value.replace(/[^0-9]/g, '');
+                    setPostAchieved(val);
+                    const p = parseInt(val || '0', 10);
+                    const c = parseInt(carouselAchieved || '0', 10);
+                    const th = parseInt(thumbnailAchieved || '0', 10);
+                    const b = parseInt(bannerAchieved || '0', 10);
+                    setAchievedVal(String(p + c + th + b));
+                    setCallAchieved(String(p + c + th + b));
+                  }}
+                  disabled={isAchievedSaved || effectiveReadOnly || isSavingAchieved}
+                  className={`h-12 px-3 py-2 text-base font-extrabold border rounded-xl ${effectiveReadOnly ? 'bg-gray-100 text-gray-700 cursor-not-allowed border-gray-200' : 'bg-emerald-50/50 border-emerald-200 text-emerald-900 focus:bg-white'}`}
+                />
+              </div>
+
+              <div className="md:col-span-2 flex flex-col gap-1.5">
+                <label className="text-xs font-extrabold text-amber-700 uppercase tracking-wider">Carousel Achieved</label>
+                <input 
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="0"
+                  value={carouselAchieved}
+                  onKeyDown={(e) => { if (['e', 'E', '+', '-', '.'].includes(e.key)) e.preventDefault(); }}
+                  onChange={(e) => {
+                    const val = e.target.value.replace(/[^0-9]/g, '');
+                    setCarouselAchieved(val);
+                    const p = parseInt(postAchieved || '0', 10);
+                    const c = parseInt(val || '0', 10);
+                    const th = parseInt(thumbnailAchieved || '0', 10);
+                    const b = parseInt(bannerAchieved || '0', 10);
+                    setAchievedVal(String(p + c + th + b));
+                    setCallAchieved(String(p + c + th + b));
+                  }}
+                  disabled={isAchievedSaved || effectiveReadOnly || isSavingAchieved}
+                  className={`h-12 px-3 py-2 text-base font-extrabold border rounded-xl ${effectiveReadOnly ? 'bg-gray-100 text-gray-700 cursor-not-allowed border-gray-200' : 'bg-amber-50/50 border-amber-200 text-amber-900 focus:bg-white'}`}
+                />
+              </div>
+
+              <div className="md:col-span-2 flex flex-col gap-1.5">
+                <label className="text-xs font-extrabold text-indigo-700 uppercase tracking-wider">Thumbnail Achieved</label>
+                <input 
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="0"
+                  value={thumbnailAchieved}
+                  onKeyDown={(e) => { if (['e', 'E', '+', '-', '.'].includes(e.key)) e.preventDefault(); }}
+                  onChange={(e) => {
+                    const val = e.target.value.replace(/[^0-9]/g, '');
+                    setThumbnailAchieved(val);
+                    const p = parseInt(postAchieved || '0', 10);
+                    const c = parseInt(carouselAchieved || '0', 10);
+                    const th = parseInt(val || '0', 10);
+                    const b = parseInt(bannerAchieved || '0', 10);
+                    setAchievedVal(String(p + c + th + b));
+                    setCallAchieved(String(p + c + th + b));
+                  }}
+                  disabled={isAchievedSaved || effectiveReadOnly || isSavingAchieved}
+                  className={`h-12 px-3 py-2 text-base font-extrabold border rounded-xl ${effectiveReadOnly ? 'bg-gray-100 text-gray-700 cursor-not-allowed border-gray-200' : 'bg-indigo-50/50 border-indigo-200 text-indigo-900 focus:bg-white'}`}
+                />
+              </div>
+
+              <div className="md:col-span-2 flex flex-col gap-1.5">
+                <label className="text-xs font-extrabold text-rose-700 uppercase tracking-wider">Banner Achieved</label>
+                <input 
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="0"
+                  value={bannerAchieved}
+                  onKeyDown={(e) => { if (['e', 'E', '+', '-', '.'].includes(e.key)) e.preventDefault(); }}
+                  onChange={(e) => {
+                    const val = e.target.value.replace(/[^0-9]/g, '');
+                    setBannerAchieved(val);
+                    const p = parseInt(postAchieved || '0', 10);
+                    const c = parseInt(carouselAchieved || '0', 10);
+                    const th = parseInt(thumbnailAchieved || '0', 10);
+                    const b = parseInt(val || '0', 10);
+                    setAchievedVal(String(p + c + th + b));
+                    setCallAchieved(String(p + c + th + b));
+                  }}
+                  disabled={isAchievedSaved || effectiveReadOnly || isSavingAchieved}
+                  className={`h-12 px-3 py-2 text-base font-extrabold border rounded-xl ${effectiveReadOnly ? 'bg-gray-100 text-gray-700 cursor-not-allowed border-gray-200' : 'bg-rose-50/50 border-rose-200 text-rose-900 focus:bg-white'}`}
+                />
+              </div>
+
+              <div className="md:col-span-2 flex flex-col gap-1.5">
+                <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">Total Creatives</label>
+                <div className="h-12 px-3 py-2 flex items-center justify-center font-black text-lg bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-xl">
+                  {achievedVal || 0}
+                </div>
+              </div>
+            </>
+          ) : (!isSales || resolvedChannelName || (details.channelId && details.channelId !== 'NONE')) ? (
+            <div className="md:col-span-5 flex flex-col gap-1.5">
+              <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">
+                {resolvedChannelName ? `${resolvedChannelName} Target Achieved` : 'Target Achieved'}
+              </label>
+              <input 
+                type="number"
+                min="0"
+                step="1"
+                placeholder={effectiveReadOnly ? (achievedVal ? "" : "Not entered yet") : (task.title?.toLowerCase().includes('creative') ? "Enter number of creatives made..." : "Enter target achieved...")}
+                value={achievedVal}
+                onKeyDown={(e) => {
+                  if (['e', 'E', '+', '-', '.'].includes(e.key)) {
+                    e.preventDefault();
+                  }
+                }}
+                onChange={(e) => {
+                  const val = e.target.value.replace(/[^0-9]/g, '');
+                  setAchievedVal(val);
+                  setCallAchieved(val);
+                }}
+                disabled={isAchievedSaved || effectiveReadOnly || isSavingAchieved}
+                className={`h-12 px-4 py-2 text-base font-extrabold border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all ${
+                  isAchievedSaved || effectiveReadOnly ? 'bg-gray-100 text-gray-700 cursor-not-allowed border-gray-200' : 'bg-white text-gray-900 border-gray-300 shadow-sm'
+                }`}
+              />
+            </div>
+          ) : (
+            <>
+              <div className="md:col-span-3 flex flex-col gap-1.5">
+                <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">Call Reached</label>
+                <input 
+                  type="number"
+                  placeholder={effectiveReadOnly ? (callAchieved ? "" : "Not entered yet") : "Enter total calls..."}
+                  value={callAchieved}
+                  onChange={(e) => setCallAchieved(e.target.value)}
+                  disabled={isAchievedSaved || effectiveReadOnly || isSavingAchieved}
+                  className={`h-12 px-4 py-2 text-base font-extrabold border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all ${
+                    isAchievedSaved || effectiveReadOnly ? 'bg-gray-100 text-gray-700 cursor-not-allowed border-gray-200' : 'bg-white text-gray-900 border-gray-300 shadow-sm'
+                  }`}
+                />
+              </div>
+
+              <div className="md:col-span-3 flex flex-col gap-1.5">
+                <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">Amount Reached (₹)</label>
+                <input 
+                  type="number"
+                  placeholder={effectiveReadOnly ? (amountAchieved ? "" : "Not entered yet") : "Enter total amount..."}
+                  value={amountAchieved}
+                  onChange={(e) => setAmountAchieved(e.target.value)}
+                  disabled={isAchievedSaved || effectiveReadOnly || isSavingAchieved}
+                  className={`h-12 px-4 py-2 text-base font-extrabold border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all ${
+                    isAchievedSaved || effectiveReadOnly ? 'bg-gray-100 text-gray-700 cursor-not-allowed border-gray-200' : 'bg-white text-gray-900 border-gray-300 shadow-sm'
+                  }`}
+                />
+              </div>
+            </>
+          )}
+
+          <div className={isAdditionalTask ? "md:col-span-5 flex flex-col gap-1.5" : (isVideoSub || isCreativeSub) ? "md:col-span-2 flex flex-col gap-1.5" : (!isSales || resolvedChannelName || (details.channelId && details.channelId !== 'NONE')) ? "md:col-span-5 flex flex-col gap-1.5" : "md:col-span-4 flex flex-col gap-1.5"}>
+            <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">Remark</label>
+            <input 
+              type="text"
+              placeholder={effectiveReadOnly ? (remark ? "" : "No remark added yet") : (isAdditionalTask ? "Enter remark..." : "Add work notes or remarks...")}
+              value={remark}
+              onChange={(e) => setRemark(e.target.value)}
+              disabled={isAchievedSaved || isUpdating || effectiveReadOnly || isSavingAchieved}
+              className={`h-12 px-4 py-2 text-sm font-semibold border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#CC9630] transition-all ${
+                (isAchievedSaved || effectiveReadOnly) ? 'bg-gray-100 text-gray-700 cursor-not-allowed border-gray-200' : 'bg-white text-gray-900 border-gray-300 shadow-sm'
+              }`}
+            />
+          </div>
+
+          <div className="md:col-span-2 flex flex-col justify-end">
+            {effectiveReadOnly ? (
+              isAchievedSaved ? (
+                <div className="h-12 bg-green-100 text-green-800 font-black text-sm rounded-xl border border-green-300 flex items-center justify-center gap-2 shadow-sm">
+                  <CheckCircle className="w-5 h-5 text-green-600" /> Saved
+                </div>
+              ) : (
+                <div className="h-12 bg-gray-100 text-gray-500 font-bold text-xs rounded-xl border border-gray-200 flex items-center justify-center gap-1.5 shadow-xs">
+                  <Eye className="w-4 h-4 text-gray-400" /> View Only
+                </div>
+              )
+            ) : isAchievedSaved ? (
+              <div className="h-12 bg-green-100 text-green-800 font-black text-sm rounded-xl border border-green-300 flex items-center justify-center gap-2 shadow-sm">
+                <CheckCircle className="w-5 h-5 text-green-600" /> Saved
+              </div>
+            ) : (
+              <Button
+                type="button"
+                onClick={handleSaveAchieved}
+                disabled={isSavingAchieved || (!achievedVal && !callAchieved && !amountAchieved && !shortAchieved && !longAchieved && !postAchieved && !carouselAchieved && !bannerAchieved && !thumbnailAchieved && !remark?.trim())}
+                className="h-12 w-full bg-emerald-600 hover:bg-emerald-700 text-white text-base font-extrabold rounded-xl shadow-md transition-all flex items-center justify-center gap-2"
+              >
+                Save
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Task Dependency & Blocker Section */}
+      <TaskBlockersSection
+        task={task}
+        effectiveReadOnly={effectiveReadOnly}
+        currentUserId={currentUserId}
+        onUpdate={onStatusChange}
+      />
+    </div>
+  );
+}
+
+function CustomDateRangePicker({ dateRange, setDateRange, setDateFilter, onClose }: any) {
+  const [currentMonth, setCurrentMonth] = useState(new Date());
+  
+  const nextMonth = () => setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 1));
+  const prevMonth = () => setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 1, 1));
+  
+  const handleDateClick = (day: Date) => {
+    if (!dateRange.from || (dateRange.from && dateRange.to && dateRange.from.getTime() !== dateRange.to.getTime())) {
+      // Start new range with single day selected
+      setDateRange({ from: day, to: day });
+      setDateFilter('Custom');
+    } else {
+      // Complete range
+      if (day.toDateString() === dateRange.from.toDateString()) {
+        setDateRange({ from: day, to: day });
+      } else if (day < dateRange.from) {
+        setDateRange({ from: day, to: dateRange.from });
+      } else {
+        setDateRange({ from: dateRange.from, to: day });
+      }
+      setDateFilter('Custom');
+    }
+  };
+
+  const renderCalendar = () => {
+    const year = currentMonth.getFullYear();
+    const month = currentMonth.getMonth();
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    
+    const days = [];
+    for (let i = 0; i < firstDay; i++) {
+      days.push(<div key={`empty-${i}`} className="w-8 h-8"></div>);
+    }
+    for (let i = 1; i <= daysInMonth; i++) {
+      const date = new Date(year, month, i);
+      const isFrom = dateRange.from && date.toDateString() === dateRange.from.toDateString();
+      const isTo = dateRange.to && date.toDateString() === dateRange.to.toDateString();
+      const isSelected = isFrom || isTo;
+      const isBetween = dateRange.from && dateRange.to && date > dateRange.from && date < dateRange.to;
+      
+      days.push(
+        <button
+          key={`day-${i}`}
+          onClick={() => handleDateClick(date)}
+          className={`w-8 h-8 rounded-full text-xs flex items-center justify-center transition-colors
+            ${isSelected ? 'bg-[#CC9630] text-white font-bold shadow-md hover:bg-[#B3832A]' : 'hover:bg-gray-100 text-gray-700'} 
+            ${isBetween ? 'bg-amber-50 text-amber-900' : ''}`}
+        >
+          {i}
+        </button>
+      );
+    }
+    return days;
+  };
+  
+  return (
+    <div className="w-64 select-none">
+      <div className="flex justify-between items-center mb-4">
+        <button onClick={prevMonth} className="w-8 h-8 flex items-center justify-center hover:bg-gray-100 rounded-full text-gray-500 hover:text-gray-900 transition-colors">&lt;</button>
+        <span className="text-sm font-bold text-gray-800">{format(currentMonth, 'MMMM yyyy')}</span>
+        <button onClick={nextMonth} className="w-8 h-8 flex items-center justify-center hover:bg-gray-100 rounded-full text-gray-500 hover:text-gray-900 transition-colors">&gt;</button>
+      </div>
+      <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-gray-400 mb-2 uppercase">
+        <div>Su</div><div>Mo</div><div>Tu</div><div>We</div><div>Th</div><div>Fr</div><div>Sa</div>
+      </div>
+      <div className="grid grid-cols-7 gap-1">
+        {renderCalendar()}
+      </div>
+      <div className="flex justify-between mt-4 pt-3 border-t">
+        <button 
+          onClick={() => { setDateRange({from: null, to: null}); setDateFilter('All Time'); onClose?.(); }} 
+          className="text-xs text-gray-500 hover:text-gray-900"
+        >
+          Clear
+        </button>
+        <button 
+          onClick={() => { setDateRange({from: new Date(), to: new Date()}); setDateFilter('Today'); onClose?.(); }} 
+          className="text-xs text-[#CC9630] font-bold hover:text-[#B3832A]"
+        >
+          Today
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function AssigneeMultiSelect({
+  selectedIds = [],
+  onChange,
+  members = [],
+  targetDayStr,
+  getAttendance,
+  currentUserId,
+  disabled = false
+}: {
+  selectedIds: string[];
+  onChange: (ids: string[]) => void;
+  members: any[];
+  targetDayStr: string;
+  getAttendance: (userId: string, date: string) => string;
+  currentUserId?: string;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+
+  // Normalize selectedIds to array
+  const currentSelectedIds = Array.isArray(selectedIds) ? selectedIds : (selectedIds ? [selectedIds] : []);
+
+  const filteredMembers = members.filter((m: any) => 
+    !search.trim() || m.name?.toLowerCase().includes(search.toLowerCase())
+  );
+
+  const toggleMember = (memberId: string) => {
+    if (getAttendance(memberId, targetDayStr) === 'AB') {
+      alert(`${members.find((m: any) => m.id === memberId)?.name || 'Member'} is marked Absent on ${targetDayStr}.`);
+      return;
+    }
+    if (currentSelectedIds.includes(memberId)) {
+      onChange(currentSelectedIds.filter(id => id !== memberId));
+    } else {
+      onChange([...currentSelectedIds, memberId]);
+    }
+  };
+
+  const selectAll = () => {
+    const selectable = members
+      .filter((m: any) => getAttendance(m.id, targetDayStr) !== 'AB')
+      .map((m: any) => m.id);
+    onChange(selectable);
+  };
+
+  const clearAll = () => {
+    onChange([]);
+  };
+
+  const selectedMembers = members.filter((m: any) => currentSelectedIds.includes(m.id));
+
+  return (
+    <div className="space-y-1.5 w-full">
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          disabled={disabled}
+          className={cn(
+            "w-full h-10 px-3 bg-white/60 hover:bg-white/80 focus:bg-white/95 text-xs rounded-xl border border-gray-300/70 focus:outline-none focus:ring-2 focus:ring-amber-500/30 flex items-center justify-between transition-all cursor-pointer text-left shadow-2xs",
+            disabled && "opacity-60 cursor-not-allowed"
+          )}
+        >
+          <div className="flex-1 truncate mr-2">
+            {selectedMembers.length === 0 ? (
+              <span className="text-gray-400">Select Team Member(s)...</span>
+            ) : selectedMembers.length === 1 ? (
+              <span className="font-semibold text-gray-900 truncate">
+                {selectedMembers[0].name} {selectedMembers[0].id === currentUserId ? '(Myself)' : ''}
+              </span>
+            ) : (
+              <div className="flex items-center gap-1.5 truncate">
+                <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 font-extrabold text-[10px] shrink-0 border border-amber-200">
+                  {selectedMembers.length} Selected
+                </span>
+                <span className="text-gray-800 font-medium truncate text-xs">
+                  {selectedMembers.map(m => m.name).join(', ')}
+                </span>
+              </div>
+            )}
+          </div>
+          <ChevronDown className={cn("h-4 w-4 text-gray-400 shrink-0 transition-transform", open && "rotate-180")} />
+        </PopoverTrigger>
+        <PopoverContent className="w-72 sm:w-80 p-2.5 bg-white border border-gray-200 rounded-2xl shadow-xl z-50 animate-in fade-in zoom-in-95 duration-150" align="start">
+          {/* Search & Actions */}
+          <div className="space-y-2 mb-2 pb-2 border-b border-gray-100">
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Search team member..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full h-8 pl-8 pr-3 text-xs bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500 font-medium text-gray-800"
+              />
+            </div>
+            <div className="flex items-center justify-between text-[11px] px-1">
+              <span className="text-gray-500 font-medium">
+                {currentSelectedIds.length} of {members.length} selected
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={selectAll}
+                  className="font-bold text-[#CC9630] hover:text-[#B3832A] cursor-pointer"
+                >
+                  Select All
+                </button>
+                <span className="text-gray-300">|</span>
+                <button
+                  type="button"
+                  onClick={clearAll}
+                  className="font-bold text-gray-500 hover:text-gray-800 cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Members List */}
+          <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
+            {filteredMembers.length === 0 ? (
+              <div className="p-3 text-center text-xs text-gray-400 font-medium">No members found</div>
+            ) : (
+              filteredMembers.map((m: any) => {
+                const isSelected = currentSelectedIds.includes(m.id);
+                const isAbsent = getAttendance(m.id, targetDayStr) === 'AB';
+
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    disabled={isAbsent}
+                    onClick={() => toggleMember(m.id)}
+                    className={cn(
+                      "w-full flex items-center justify-between p-2 rounded-xl text-xs transition-all text-left cursor-pointer",
+                      isAbsent
+                        ? "opacity-40 cursor-not-allowed bg-gray-50"
+                        : isSelected
+                          ? "bg-amber-50 text-amber-950 font-bold border border-amber-200/80 shadow-2xs"
+                          : "hover:bg-gray-50 text-gray-700"
+                    )}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className={cn(
+                        "w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors",
+                        isSelected
+                          ? "bg-[#CC9630] border-[#CC9630] text-white"
+                          : "border-gray-300 bg-white"
+                      )}>
+                        {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
+                      </div>
+                      <div className="w-6 h-6 rounded-full bg-gray-200 flex items-center justify-center text-[10px] font-bold text-gray-700 shrink-0">
+                        {m.name?.substring(0, 2).toUpperCase() || 'U'}
+                      </div>
+                      <span className="truncate">
+                        {m.name} {m.id === currentUserId ? '(Myself)' : ''}
+                      </span>
+                    </div>
+                    {isAbsent && (
+                      <span className="text-[10px] text-red-500 font-bold shrink-0 ml-1">Absent</span>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </PopoverContent>
+      </Popover>
+
+      {/* Selected Member Pills below dropdown */}
+      {selectedMembers.length > 0 && (
+        <div className="flex flex-wrap gap-1 pt-0.5 max-h-16 overflow-y-auto">
+          {selectedMembers.map((m: any) => (
+            <span
+              key={m.id}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-50 text-amber-900 border border-amber-200/80 shadow-2xs"
+            >
+              <span className="truncate max-w-[110px]">{m.name}</span>
+              <button
+                type="button"
+                onClick={() => onChange(currentSelectedIds.filter(id => id !== m.id))}
+                className="hover:text-red-600 rounded-full p-0.5 ml-0.5 transition-colors cursor-pointer"
+                title={`Remove ${m.name}`}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function TeamReportDashboard({ teamReports, tasks = [], modules, teamMembers, departmentName, currentUserRole, currentUserId }: any) {
+  const router = useRouter();
+  const [localTasks, setLocalTasks] = useState(tasks);
+  useEffect(() => {
+    setLocalTasks(tasks);
+  }, [tasks]);
+
+  const handleTaskStatusChange = (updatedTask?: any) => {
+    if (updatedTask && updatedTask.id) {
+      setLocalTasks((prev: any[]) => prev.map((t: any) => t.id === updatedTask.id ? { ...t, ...updatedTask } : t));
+    }
+    router.refresh();
+  };
+
+  const { isSimple, isLuxury } = useTheme();
+  const isSocialMediaDepartment = (departmentName || '')?.toLowerCase().includes('social');
+  const isSalesDepartment = (departmentName || '')?.toLowerCase().includes('sales');
+  const isSEODepartment = (departmentName || '')?.toLowerCase().includes('seo');
+  const isEcommerceDepartment = (departmentName || '')?.toLowerCase().includes('commerce') || (departmentName || '')?.toLowerCase().includes('e-com');
+  const isStandardTaskDepartment = !isSocialMediaDepartment && !isSalesDepartment;
+
+  const [departmentView, setDepartmentView] = useState<'dashboard' | 'team_performance'>('dashboard');
+  const [performanceNow, setPerformanceNow] = useState(Date.now);
+
+  useEffect(() => {
+    if (departmentView !== 'team_performance') return;
+    const timer = setInterval(() => setPerformanceNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [departmentView]);
+  const [dateFilter, setDateFilter] = useState('Today');
+
+  const isManager = currentUserRole === 'DEPARTMENT_MANAGER' || currentUserRole === 'ADMIN' || currentUserRole === 'SUPER_ADMIN' || currentUserRole === 'CEO' || currentUserRole === 'DATA_ANALYST';
+
+  // Edit Task State (Manager only)
+  const [editingTask, setEditingTask] = useState<any>(null);
+  const [editTaskType, setEditTaskType] = useState('');
+  const [editIsCustomTaskType, setEditIsCustomTaskType] = useState(false);
+  const [editTaskName, setEditTaskName] = useState('');
+  const [editBrandOrClient, setEditBrandOrClient] = useState('');
+  const [editAssignBy, setEditAssignBy] = useState('');
+  const [editAssignedToId, setEditAssignedToId] = useState('');
+  const [editTarget, setEditTarget] = useState<number | string>(0);
+  const [editStartDate, setEditStartDate] = useState('');
+  const [editDueDate, setEditDueDate] = useState('');
+  const [editTimelineType, setEditTimelineType] = useState<'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUSTOM'>('DAILY');
+  const [editWeekDays, setEditWeekDays] = useState<string[]>(['MON', 'TUE', 'WED']);
+  const [editMonthDay, setEditMonthDay] = useState<number>(1);
+  const [editMonthStartDay, setEditMonthStartDay] = useState<number>(1);
+  const [editMonthEndDay, setEditMonthEndDay] = useState<number>(1);
+  const [editDescription, setEditDescription] = useState('');
+  const [editKeyPoints, setEditKeyPoints] = useState<TaskChecklistItem[]>([]);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  // Delete Task State (Manager only)
+  const [taskToDelete, setTaskToDelete] = useState<any>(null);
+  const [isDeletingTask, setIsDeletingTask] = useState(false);
+  const [deleteStopMode, setDeleteStopMode] = useState<'today' | 'tomorrow' | 'custom' | 'all'>('tomorrow');
+  const [deleteCustomDate, setDeleteCustomDate] = useState<string>(() => format(addDays(new Date(), 2), 'yyyy-MM-dd'));
+
+  const [dateRange, setDateRange] = useState<{from: Date | null, to: Date | null}>({from: null, to: null});
+  const [calendarOpen, setCalendarOpen] = useState(false);
+
+  // Table filters
+  const [searchMember, setSearchMember] = useState('');
+  const [selectedMemberId, setSelectedMemberId] = useState('all');
+  const [moduleFilter, setModuleFilter] = useState(() => (isStandardTaskDepartment || isSocialMediaDepartment || isSalesDepartment ? 'all' : (modules && modules.length > 0 ? modules[0].id : 'all')));
+  const [statusFilter, setStatusFilter] = useState('all');
+
+  useEffect(() => {
+    if (!isSocialMediaDepartment && !isSalesDepartment && (moduleFilter === 'all' || !moduleFilter) && modules && modules.length > 0) {
+      setModuleFilter(modules[0].id);
+    } else if ((isSocialMediaDepartment || isSalesDepartment) && moduleFilter !== 'all') {
+      const exists = (modules || []).some((m: any) => m.id === moduleFilter && m.name?.toLowerCase().trim() !== 'graphics');
+      if (!exists) {
+        setModuleFilter('all');
+      }
+    }
+  }, [modules, moduleFilter, isSocialMediaDepartment, isSalesDepartment]);
+
+  const [assignDialogOpen, setAssignDialogOpen] = useState(false);
+  const [globalTargetDate, setGlobalTargetDate] = useState<string>(() => format(new Date(), 'yyyy-MM-dd'));
+  const [isAssigning, setIsAssigning] = useState(false);
+
+  // Task Change History State & Handler
+  const [historyTask, setHistoryTask] = useState<any | null>(null);
+  const handleOpenHistoryModal = (task: any) => setHistoryTask(task);
+
+  // Performance Calendar State & Helpers
+  const [perfCalendarOpen, setPerfCalendarOpen] = useState(false);
+  const [selectedPerfUserId, setSelectedPerfUserId] = useState<string>('');
+  const [perfMonthDate, setPerfMonthDate] = useState<Date>(() => new Date());
+  const [selectedPerfDay, setSelectedPerfDay] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    if (!selectedPerfUserId && teamMembers && teamMembers.length > 0) {
+      const self = teamMembers.find((m: any) => m.id === currentUserId);
+      setSelectedPerfUserId(self ? self.id : teamMembers[0].id);
+    }
+  }, [teamMembers, currentUserId, selectedPerfUserId]);
+
+  const calendarGridDays = React.useMemo(() => {
+    const year = perfMonthDate.getFullYear();
+    const month = perfMonthDate.getMonth();
+    
+    const firstDay = new Date(year, month, 1);
+    const lastDay = new Date(year, month + 1, 0);
+
+    let startDayOfWeek = firstDay.getDay() - 1; // Mon = 0
+    if (startDayOfWeek === -1) startDayOfWeek = 6;
+
+    const days: { date: Date; isCurrentMonth: boolean }[] = [];
+
+    for (let i = startDayOfWeek; i > 0; i--) {
+      days.push({ date: new Date(year, month, 1 - i), isCurrentMonth: false });
+    }
+
+    for (let i = 1; i <= lastDay.getDate(); i++) {
+      days.push({ date: new Date(year, month, i), isCurrentMonth: true });
+    }
+
+    const remaining = (7 - (days.length % 7)) % 7;
+    for (let i = 1; i <= remaining; i++) {
+      days.push({ date: new Date(year, month + 1, i), isCurrentMonth: false });
+    }
+
+    return days;
+  }, [perfMonthDate]);
+
+  // Monthly KPI Summary for the Selected Team Member in the Inspected Month
+  const monthStats = useMemo(() => {
+    if (!selectedPerfUserId) {
+      return { total: 0, completedOnTime: 0, completedLate: 0, pendingOverdue: 0, inProgress: 0 };
+    }
+
+    const monthStart = startOfMonth(perfMonthDate);
+    const monthEnd = endOfMonth(perfMonthDate);
+    const monthStartStr = format(monthStart, 'yyyy-MM-dd');
+    const monthEndStr = format(monthEnd, 'yyyy-MM-dd');
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
+
+    const userTasks = tasks.filter((t: any) => {
+      if (t.assignedToId !== selectedPerfUserId) return false;
+      if (t.isSystem || t.title === 'Daily Meeting' || t.title === 'Team Report') return false;
+
+      const createdStr = format(new Date(t.createdAt), 'yyyy-MM-dd');
+      const startStr = t.startDate ? format(new Date(t.startDate), 'yyyy-MM-dd') : createdStr;
+      const dueStr = t.dueDate ? format(new Date(t.dueDate), 'yyyy-MM-dd') : startStr;
+
+      const minD = startStr < createdStr ? startStr : createdStr;
+      const maxD = dueStr > createdStr ? dueStr : createdStr;
+
+      return minD <= monthEndStr && maxD >= monthStartStr;
+    });
+
+    const isDailyTaskCheck = (t: any) => {
+      if (t.frequency === 'DAILY') return true;
+      if (t.frequency === 'WEEKLY' || t.frequency === 'MONTHLY') return false;
+      const desc = t.description || '';
+      if (desc.includes('TIMELINE:DAILY') || desc.includes('FREQUENCY:DAILY')) return true;
+      if (desc.includes('TIMELINE:WEEKLY') || desc.includes('TIMELINE:MONTHLY')) return false;
+      if (t.dueDate) {
+        const dueStr = format(new Date(t.dueDate), 'yyyy-MM-dd');
+        const startStr = t.startDate ? format(new Date(t.startDate), 'yyyy-MM-dd') : format(new Date(t.createdAt), 'yyyy-MM-dd');
+        if (dueStr !== startStr) return false;
+      }
+      return true;
+    };
+
+    let total = 0;
+    let completedOnTime = 0;
+    let completedLate = 0;
+    let pendingOverdue = 0;
+    let inProgress = 0;
+
+    const dailyTasksList: any[] = [];
+    const projectTasksList: any[] = [];
+
+    userTasks.forEach((t: any) => {
+      if (isDailyTaskCheck(t)) {
+        dailyTasksList.push(t);
+      } else {
+        projectTasksList.push(t);
+      }
+    });
+
+    // 1. Process Multi-Day / Project Tasks (Each counts as 1 task)
+    projectTasksList.forEach((t: any) => {
+      total++;
+      const isCompleted = t.status === 'COMPLETED' || t.status === 'VERIFIED';
+      const compDate = t.completedAt ? new Date(t.completedAt) : (t.updatedAt ? new Date(t.updatedAt) : null);
+      const taskDueStr = t.dueDate ? format(new Date(t.dueDate), 'yyyy-MM-dd') : null;
+
+      if (isCompleted) {
+        const isLate = Boolean(taskDueStr && compDate && format(compDate, 'yyyy-MM-dd') > taskDueStr);
+        if (isLate) {
+          completedLate++;
+        } else {
+          completedOnTime++;
+        }
+      } else {
+        if (taskDueStr && todayStr > taskDueStr) {
+          pendingOverdue++;
+        } else {
+          inProgress++;
+        }
+      }
+    });
+
+    // 2. Process Daily Tasks: Count for each working day in the month
+    // "total jo task count ho rha h monthly me vo hoga uske according like daily task h to vo daily ke count honge like task assign h and working day 25 din h to 25 task count honge"
+    if (dailyTasksList.length > 0) {
+      const daysInMonth = monthEnd.getDate();
+
+      for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+        const currentD = new Date(perfMonthDate.getFullYear(), perfMonthDate.getMonth(), dayNum);
+        const currentDStr = format(currentD, 'yyyy-MM-dd');
+        const dayOfWeek = currentD.getDay();
+
+        // Skip Sundays (0 = Sunday is weekly off)
+        const isSun = dayOfWeek === 0;
+        if (isSun) continue;
+
+        dailyTasksList.forEach((t: any) => {
+          if (t.dueDate) {
+            const taskEndStr = format(new Date(t.dueDate), 'yyyy-MM-dd');
+            if (currentDStr > taskEndStr) return;
+          }
+          const taskCreatedStr = format(new Date(t.createdAt), 'yyyy-MM-dd');
+          if (currentDStr < taskCreatedStr) return;
+
+          total++;
+
+          const isCompleted = t.status === 'COMPLETED' || t.status === 'VERIFIED';
+          const compDate = t.completedAt ? new Date(t.completedAt) : (t.updatedAt ? new Date(t.updatedAt) : null);
+          const compDateStr = compDate ? format(compDate, 'yyyy-MM-dd') : null;
+
+          if (currentDStr < todayStr) {
+            // Past working day: was it completed on that specific day?
+            if (isCompleted && compDateStr === currentDStr) {
+              completedOnTime++;
+            } else {
+              // Missed past daily task: "ab vo us din ka pending hi rh gya dobara complete nhi hoga us din ka next day next task hoga"
+              pendingOverdue++;
+            }
+          } else if (currentDStr === todayStr) {
+            // Today:
+            if (isCompleted && compDateStr === todayStr) {
+              completedOnTime++;
+            } else {
+              inProgress++;
+            }
+          } else {
+            // Upcoming working days in this month:
+            inProgress++;
+          }
+        });
+      }
+    }
+
+    return { total, completedOnTime, completedLate, pendingOverdue, inProgress };
+  }, [tasks, selectedPerfUserId, perfMonthDate]);
+
+  const getDayPerformance = (userId: string, targetDate: Date) => {
+    if (!userId) {
+      return {
+        date: targetDate,
+        hasTargets: false,
+        isAchieved: false,
+        callTarget: 0,
+        callAchieved: 0,
+        callPending: 0,
+        amountTarget: 0,
+        amountAchieved: 0,
+        amountPending: 0,
+        videoTarget: 0,
+        videoAchieved: 0,
+        videoPending: 0,
+        videoShortTarget: 0,
+        videoShortAchieved: 0,
+        videoShortPending: 0,
+        videoLongTarget: 0,
+        videoLongAchieved: 0,
+        videoLongPending: 0,
+        creativeTarget: 0,
+        creativeAchieved: 0,
+        creativePending: 0,
+        creativePostTarget: 0,
+        creativePostAchieved: 0,
+        creativePostPending: 0,
+        creativeCarouselTarget: 0,
+        creativeCarouselAchieved: 0,
+        creativeCarouselPending: 0,
+        creativeThumbnailTarget: 0,
+        creativeThumbnailAchieved: 0,
+        creativeThumbnailPending: 0,
+        creativeBannerTarget: 0,
+        creativeBannerAchieved: 0,
+        creativeBannerPending: 0,
+        dayTasks: [],
+        pendingTasksList: [],
+        inProgressTasksList: [],
+        totalAssignedTasks: 0,
+        completedTasksCount: 0,
+        completedOnTimeCount: 0,
+        completedLateCount: 0,
+        inProgressCount: 0,
+        pendingTasksCount: 0,
+        isInProgress: false,
+        isCompletedLate: false,
+        isFutureAssigned: false,
+        workingTimeSeconds: 0,
+        formattedWorkingTime: '0s',
+        isAbsent: false,
+        isHalfDay: false,
+        isOffDay: false,
+        offLabel: '',
+        userAtt: 'P'
+      };
+    }
+
+    const targetDateStr = format(targetDate, 'yyyy-MM-dd');
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
+    const isFuture = targetDateStr > todayStr;
+    const isToday = targetDateStr === todayStr;
+
+    // Check attendance for this date
+    const userAtt = getAttendance(userId, targetDateStr);
+    const hasAbsentMarker = tasks.some((t: any) => 
+      t.assignedToId === userId && 
+      (t.dueDate ? format(new Date(t.dueDate), 'yyyy-MM-dd') : format(new Date(t.createdAt), 'yyyy-MM-dd')) === targetDateStr && 
+      (t.title?.includes('[AB]') || t.description?.includes('[AB]') || t.status === 'ABSENT')
+    );
+    const isAbsent = userAtt === 'AB' || hasAbsentMarker;
+    const isOffDay = userAtt === 'OFF';
+
+    // If official Holiday or Sunday off and not checked in
+    if (isOffDay) {
+      const parsedD = new Date(`${targetDateStr}T12:00:00`);
+      const isSun = !isNaN(parsedD.getTime()) && parsedD.getDay() === 0;
+      const h = holidayMap.get(targetDateStr);
+      const offLabel = isSun ? 'Sunday Weekly Off' : (h?.name || 'Official Holiday');
+
+      return {
+        date: targetDate,
+        hasTargets: false,
+        isAchieved: false,
+        isAbsent: false,
+        isHalfDay: false,
+        isOffDay: true,
+        offLabel,
+        userAtt: 'OFF',
+        callTarget: 0,
+        callAchieved: 0,
+        callPending: 0,
+        amountTarget: 0,
+        amountAchieved: 0,
+        amountPending: 0,
+        videoTarget: 0,
+        videoAchieved: 0,
+        videoPending: 0,
+        videoShortTarget: 0,
+        videoShortAchieved: 0,
+        videoShortPending: 0,
+        videoLongTarget: 0,
+        videoLongAchieved: 0,
+        videoLongPending: 0,
+        creativeTarget: 0,
+        creativeAchieved: 0,
+        creativePending: 0,
+        creativePostTarget: 0,
+        creativePostAchieved: 0,
+        creativePostPending: 0,
+        creativeCarouselTarget: 0,
+        creativeCarouselAchieved: 0,
+        creativeCarouselPending: 0,
+        creativeThumbnailTarget: 0,
+        creativeThumbnailAchieved: 0,
+        creativeThumbnailPending: 0,
+        creativeBannerTarget: 0,
+        creativeBannerAchieved: 0,
+        creativeBannerPending: 0,
+        dayTasks: [],
+        pendingTasksList: [],
+        inProgressTasksList: [],
+        totalAssignedTasks: 0,
+        completedTasksCount: 0,
+        completedOnTimeCount: 0,
+        completedLateCount: 0,
+        inProgressCount: 0,
+        pendingTasksCount: 0,
+        isInProgress: false,
+        isCompletedLate: false,
+        isFutureAssigned: false,
+        workingTimeSeconds: 0,
+        formattedWorkingTime: '0s'
+      };
+    }
+
+    // If absent, do not show tasks on this date
+    if (isAbsent) {
+      return {
+        date: targetDate,
+        hasTargets: false,
+        isAchieved: false,
+        isInProgress: false,
+        isCompletedLate: false,
+        isAbsent: true,
+        isHalfDay: false,
+        isOffDay: false,
+        offLabel: '',
+        userAtt: 'AB',
+        callTarget: 0,
+        callAchieved: 0,
+        callPending: 0,
+        amountTarget: 0,
+        amountAchieved: 0,
+        amountPending: 0,
+        videoTarget: 0,
+        videoAchieved: 0,
+        videoPending: 0,
+        videoShortTarget: 0,
+        videoShortAchieved: 0,
+        videoShortPending: 0,
+        videoLongTarget: 0,
+        videoLongAchieved: 0,
+        videoLongPending: 0,
+        creativeTarget: 0,
+        creativeAchieved: 0,
+        creativePending: 0,
+        creativePostTarget: 0,
+        creativePostAchieved: 0,
+        creativePostPending: 0,
+        creativeCarouselTarget: 0,
+        creativeCarouselAchieved: 0,
+        creativeCarouselPending: 0,
+        creativeThumbnailTarget: 0,
+        creativeThumbnailAchieved: 0,
+        creativeThumbnailPending: 0,
+        creativeBannerTarget: 0,
+        creativeBannerAchieved: 0,
+        creativeBannerPending: 0,
+        dayTasks: [],
+        pendingTasksList: [],
+        inProgressTasksList: [],
+        totalAssignedTasks: 0,
+        completedTasksCount: 0,
+        completedOnTimeCount: 0,
+        completedLateCount: 0,
+        inProgressCount: 0,
+        pendingTasksCount: 0,
+        isFutureAssigned: false,
+        workingTimeSeconds: 0,
+        formattedWorkingTime: '0s'
+      };
+    }
+
+    const dayTasks = tasks.filter((t: any) => {
+      if (t.assignedToId !== userId) return false;
+      // Exclude routine daily system tasks
+      if (t.isSystem || t.title === 'Daily Meeting' || t.title === 'Team Report') return false;
+
+      const details = parseTaskTitleDetails(t);
+      const timelineType = details.timelineType || t.frequency || 'DAILY';
+      const taskCreatedStr = format(new Date(t.createdAt), 'yyyy-MM-dd');
+
+      // For DAILY tasks: Active every workday (Mon - Sat) starting from creation date onwards, excluding Sunday!
+      if (timelineType === 'DAILY') {
+        if (targetDateStr < taskCreatedStr) return false;
+        if (t.dueDate) {
+          const taskEndStr = format(new Date(t.dueDate), 'yyyy-MM-dd');
+          if (targetDateStr > taskEndStr) return false;
+        }
+        const targetD = new Date(targetDateStr);
+        if (targetD.getDay() === 0) return false;
+        return true;
+      }
+
+      // For WEEKLY tasks: Active on selected weekdays starting from creation date onwards!
+      if (timelineType === 'WEEKLY') {
+        if (targetDateStr < taskCreatedStr) return false;
+        if (t.dueDate) {
+          const taskEndStr = format(new Date(t.dueDate), 'yyyy-MM-dd');
+          if (targetDateStr > taskEndStr) return false;
+        }
+        const weekDays = details.weekDays || [];
+        if (weekDays.length === 0) return true;
+        const targetD = new Date(targetDateStr);
+        const dayIdx = targetD.getDay();
+        const mapDay = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][dayIdx];
+        return weekDays.includes(mapDay);
+      }
+
+      // For MONTHLY tasks: Active on scheduled day range (e.g. Day 25 to 30) of each month!
+      if (timelineType === 'MONTHLY') {
+        if (targetDateStr < taskCreatedStr) return false;
+        if (t.dueDate) {
+          const taskEndStr = format(new Date(t.dueDate), 'yyyy-MM-dd');
+          if (targetDateStr > taskEndStr) return false;
+        }
+        const targetD = new Date(targetDateStr);
+        const dayNum = targetD.getDate();
+        const startDay = details.monthStartDay || details.monthDay || 1;
+        const endDay = details.monthEndDay || startDay;
+        const minDay = Math.min(startDay, endDay);
+        const maxDay = Math.max(startDay, endDay);
+        return dayNum >= minDay && dayNum <= maxDay;
+      }
+
+      const taskDueStr = t.dueDate ? format(new Date(t.dueDate), 'yyyy-MM-dd') : taskCreatedStr;
+      
+      const startStr = taskCreatedStr <= taskDueStr ? taskCreatedStr : taskDueStr;
+      const endStr = taskCreatedStr >= taskDueStr ? taskCreatedStr : taskDueStr;
+
+      const isCompleted = t.status === 'COMPLETED' || t.status === 'VERIFIED';
+      const completedDateStr = isCompleted && t.updatedAt ? format(new Date(t.updatedAt), 'yyyy-MM-dd') : null;
+
+      // If task was already completed before this target date, it is no longer an active task on targetDate
+      if (isCompleted && completedDateStr && completedDateStr < targetDateStr && targetDateStr > endStr) {
+        return false;
+      }
+
+      // 1. Task due date matches target date
+      if (taskDueStr === targetDateStr) return true;
+
+      // 2. Completed on this target date
+      if (isCompleted && completedDateStr === targetDateStr) return true;
+
+      // 3. Multi-day span: target date falls within task's active range [startStr, endStr]
+      if (targetDateStr >= startStr && targetDateStr <= endStr) {
+        if (isCompleted && completedDateStr && completedDateStr < targetDateStr) {
+          return false;
+        }
+        return true;
+      }
+
+      return false;
+    });
+
+    const totalAssignedTasks = dayTasks.length;
+
+    let completedOnTimeCount = 0;
+    let completedLateCount = 0;
+    let inProgressCount = 0;
+    let overdueTasksCount = 0;
+
+    const overdueTasksList: any[] = [];
+    const inProgressTasksList: any[] = [];
+    const completedTasksList: any[] = [];
+
+    dayTasks.forEach((t: any) => {
+      const details = parseTaskTitleDetails(t);
+      const timelineType = details.timelineType || t.frequency;
+      const isDaily = timelineType === 'DAILY' || t.frequency === 'DAILY' || (!t.dueDate);
+      const taskDueStr = t.dueDate ? format(new Date(t.dueDate), 'yyyy-MM-dd') : null;
+      const compDate = t.completedAt ? new Date(t.completedAt) : (t.updatedAt ? new Date(t.updatedAt) : null);
+      const compDateStr = compDate ? format(compDate, 'yyyy-MM-dd') : null;
+      const isCompleted = t.status === 'COMPLETED' || t.status === 'VERIFIED';
+      const isLate = Boolean(isCompleted && taskDueStr && compDate && format(compDate, 'yyyy-MM-dd') > taskDueStr);
+
+      if (isDaily) {
+        // Daily Task:
+        // "daily bases pr agr koi task complete nhi hua to vo pending hi show hoga and red hoga kyoki ab vo us din ka pending hi rh gya dobara complete nhi hoga us din ka next day next task hoga"
+        const isDoneOnDate = (isCompleted && compDateStr === targetDateStr) || (isCompleted && targetDateStr === todayStr);
+
+        if (isDoneOnDate) {
+          completedTasksList.push(t);
+          completedOnTimeCount++;
+        } else if (targetDateStr < todayStr) {
+          // Past date: missed daily task! Pending (Red !)!
+          overdueTasksCount++;
+          overdueTasksList.push(t);
+        } else {
+          // Today or future date: In Progress (⏳)!
+          inProgressCount++;
+          inProgressTasksList.push(t);
+        }
+      } else {
+        // Multi-Day / Project Task:
+        if (isCompleted) {
+          completedTasksList.push(t);
+          if (isLate) {
+            completedLateCount++;
+          } else {
+            completedOnTimeCount++;
+          }
+        } else {
+          // Incomplete project task:
+          // Due date passed?
+          if (taskDueStr && todayStr > taskDueStr) {
+            overdueTasksCount++;
+            overdueTasksList.push(t);
+          } else {
+            // Deadline is still running! In Progress!
+            inProgressCount++;
+            inProgressTasksList.push(t);
+          }
+        }
+      }
+    });
+
+    const completedTasksCount = completedTasksList.length;
+    const pendingTasksCount = overdueTasksCount;
+    const pendingTasksList = overdueTasksList;
+
+    const tasksDueOnOrBeforeTarget = dayTasks.filter((t: any) => {
+      const taskDueStr = t.dueDate ? format(new Date(t.dueDate), 'yyyy-MM-dd') : format(new Date(t.createdAt), 'yyyy-MM-dd');
+      return taskDueStr <= targetDateStr;
+    });
+
+    // For future dates or today when only future tasks are assigned
+    const isFutureAssigned = isFuture 
+      ? totalAssignedTasks > 0 
+      : (isToday && tasksDueOnOrBeforeTarget.length === 0 && totalAssignedTasks > 0);
+
+    let callTarget = 0;
+    let callAchieved = 0;
+    let amountTarget = 0;
+    let amountAchieved = 0;
+
+    let videoTarget = 0;
+    let videoAchieved = 0;
+    let videoShortTarget = 0;
+    let videoShortAchieved = 0;
+    let videoLongTarget = 0;
+    let videoLongAchieved = 0;
+
+    let creativeTarget = 0;
+    let creativeAchieved = 0;
+    let creativePostTarget = 0;
+    let creativePostAchieved = 0;
+    let creativeCarouselTarget = 0;
+    let creativeCarouselAchieved = 0;
+    let creativeThumbnailTarget = 0;
+    let creativeThumbnailAchieved = 0;
+    let creativeBannerTarget = 0;
+    let creativeBannerAchieved = 0;
+
+    dayTasks.forEach((t: any) => {
+      const desc = t.description || '';
+      const title = t.title || '';
+      const titleLower = title.toLowerCase();
+      const descLower = desc.toLowerCase();
+
+      const matchTarget = desc.match(/TARGET:(\d+)/);
+      const targetVal = matchTarget && matchTarget[1] ? parseInt(matchTarget[1], 10) : 0;
+
+      const matchShortT = desc.match(/SHORT_TARGET:(\d+)/);
+      const shortT = matchShortT ? parseInt(matchShortT[1], 10) : 0;
+
+      const matchLongT = desc.match(/LONG_TARGET:(\d+)/);
+      const longT = matchLongT ? parseInt(matchLongT[1], 10) : 0;
+
+      const matchPostT = desc.match(/POST_TARGET:(\d+)/);
+      const postT = matchPostT ? parseInt(matchPostT[1], 10) : 0;
+
+      const matchCarouselT = desc.match(/CAROUSEL_TARGET:(\d+)/);
+      const carouselT = matchCarouselT ? parseInt(matchCarouselT[1], 10) : 0;
+
+      const matchThumbT = desc.match(/THUMBNAIL_TARGET:(\d+)/);
+      const thumbT = matchThumbT ? parseInt(matchThumbT[1], 10) : 0;
+
+      const matchBannerT = desc.match(/BANNER_TARGET:(\d+)/);
+      const bannerT = matchBannerT ? parseInt(matchBannerT[1], 10) : 0;
+
+      const matchShortA = desc.match(/SHORT_ACHIEVED:(\d+)/);
+      const shortA = matchShortA ? parseInt(matchShortA[1], 10) : 0;
+
+      const matchLongA = desc.match(/LONG_ACHIEVED:(\d+)/);
+      const longA = matchLongA ? parseInt(matchLongA[1], 10) : 0;
+
+      const matchPostA = desc.match(/POST_ACHIEVED:(\d+)/);
+      const postA = matchPostA ? parseInt(matchPostA[1], 10) : 0;
+
+      const matchCarouselA = desc.match(/CAROUSEL_ACHIEVED:(\d+)/);
+      const carouselA = matchCarouselA ? parseInt(matchCarouselA[1], 10) : 0;
+
+      const matchThumbA = desc.match(/THUMBNAIL_ACHIEVED:(\d+)/);
+      const thumbA = matchThumbA ? parseInt(matchThumbA[1], 10) : 0;
+
+      const matchBannerA = desc.match(/BANNER_ACHIEVED:(\d+)/);
+      const bannerA = matchBannerA ? parseInt(matchBannerA[1], 10) : 0;
+
+      const matchAch = desc.match(/ACHIEVED:(\d+)/);
+      let achVal = matchAch ? parseInt(matchAch[1], 10) : 0;
+      if ((t.status === 'COMPLETED' || t.status === 'VERIFIED') && achVal === 0 && targetVal > 0) {
+        achVal = targetVal;
+      }
+
+      const isCall = desc.includes('CHANNEL:call') || desc.includes('Call Target');
+      const isAmount = desc.includes('CHANNEL:amount') || desc.includes('Amount Target');
+
+      const isCreative = (
+        postT > 0 || carouselT > 0 || thumbT > 0 || bannerT > 0 || postA > 0 || carouselA > 0 || thumbA > 0 || bannerA > 0 ||
+        titleLower.includes('creative') || descLower.includes('creative') ||
+        titleLower.includes('graphic') || descLower.includes('graphic')
+      );
+
+      const isVideo = !isCreative && !isCall && !isAmount && (
+        shortT > 0 || longT > 0 || shortA > 0 || longA > 0 ||
+        titleLower.includes('video') || descLower.includes('video') ||
+        titleLower.includes('social channel') || descLower.includes('social channel') ||
+        descLower.includes('channel:vs') || descLower.includes('channel:youtube') || descLower.includes('channel:instagram') ||
+        (!isSalesDepartment && (title.startsWith('Daily Target:') || title.startsWith('Task:')))
+      );
+
+      if (isCall) {
+        callTarget += targetVal;
+        const callAchMatch = desc.match(/ACHIEVED_CALL:(\d+)/) || desc.match(/ACHIEVED:(\d+)/);
+        if (callAchMatch && callAchMatch[1]) {
+          callAchieved += parseInt(callAchMatch[1], 10);
+        } else if (t.status === 'COMPLETED' || t.status === 'VERIFIED') {
+          callAchieved += targetVal;
+        }
+      } else if (isAmount) {
+        amountTarget += targetVal;
+        const amtAchMatch = desc.match(/ACHIEVED_AMOUNT:(\d+)/) || desc.match(/ACHIEVED:(\d+)/);
+        if (amtAchMatch && amtAchMatch[1]) {
+          amountAchieved += parseInt(amtAchMatch[1], 10);
+        } else if (t.status === 'COMPLETED' || t.status === 'VERIFIED') {
+          amountAchieved += targetVal;
+        }
+      } else if (isCreative) {
+        const effTarget = targetVal > 0 ? targetVal : (postT + carouselT + thumbT + bannerT);
+        creativeTarget += effTarget;
+        creativePostTarget += postT;
+        creativeCarouselTarget += carouselT;
+        creativeThumbnailTarget += thumbT;
+        creativeBannerTarget += bannerT;
+
+        const effectivePostA = (t.status === 'COMPLETED' && postT > 0 && postA === 0) ? postT : postA;
+        const effectiveCarouselA = (t.status === 'COMPLETED' && carouselT > 0 && carouselA === 0) ? carouselT : carouselA;
+        const effectiveThumbA = (t.status === 'COMPLETED' && thumbT > 0 && thumbA === 0) ? thumbT : thumbA;
+        const effectiveBannerA = (t.status === 'COMPLETED' && bannerT > 0 && bannerA === 0) ? bannerT : bannerA;
+
+        creativePostAchieved += effectivePostA;
+        creativeCarouselAchieved += effectiveCarouselA;
+        creativeThumbnailAchieved += effectiveThumbA;
+        creativeBannerAchieved += effectiveBannerA;
+
+        const subSumAch = effectivePostA + effectiveCarouselA + effectiveThumbA + effectiveBannerA;
+        creativeAchieved += subSumAch > 0 ? subSumAch : (achVal > 0 ? achVal : (t.status === 'COMPLETED' ? effTarget : 0));
+      } else if (isVideo) {
+        const effTarget = targetVal > 0 ? targetVal : (shortT + longT);
+        videoTarget += effTarget;
+        videoShortTarget += shortT;
+        videoLongTarget += longT;
+
+        const effectiveShortA = (t.status === 'COMPLETED' && shortT > 0 && shortA === 0) ? shortT : shortA;
+        const effectiveLongA = (t.status === 'COMPLETED' && longT > 0 && longA === 0) ? longT : longA;
+
+        videoShortAchieved += effectiveShortA;
+        videoLongAchieved += effectiveLongA;
+
+        const subSumAch = effectiveShortA + effectiveLongA;
+        videoAchieved += subSumAch > 0 ? subSumAch : (achVal > 0 ? achVal : (t.status === 'COMPLETED' ? effTarget : 0));
+      } else if (isSalesDepartment && (title.startsWith('Daily Target:') || title.startsWith('Task:')) && targetVal > 0) {
+        callTarget += targetVal;
+        const callAchMatch = desc.match(/ACHIEVED_CALL:(\d+)/) || desc.match(/ACHIEVED:(\d+)/);
+        if (callAchMatch && callAchMatch[1]) {
+          callAchieved += parseInt(callAchMatch[1], 10);
+        } else if (t.status === 'COMPLETED' || t.status === 'VERIFIED') {
+          callAchieved += targetVal;
+        }
+      }
+    });
+
+    const dayReports = teamReports.filter((r: any) => {
+      if (r.user?.id !== userId) return false;
+      if (r.status !== 'SUBMITTED' && r.status !== 'VERIFIED') return false;
+      const repDate = new Date(r.createdAt || r.date);
+      return format(repDate, 'yyyy-MM-dd') === targetDateStr;
+    });
+
+    dayReports.forEach((r: any) => {
+      r.entries?.forEach((e: any) => {
+        try {
+          const vals = typeof e.fieldValues === 'string' ? JSON.parse(e.fieldValues) : e.fieldValues;
+          const cVal = vals?.CallAchieved ?? vals?.CallsAchieved ?? vals?.['Call Achieved'] ?? 0;
+          const aVal = vals?.AmountAchieved ?? vals?.['Amount Achieved'] ?? 0;
+          if (cVal) callAchieved = Math.max(callAchieved, parseInt(cVal, 10));
+          if (aVal) amountAchieved = Math.max(amountAchieved, parseInt(aVal, 10));
+        } catch {}
+      });
+    });
+
+    // Calculate Working Time with Interval Overlap Merging (Union of Active Time Intervals)
+    const userAllTasksForDate = tasks.filter((t: any) => {
+      if (t.assignedToId !== userId) return false;
+      const refDate = t.dueDate ? new Date(t.dueDate) : new Date(t.createdAt);
+      return format(refDate, 'yyyy-MM-dd') === targetDateStr;
+    });
+
+    const intervals: [number, number][] = [];
+
+    userAllTasksForDate.forEach((t: any) => {
+      let spent = t.timeSpent || 0;
+      if (t.status === 'IN_PROGRESS' && t.startedAt) {
+        const started = new Date(t.startedAt);
+        const cutoff = new Date(started);
+        if (started.getHours() >= 19) cutoff.setDate(cutoff.getDate() + 1);
+        cutoff.setHours(19, 0, 0, 0);
+        const effectiveEnd = Math.min(performanceNow, cutoff.getTime());
+        spent += Math.max(0, Math.floor((effectiveEnd - started.getTime()) / 1000));
+      }
+      if (spent > 0) {
+        let end = new Date(t.updatedAt || t.createdAt).getTime();
+        if (t.status === 'IN_PROGRESS') {
+          end = performanceNow;
+        }
+        const start = end - spent * 1000;
+        intervals.push([start, end]);
+      }
+    });
+
+    // Merge overlapping intervals
+    intervals.sort((a, b) => a[0] - b[0]);
+    const mergedIntervals: [number, number][] = [];
+
+    for (const curr of intervals) {
+      if (mergedIntervals.length === 0) {
+        mergedIntervals.push([...curr]);
+      } else {
+        const last = mergedIntervals[mergedIntervals.length - 1];
+        if (curr[0] <= last[1]) {
+          last[1] = Math.max(last[1], curr[1]);
+        } else {
+          mergedIntervals.push([...curr]);
+        }
+      }
+    }
+
+    let workingTimeSeconds = 0;
+    mergedIntervals.forEach(([st, en]) => {
+      workingTimeSeconds += Math.max(0, Math.floor((en - st) / 1000));
+    });
+
+    // If task time is 0, check user's checked-in attendance session time
+    const attRec = attendanceDetails[`${userId}_${targetDateStr}`];
+    if (attRec && attRec.checkInTime) {
+      const cTime = new Date(attRec.checkInTime).getTime();
+      let coTime = attRec.checkOutTime ? new Date(attRec.checkOutTime).getTime() : null;
+      const autoCheckoutMs = new Date(`${targetDateStr}T19:10:00`).getTime();
+      const isPastOrExpired = targetDateStr < todayStr || performanceNow >= autoCheckoutMs;
+      if (!coTime && isPastOrExpired) {
+        coTime = Math.max(cTime, autoCheckoutMs);
+      } else if (!coTime) {
+        coTime = performanceNow;
+      }
+      const brs = Array.isArray(attRec.breaks) ? attRec.breaks : [];
+      const totalBreaksSec = brs.reduce((acc: number, b: any) => acc + (Number(b.durationSeconds) || 0), 0);
+      const attWorkingSec = Math.max(0, Math.floor((coTime - cTime) / 1000) - totalBreaksSec);
+      if (workingTimeSeconds === 0) {
+        workingTimeSeconds = attWorkingSec;
+      }
+    }
+
+    const formatWorkingTime = (sec: number) => {
+      if (sec <= 0) return '0s';
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      if (h > 0) return `${h}h ${m.toString().padStart(2, '0')}m ${s.toString().padStart(2, '0')}s`;
+      if (m > 0) return `${m}m ${s.toString().padStart(2, '0')}s`;
+      return `${s}s`;
+    };
+
+    const formattedWorkingTime = formatWorkingTime(workingTimeSeconds);
+
+    const callPending = Math.max(0, callTarget - callAchieved);
+    const amountPending = Math.max(0, amountTarget - amountAchieved);
+    const videoPending = Math.max(0, videoTarget - videoAchieved);
+    const videoShortPending = Math.max(0, videoShortTarget - videoShortAchieved);
+    const videoLongPending = Math.max(0, videoLongTarget - videoLongAchieved);
+
+    const creativePending = Math.max(0, creativeTarget - creativeAchieved);
+    const creativePostPending = Math.max(0, creativePostTarget - creativePostAchieved);
+    const creativeCarouselPending = Math.max(0, creativeCarouselTarget - creativeCarouselAchieved);
+    const creativeThumbnailPending = Math.max(0, creativeThumbnailTarget - creativeThumbnailAchieved);
+    const creativeBannerPending = Math.max(0, creativeBannerTarget - creativeBannerAchieved);
+
+    const numericOverdue = (targetDateStr < todayStr)
+      ? ((callPending > 0 ? 1 : 0) + (amountPending > 0 ? 1 : 0) + (videoPending > 0 ? 1 : 0) + (creativePending > 0 ? 1 : 0))
+      : 0;
+
+    const numericInProgress = (targetDateStr === todayStr)
+      ? ((callPending > 0 ? 1 : 0) + (amountPending > 0 ? 1 : 0) + (videoPending > 0 ? 1 : 0) + (creativePending > 0 ? 1 : 0))
+      : 0;
+
+    const hasTargets = callTarget > 0 || amountTarget > 0 || videoTarget > 0 || creativeTarget > 0 || dayTasks.length > 0 || workingTimeSeconds > 0;
+
+    let isAchieved = false;
+    let isInProgress = false;
+    let isCompletedLate = false;
+
+    if (hasTargets) {
+      if (pendingTasksCount > 0 || numericOverdue > 0) {
+        isAchieved = false;
+        isInProgress = false;
+        isCompletedLate = false;
+      } else if (inProgressCount > 0 || numericInProgress > 0) {
+        isInProgress = true;
+        isAchieved = false;
+        isCompletedLate = false;
+      } else if (completedLateCount > 0 && completedOnTimeCount === 0) {
+        isCompletedLate = true;
+        isAchieved = false;
+        isInProgress = false;
+      } else if (completedOnTimeCount > 0 || (completedTasksCount > 0 && completedLateCount === 0) || workingTimeSeconds > 0 || (callTarget > 0 && callPending === 0) || (amountTarget > 0 && amountPending === 0) || (videoTarget > 0 && videoPending === 0) || (creativeTarget > 0 && creativePending === 0)) {
+        isAchieved = true;
+        isInProgress = false;
+        isCompletedLate = false;
+      }
+    }
+
+    const isHalfDay = userAtt === 'HL' || dayTasks.some((t: any) => t.title?.includes('[HL]') || t.description?.includes('[HL]') || t.title?.toLowerCase().includes('half day'));
+
+    return {
+      date: targetDate,
+      hasTargets,
+      isAchieved,
+      isInProgress,
+      isCompletedLate,
+      isAbsent: false,
+      isHalfDay,
+      isOffDay: false,
+      offLabel: '',
+      userAtt,
+      callTarget,
+      callAchieved,
+      callPending,
+      amountTarget,
+      amountAchieved,
+      amountPending,
+      videoTarget,
+      videoAchieved,
+      videoPending,
+      videoShortTarget,
+      videoShortAchieved,
+      videoShortPending,
+      videoLongTarget,
+      videoLongAchieved,
+      videoLongPending,
+      creativeTarget,
+      creativeAchieved,
+      creativePending,
+      creativePostTarget,
+      creativePostAchieved,
+      creativePostPending,
+      creativeCarouselTarget,
+      creativeCarouselAchieved,
+      creativeCarouselPending,
+      creativeThumbnailTarget,
+      creativeThumbnailAchieved,
+      creativeThumbnailPending,
+      creativeBannerTarget,
+      creativeBannerAchieved,
+      creativeBannerPending,
+      dayTasks,
+      pendingTasksList,
+      inProgressTasksList,
+      totalAssignedTasks,
+      completedTasksCount,
+      completedOnTimeCount,
+      completedLateCount,
+      inProgressCount,
+      pendingTasksCount,
+      isFutureAssigned,
+      workingTimeSeconds,
+      formattedWorkingTime
+    };
+  };
+
+  const parseTaskTitleDetails = (taskObj: any) => {
+    const titleStr = typeof taskObj === 'string' ? taskObj : taskObj?.title || '';
+    const descStr = typeof taskObj === 'object' ? taskObj?.description || '' : '';
+
+    let brandName = '';
+    let taskType = '';
+    let taskName = '';
+    let assignBy = '';
+    let forClient = '';
+
+    const forDesc = descStr.match(/FOR:([^|]+)/);
+    const brandDesc = descStr.match(/BRAND:([^|]+)/);
+    const typeDesc = descStr.match(/TYPE:([^|]+)/);
+    const nameDesc = descStr.match(/NAME:([^|]+)/);
+    const assignByDesc = descStr.match(/ASSIGNED_BY:([^|]+)/);
+
+    if (forDesc && forDesc[1].trim()) forClient = forDesc[1].trim();
+    if (brandDesc && brandDesc[1].trim()) brandName = brandDesc[1].trim();
+    if (typeDesc && typeDesc[1].trim()) taskType = typeDesc[1].trim();
+    if (nameDesc && nameDesc[1].trim()) taskName = nameDesc[1].trim();
+    if (assignByDesc && assignByDesc[1].trim()) assignBy = assignByDesc[1].trim();
+
+    if (!brandName || !taskType || !taskName) {
+      const brandMatch = titleStr.match(/^\[(.*?)\]\s*(.*)$/);
+      if (brandMatch) {
+        if (!brandName) brandName = brandMatch[1].trim();
+        if (!forClient) forClient = brandMatch[1].trim();
+        const rest = brandMatch[2];
+        const typeSplit = rest.split(':');
+        if (typeSplit.length > 1) {
+          if (!taskType) taskType = typeSplit[0].trim();
+          if (!taskName) taskName = typeSplit.slice(1).join(':').trim();
+        } else {
+          if (!taskName) taskName = rest.trim();
+        }
+      } else {
+        if (titleStr.startsWith('Daily Target:')) {
+          const remainder = titleStr.replace('Daily Target:', '').trim();
+          if (isSalesDepartment || remainder.includes('call') || remainder.includes('amount') || descStr.includes('CHANNEL:call') || descStr.includes('CHANNEL:amount')) {
+            const isCall = remainder.toLowerCase().includes('call') || descStr.includes('CHANNEL:call');
+            const isAmount = remainder.toLowerCase().includes('amount') || descStr.includes('CHANNEL:amount');
+            if (isCall) {
+              taskType = 'Calling';
+              taskName = remainder.toLowerCase().includes('recovery') ? 'Recovery (Calling)' : 'Sales (Calling)';
+            } else if (isAmount) {
+              taskType = 'Payment Recovery';
+              taskName = remainder.toLowerCase().includes('recovery') ? 'Recovery (Amount)' : 'Sales (Amount)';
+            } else {
+              taskType = 'Sales Task';
+              taskName = remainder;
+            }
+          }
+        }
+        const typeSplit = titleStr.split(':');
+        if (typeSplit.length > 1) {
+          if (!taskType) taskType = typeSplit[0].trim();
+          if (!taskName) taskName = typeSplit.slice(1).join(':').trim();
+        } else if (!taskName) {
+          taskName = titleStr.trim();
+        }
+      }
+    }
+
+    if (!forClient) forClient = brandName || 'Vastu Shikhar';
+    if (!assignBy) assignBy = taskObj?.createdBy?.name || 'Self';
+    if (!brandName) brandName = forClient || 'General Brand';
+    if (!taskType) taskType = isSEODepartment ? 'On-Page SEO' : (isEcommerceDepartment ? 'Product Listing' : (isSalesDepartment ? 'Calling' : (isStandardTaskDepartment ? `${departmentName} Task` : 'General Task')));
+    if (!taskName) taskName = isSEODepartment ? (taskType || 'SEO Task') : (isEcommerceDepartment ? (taskType || 'E-commerce Task') : (isSalesDepartment ? (taskType || 'Sales Task') : (isStandardTaskDepartment ? (taskType || `${departmentName} Task`) : 'Additional Task')));
+
+    let target = 0;
+    const targetMatch = descStr.match(/TARGET:(\d+)/);
+    if (targetMatch) {
+      target = parseInt(targetMatch[1], 10);
+    } else if (taskObj?.target) {
+      target = parseInt(taskObj.target, 10) || 0;
+    }
+
+    let achieved = 0;
+    const achMatch = descStr.match(/ACHIEVED:(\d+)/) || descStr.match(/ACHIEVED_CALL:(\d+)/);
+    if (achMatch && achMatch[1]) {
+      achieved = parseInt(achMatch[1], 10);
+    } else if (taskObj?.status === 'COMPLETED' || taskObj?.status === 'VERIFIED') {
+      achieved = target > 0 ? target : 1;
+    }
+
+    if (taskName === 'Ad Creative' || taskName === 'Social Channels') {
+      const subParts: string[] = [];
+      const shortM = descStr.match(/SHORT_TARGET:(\d+)/);
+      const longM = descStr.match(/LONG_TARGET:(\d+)/);
+      const postM = descStr.match(/POST_TARGET:(\d+)/);
+      const carM = descStr.match(/CAROUSEL_TARGET:(\d+)/);
+      const thumbM = descStr.match(/THUMBNAIL_TARGET:(\d+)/);
+      const banM = descStr.match(/BANNER_TARGET:(\d+)/);
+      if (postM && parseInt(postM[1]) > 0) subParts.push(`Post: ${postM[1]}`);
+      if (carM && parseInt(carM[1]) > 0) subParts.push(`Carousel: ${carM[1]}`);
+      if (thumbM && parseInt(thumbM[1]) > 0) subParts.push(`Thumbnail: ${thumbM[1]}`);
+      if (banM && parseInt(banM[1]) > 0) subParts.push(`Banner: ${banM[1]}`);
+      if (shortM && parseInt(shortM[1]) > 0) subParts.push(`Short: ${shortM[1]}`);
+      if (longM && parseInt(longM[1]) > 0) subParts.push(`Long: ${longM[1]}`);
+      if (subParts.length > 0) {
+        taskName = `${taskName} (${subParts.join(', ')})`;
+      }
+    }
+
+    const startDateTag = descStr.match(/START_DATE:([^|]+)/);
+    const startDate = taskObj?.startDate 
+      ? new Date(taskObj.startDate).toISOString() 
+      : (startDateTag ? startDateTag[1].trim() : (taskObj?.createdAt ? new Date(taskObj.createdAt).toISOString() : null));
+
+    const timelineTag = descStr.match(/TIMELINE:([^|]+)/);
+    const timelineType: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUSTOM' = (timelineTag ? timelineTag[1].trim() : (taskObj?.frequency || 'DAILY')) as any;
+
+    const weekDaysTag = descStr.match(/WEEK_DAYS:([^|]+)/);
+    const weekDays: string[] = weekDaysTag && weekDaysTag[1].trim() ? weekDaysTag[1].trim().split(',').map((s: string) => s.trim().toUpperCase()) : [];
+
+    const monthStartDayTag = descStr.match(/MONTH_START_DAY:(\d+)/);
+    const monthEndDayTag = descStr.match(/MONTH_END_DAY:(\d+)/);
+    const legacyMonthDayTag = descStr.match(/MONTH_DAY:(\d+)/);
+    const monthStartDay: number = monthStartDayTag 
+      ? parseInt(monthStartDayTag[1], 10) 
+      : (legacyMonthDayTag ? parseInt(legacyMonthDayTag[1], 10) : (startDate ? new Date(startDate).getDate() : 1));
+    const monthEndDay: number = monthEndDayTag ? parseInt(monthEndDayTag[1], 10) : monthStartDay;
+    const monthDay: number = monthStartDay;
+
+    let timelineDisplay = 'Daily';
+    if (timelineType === 'WEEKLY') {
+      const dayNames = weekDays.length > 0 ? weekDays.map((d: string) => d.charAt(0) + d.slice(1).toLowerCase()).join(', ') : 'Custom Days';
+      timelineDisplay = `Weekly (${dayNames})`;
+    } else if (timelineType === 'MONTHLY') {
+      timelineDisplay = monthStartDay === monthEndDay
+        ? `Monthly (Day ${monthStartDay})`
+        : `Monthly (Day ${monthStartDay} - ${monthEndDay})`;
+    } else if (timelineType === 'CUSTOM') {
+      timelineDisplay = 'Custom';
+    }
+
+    let taskDescription = '';
+    const descMatch = descStr.match(/DESC:([^|]+)/) || descStr.match(/DESCRIPTION:([^|]+)/);
+    if (descMatch && descMatch[1].trim()) {
+      taskDescription = descMatch[1].trim();
+    }
+
+    return { brandName, taskType, taskName, assignBy, forClient, target, achieved, startDate, timelineType, weekDays, monthDay, monthStartDay, monthEndDay, timelineDisplay, taskDescription };
+  };
+
+  // Attendance state: P = Present, AB = Absent, HL = Half Day / Leave, OFF = Weekly Off / Holiday
+  const [attendanceState, setAttendanceState] = useState<Record<string, 'P' | 'AB' | 'HL'>>({});
+  const [attendanceDetails, setAttendanceDetails] = useState<Record<string, any>>({});
+  const [holidaysList, setHolidaysList] = useState<any[]>([]);
+
+  useEffect(() => {
+    fetch('/api/holidays')
+      .then(res => res.json())
+      .then(data => {
+        if (data.holidays && Array.isArray(data.holidays)) {
+          setHolidaysList(data.holidays);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const holidayMap = new Map(holidaysList.filter(h => h.date).map(h => [h.date, h] as const));
+
+  // Helper to load attendance for a given month or date
+  const loadAttendanceMonth = useCallback((monthStr: string) => {
+    fetch(`/api/attendance?month=${monthStr}&_t=${Date.now()}`)
+      .then(res => res.json())
+      .then(data => {
+        if (data.attendances && Array.isArray(data.attendances)) {
+          const map: Record<string, 'P' | 'AB' | 'HL'> = {};
+          const details: Record<string, any> = {};
+          for (const a of data.attendances) {
+            map[`${a.userId}_${a.date}`] = a.status === 'PRESENT' ? 'P' : a.status === 'HALF_DAY' ? 'HL' : 'AB';
+            details[`${a.userId}_${a.date}`] = a;
+          }
+          setAttendanceState(prev => ({ ...prev, ...map }));
+          setAttendanceDetails(prev => ({ ...prev, ...details }));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // 1. Initial load: fetch entire current month attendance so calendar & availability have accurate past history
+  useEffect(() => {
+    const currentMonthStr = format(new Date(), 'yyyy-MM');
+    loadAttendanceMonth(currentMonthStr);
+  }, [loadAttendanceMonth]);
+
+  // 2. Performance Calendar: fetch attendance for the inspected month whenever opened or month navigated
+  useEffect(() => {
+    if (perfCalendarOpen) {
+      const monthStr = format(perfMonthDate, 'yyyy-MM');
+      loadAttendanceMonth(monthStr);
+    }
+  }, [perfCalendarOpen, perfMonthDate, loadAttendanceMonth]);
+
+  const isEditingTask = !!editingTask;
+  useEffect(() => {
+    if (assignDialogOpen || isEditingTask) {
+      const targetDate = globalTargetDate || format(new Date(), 'yyyy-MM-dd');
+      fetch(`/api/attendance?date=${targetDate}`)
+        .then(res => res.json())
+        .then(data => {
+          if (data.attendances && Array.isArray(data.attendances)) {
+            const map: Record<string, 'P' | 'AB' | 'HL'> = {};
+            const details: Record<string, any> = {};
+            for (const a of data.attendances) {
+              map[`${a.userId}_${a.date}`] = a.status === 'PRESENT' ? 'P' : a.status === 'HALF_DAY' ? 'HL' : 'AB';
+              details[`${a.userId}_${a.date}`] = a;
+            }
+            setAttendanceState(prev => ({ ...prev, ...map }));
+            setAttendanceDetails(prev => ({ ...prev, ...details }));
+          }
+        })
+        .catch(() => {});
+    }
+  }, [assignDialogOpen, isEditingTask, globalTargetDate]);
+
+  const getAttendance = (userId: string, dateStr?: string) => {
+    if (!userId) return 'P';
+    let cleanDate = dateStr;
+    if (cleanDate && cleanDate.includes('T')) {
+      cleanDate = cleanDate.split('T')[0];
+    }
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
+    const targetDate = cleanDate || todayStr;
+
+    const recordStatus = attendanceState[`${userId}_${targetDate}`];
+
+    if (recordStatus === 'P') return 'P';
+    if (recordStatus === 'HL') return 'HL';
+    if (recordStatus === 'AB') return 'AB';
+
+    // Check if it's Sunday or an official Holiday and the member did not check in
+    const parsedDate = new Date(`${targetDate}T12:00:00`);
+    const isSunday = !isNaN(parsedDate.getTime()) && parsedDate.getDay() === 0;
+    const holidayRec = holidayMap.get(targetDate);
+    const isOfficialHoliday = holidayRec?.type === 'HOLIDAY';
+
+    if (isSunday || isOfficialHoliday) {
+      return 'OFF';
+    }
+
+    if (targetDate <= todayStr) {
+      // Past workday with no check-in -> Absent
+      return 'AB';
+    } else {
+      // Future workday -> Available
+      return 'P';
+    }
+  };
+
+  const [activeAssignModule, setActiveAssignModule] = useState<string>(() => modules?.[0]?.id || '');
+  useEffect(() => {
+    if (!activeAssignModule && modules && modules.length > 0) {
+      setActiveAssignModule(modules[0].id);
+    }
+  }, [modules, activeAssignModule]);
+  const currentUserObj = (teamMembers || []).find((m: any) => m.id === currentUserId);
+  const defaultAssignBy = currentUserObj?.name || (currentUserRole === 'DEPARTMENT_MANAGER' ? 'Manager' : 'Self');
+  const allAssignableMembers = (() => {
+    const list = [...(teamMembers || [])];
+    (tasks || []).forEach((t: any) => {
+      if (t.assignedTo && !list.some((m: any) => m.id === t.assignedTo.id)) {
+        list.push(t.assignedTo);
+      }
+    });
+    if (currentUserId) {
+      const idx = list.findIndex((m: any) => m.id === currentUserId);
+      if (idx === -1) {
+        list.unshift({ 
+          id: currentUserId, 
+          name: currentUserObj?.name || (currentUserRole === 'DEPARTMENT_MANAGER' ? 'Social Media Manager' : 'Manager'), 
+          role: { name: currentUserRole } 
+        });
+      } else if (!list[idx].name || list[idx].name.toLowerCase().includes('self')) {
+        list[idx].name = currentUserObj?.name || (currentUserRole === 'DEPARTMENT_MANAGER' ? 'Social Media Manager' : 'Manager');
+      }
+    }
+    return list;
+  })();
+
+  const [nonCoreTaskRows, setNonCoreTaskRows] = useState<Array<{
+    id: string;
+    moduleId: string;
+    brandName: string;
+    forClient?: string;
+    taskType: string;
+    isCustomTaskType?: boolean;
+    taskName: string;
+    description?: string;
+    keyPoints?: TaskChecklistItem[];
+    assignBy: string;
+    assignedToId: string;
+    assignedToIds?: string[];
+    startDate: string;
+    dueDate: string;
+    timelineType: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUSTOM';
+    weekDays: string[];
+    monthDay: number;
+    monthStartDay?: number;
+    monthEndDay?: number;
+    target: number | string;
+  }>>([
+    { 
+      id: '1', 
+      moduleId: '', 
+      brandName: '', 
+      forClient: 'Vastu Shikhar',
+      taskType: '', 
+      isCustomTaskType: false,
+      taskName: '', 
+      description: '',
+      keyPoints: [],
+      assignBy: defaultAssignBy, 
+      assignedToId: currentUserRole === 'TEAM_MEMBER' ? currentUserId : '', 
+      assignedToIds: (currentUserRole === 'TEAM_MEMBER' && currentUserId) ? [currentUserId] : [],
+      startDate: `${format(new Date(), 'yyyy-MM-dd')}T10:00`,
+      dueDate: `${format(new Date(), 'yyyy-MM-dd')}T19:00`,
+      timelineType: 'DAILY',
+      weekDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'],
+      monthDay: new Date().getDate() || 1,
+      target: 0 
+    }
+  ]);
+
+  const addNonCoreRow = (defaultModId?: string) => {
+    const todayStr = globalTargetDate || format(new Date(), 'yyyy-MM-dd');
+    setNonCoreTaskRows(prev => [
+      ...prev,
+      { 
+        id: Date.now().toString(), 
+        moduleId: defaultModId || activeAssignModule || modules[0]?.id || '', 
+        brandName: '', 
+        forClient: 'Vastu Shikhar',
+        taskType: '', 
+        isCustomTaskType: false,
+        taskName: '', 
+        description: '',
+        keyPoints: [],
+        assignBy: defaultAssignBy,
+        assignedToId: currentUserRole === 'TEAM_MEMBER' ? currentUserId : '', 
+        assignedToIds: (currentUserRole === 'TEAM_MEMBER' && currentUserId) ? [currentUserId] : [],
+        startDate: `${todayStr}T10:00`,
+        dueDate: `${todayStr}T19:00`,
+        timelineType: 'DAILY',
+        weekDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'],
+        monthDay: new Date(todayStr).getDate() || 1,
+        target: 0 
+      }
+    ]);
+  };
+
+  const handleGlobalTargetDateChange = (newDate: string) => {
+    setGlobalTargetDate(newDate);
+    setNonCoreTaskRows(prev => prev.map(r => {
+      const prevStartTime = r.startDate && r.startDate.includes('T') ? r.startDate.split('T')[1] : '10:00';
+      const prevDueTime = r.dueDate && r.dueDate.includes('T') ? r.dueDate.split('T')[1] : '19:00';
+      return {
+        ...r,
+        startDate: `${newDate}T${prevStartTime}`,
+        dueDate: `${newDate}T${prevDueTime}`,
+        monthDay: new Date(newDate).getDate() || r.monthDay
+      };
+    }));
+  };
+
+  const removeNonCoreRow = (id: string) => {
+    setNonCoreTaskRows(prev => prev.length > 1 ? prev.filter(r => r.id !== id) : prev);
+  };
+
+  const updateNonCoreRow = (id: string, field: string, value: any) => {
+    setNonCoreTaskRows(prev => prev.map(r => {
+      if (r.id !== id) return r;
+      if ((field === 'startDate' || field === 'dueDate') && (r.timelineType === 'DAILY' || r.timelineType === 'WEEKLY' || r.timelineType === 'MONTHLY')) {
+        // Recurring tasks start and due dates are automatically fixed to office hours
+        return r;
+      }
+      const finalVal = field === 'dueDate' ? adjustDueDateTime(value, r.dueDate) : value;
+
+      const extraUpdates: any = {};
+      if (field === 'timelineType') {
+        if (value === 'DAILY' || value === 'WEEKLY' || value === 'MONTHLY') {
+          const targetDayStr = format(new Date(), 'yyyy-MM-dd');
+          extraUpdates.startDate = `${targetDayStr}T10:00`;
+          extraUpdates.dueDate = '';
+        } else {
+          const targetDayStr = globalTargetDate || format(new Date(), 'yyyy-MM-dd');
+          if (!r.startDate) extraUpdates.startDate = `${targetDayStr}T10:00`;
+          if (!r.dueDate) extraUpdates.dueDate = `${targetDayStr}T19:00`;
+        }
+      }
+
+      if (field === 'assignedToIds') {
+        const nextIds = Array.isArray(value) ? value : (value ? [value] : []);
+        return { 
+          ...r, 
+          assignedToIds: nextIds, 
+          assignedToId: nextIds[0] || '', 
+          ...extraUpdates 
+        };
+      }
+
+      if (field === 'assignedToId') {
+        return {
+          ...r,
+          assignedToId: value,
+          assignedToIds: value ? [value] : [],
+          ...extraUpdates
+        };
+      }
+
+      if (field === 'dueDate') {
+        const targetDayStr = (r.timelineType === 'DAILY' || r.timelineType === 'WEEKLY' || r.timelineType === 'MONTHLY')
+          ? format(new Date(), 'yyyy-MM-dd')
+          : (finalVal ? finalVal.split('T')[0] : (globalTargetDate || format(new Date(), 'yyyy-MM-dd')));
+
+        const currentIds = r.assignedToIds || (r.assignedToId ? [r.assignedToId] : []);
+        const absentMembers = currentIds.filter((uid: string) => getAttendance(uid, targetDayStr) === 'AB');
+        if (absentMembers.length > 0) {
+          const names = absentMembers.map((uid: string) => allAssignableMembers.find((m: any) => m.id === uid)?.name || 'Member').join(', ');
+          setTimeout(() => {
+            alert(`${names} is marked Absent on ${targetDayStr}. Removed from task assignment.`);
+          }, 50);
+          const validIds = currentIds.filter((uid: string) => !absentMembers.includes(uid));
+          return { ...r, [field]: finalVal, ...extraUpdates, assignedToIds: validIds, assignedToId: validIds[0] || '' };
+        }
+      }
+      return { ...r, [field]: finalVal, ...extraUpdates };
+    }));
+  };
+
+  const handleSaveNonCoreAssignments = async (moduleId?: string) => {
+    setIsAssigning(true);
+    try {
+      const rowsWithWork = nonCoreTaskRows.filter(r => {
+        return r.taskName.trim() || (isSEODepartment && (r.taskType || r.forClient));
+      });
+
+      if (rowsWithWork.length === 0) {
+        alert("Please enter a Task Name for at least one task.");
+        setIsAssigning(false);
+        return;
+      }
+
+      const missingAssigned = rowsWithWork.some(r => {
+        const assignedIds = currentUserRole === 'TEAM_MEMBER' 
+          ? (currentUserId ? [currentUserId] : []) 
+          : (r.assignedToIds && r.assignedToIds.length > 0 ? r.assignedToIds : (r.assignedToId ? [r.assignedToId] : []));
+        return assignedIds.length === 0;
+      });
+      if (missingAssigned) {
+        alert("Please select Assigned To for all tasks.");
+        setIsAssigning(false);
+        return;
+      }
+
+      // Strict validation: Start Date & Time is mandatory only for non-recurring tasks!
+      const missingStartDate = rowsWithWork.some(r => r.timelineType !== 'DAILY' && r.timelineType !== 'WEEKLY' && r.timelineType !== 'MONTHLY' && (!r.startDate || !r.startDate.trim()));
+      if (missingStartDate) {
+        alert("Start Date & Time is mandatory! Please select Start Date & Time for all tasks.");
+        setIsAssigning(false);
+        return;
+      }
+
+      // Strict validation: Due Date & Time is mandatory only for non-recurring tasks!
+      const missingDueDate = rowsWithWork.some(r => r.timelineType !== 'DAILY' && r.timelineType !== 'WEEKLY' && r.timelineType !== 'MONTHLY' && (!r.dueDate || !r.dueDate.trim()));
+      if (missingDueDate) {
+        alert("Due Date & Time is mandatory! Please select Due Date & Time for all tasks.");
+        setIsAssigning(false);
+        return;
+      }
+
+      // Strict validation: Start Date cannot be after Due Date (for non-recurring tasks)
+      const invalidDates = rowsWithWork.some(r => r.timelineType !== 'DAILY' && r.timelineType !== 'WEEKLY' && r.timelineType !== 'MONTHLY' && r.startDate && r.dueDate && new Date(r.startDate) > new Date(r.dueDate));
+      if (invalidDates) {
+        alert("Start Date & Time cannot be after Due Date & Time.");
+        setIsAssigning(false);
+        return;
+      }
+
+      // Strict validation: Working days must be selected for weekly tasks!
+      const missingWeekDays = rowsWithWork.some(r => r.timelineType === 'WEEKLY' && (!r.weekDays || r.weekDays.length === 0));
+      if (missingWeekDays) {
+        alert("Please select at least one working day for weekly tasks.");
+        setIsAssigning(false);
+        return;
+      }
+
+      // Strict validation: Assignee cannot be Absent on task start/due date
+      for (const r of rowsWithWork) {
+        const assignedIds = currentUserRole === 'TEAM_MEMBER' 
+          ? (currentUserId ? [currentUserId] : []) 
+          : (r.assignedToIds && r.assignedToIds.length > 0 ? r.assignedToIds : (r.assignedToId ? [r.assignedToId] : []));
+        const targetDayStr = (r.timelineType === 'DAILY' || r.timelineType === 'WEEKLY' || r.timelineType === 'MONTHLY')
+          ? format(new Date(), 'yyyy-MM-dd')
+          : (r.dueDate ? r.dueDate.split('T')[0] : (globalTargetDate || format(new Date(), 'yyyy-MM-dd')));
+
+        for (const assignedId of assignedIds) {
+          if (getAttendance(assignedId, targetDayStr) === 'AB') {
+            const memberName = allAssignableMembers.find((m: any) => m.id === assignedId)?.name || 'Member';
+            alert(`Cannot assign task to ${memberName}: Member is marked Absent on ${targetDayStr}.`);
+            setIsAssigning(false);
+            return;
+          }
+        }
+      }
+
+      const validRows = rowsWithWork;
+
+      const payload = validRows.flatMap(r => {
+        const targetModId = r.moduleId || moduleId || activeAssignModule;
+        const modObj = modules.find((m: any) => m.id === targetModId);
+        const modName = modObj?.name || 'Task';
+        const isAdditional = modName.toLowerCase().includes('additional');
+        const isSEO = isSEODepartment || modName.toLowerCase().includes('seo');
+        const forVal = r.forClient || r.brandName || (isSEO ? 'Vastu Shikhar' : '');
+
+        const isEcom = isEcommerceDepartment || modName.toLowerCase().includes('commerce');
+        const isStandard = isStandardTaskDepartment || isSalesDepartment || isEcom || isAdditional;
+
+        let fullTitle = '';
+        if (isSEO) {
+          const forPrefix = forVal ? `[${forVal}] ` : '';
+          const typePrefix = r.taskType ? `${r.taskType}: ` : '';
+          fullTitle = `${forPrefix}${typePrefix}${r.taskName || r.taskType || 'SEO Task'}`;
+        } else if (isStandard) {
+          const typePrefix = r.taskType ? `${r.taskType}: ` : '';
+          fullTitle = `${typePrefix}${r.taskName || r.taskType || 'Task'}`;
+        } else {
+          const brandPrefix = r.brandName ? `[${r.brandName}] ` : '';
+          const typePrefix = r.taskType ? `${r.taskType}: ` : '';
+          fullTitle = `${brandPrefix}${typePrefix}${r.taskName}`;
+        }
+
+        const assignedIds = currentUserRole === 'TEAM_MEMBER' 
+          ? (currentUserId ? [currentUserId] : []) 
+          : (r.assignedToIds && r.assignedToIds.length > 0 ? r.assignedToIds : (r.assignedToId ? [r.assignedToId] : [currentUserId]));
+
+        return assignedIds.map((finalAssignedTo: string) => ({
+          userId: finalAssignedTo,
+          moduleId: targetModId,
+          moduleName: modName,
+          brandName: isSEO ? forVal : (isStandard ? '' : r.brandName),
+          forClient: isSEO ? forVal : '',
+          taskType: r.taskType || (isSEO ? 'On-Page SEO' : (isEcom ? 'Product Listing' : (isStandard ? `${departmentName} Task` : 'General Task'))),
+          taskName: r.taskName || (isSEO ? (r.taskType || 'SEO Task') : 'Task'),
+          description: r.description ? r.description.trim() : '',
+          keyPoints: r.keyPoints || [],
+          assignBy: (r.assignBy !== undefined && r.assignBy.trim() !== '') ? r.assignBy.trim() : defaultAssignBy,
+          taskTitle: fullTitle,
+          target: isNaN(parseInt(r.target as any, 10)) ? 0 : Math.max(0, parseInt(r.target as any, 10)),
+          startDate: (r.timelineType === 'DAILY' || r.timelineType === 'WEEKLY' || r.timelineType === 'MONTHLY') ? `${format(new Date(), 'yyyy-MM-dd')}T10:00:00` : (r.startDate ? new Date(r.startDate).toISOString() : new Date().toISOString()),
+          dueDate: (r.timelineType === 'DAILY' || r.timelineType === 'WEEKLY' || r.timelineType === 'MONTHLY') ? undefined : (r.dueDate ? new Date(r.dueDate).toISOString() : undefined),
+          timelineType: r.timelineType || 'DAILY',
+          weekDays: r.timelineType === 'WEEKLY' ? (r.weekDays?.length > 0 ? r.weekDays : ['MON', 'TUE', 'WED']) : [],
+          monthStartDay: r.timelineType === 'MONTHLY' ? (r.monthStartDay || r.monthDay || 1) : undefined,
+          monthEndDay: r.timelineType === 'MONTHLY' ? (r.monthEndDay || r.monthStartDay || r.monthDay || 1) : undefined,
+          monthDay: r.timelineType === 'MONTHLY' ? (r.monthStartDay || r.monthDay || 1) : undefined
+        }));
+      });
+
+      const res = await fetch('/api/departments/my/tasks/assign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ assignments: payload, departmentId: modules[0]?.departmentId })
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || "Failed to assign tasks");
+      }
+
+      const todayStr = format(new Date(), 'yyyy-MM-dd');
+      setNonCoreTaskRows([{ 
+        id: '1', 
+        moduleId: activeAssignModule, 
+        brandName: '', 
+        forClient: 'Vastu Shikhar',
+        taskType: '', 
+        isCustomTaskType: false,
+        taskName: '', 
+        description: '',
+        keyPoints: [],
+        assignBy: defaultAssignBy, 
+        assignedToId: currentUserRole === 'TEAM_MEMBER' ? currentUserId : '', 
+        assignedToIds: (currentUserRole === 'TEAM_MEMBER' && currentUserId) ? [currentUserId] : [],
+        startDate: `${todayStr}T10:00`,
+        dueDate: '', 
+        timelineType: 'DAILY',
+        weekDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'],
+        monthDay: new Date(todayStr).getDate() || 1,
+        target: 0 
+      }]);
+      setAssignDialogOpen(false);
+      alert("Tasks assigned successfully!");
+      router.refresh();
+    } catch (err: any) {
+      console.error(err);
+      alert(err.message || "Failed to assign tasks.");
+    } finally {
+      setIsAssigning(false);
+    }
+  };
+
+  const handleOpenEditModal = (task: any) => {
+    const details = parseTaskTitleDetails(task);
+    setEditingTask(task);
+    setEditTaskType(details.taskType || '');
+    setEditIsCustomTaskType(false);
+    setEditTaskName(details.taskName || '');
+    setEditBrandOrClient(details.forClient || details.brandName || '');
+    setEditAssignBy(details.assignBy || defaultAssignBy);
+    setEditAssignedToId(task.assignedToId || task.assignedTo?.id || '');
+    setEditTarget(details.target !== undefined ? details.target : 0);
+    const initialStart = details.startDate ? format(new Date(details.startDate), "yyyy-MM-dd'T'HH:mm") : (task.startDate ? format(new Date(task.startDate), "yyyy-MM-dd'T'HH:mm") : format(new Date(), "yyyy-MM-dd'T'10:00"));
+    setEditStartDate(initialStart);
+    setEditDueDate(task.dueDate ? format(new Date(task.dueDate), "yyyy-MM-dd'T'HH:mm") : '');
+    setEditTimelineType(details.timelineType || 'DAILY');
+    setEditWeekDays(details.weekDays?.length > 0 ? details.weekDays : ['MON', 'TUE', 'WED']);
+    setEditMonthStartDay(details.monthStartDay || details.monthDay || 1);
+    setEditMonthEndDay(details.monthEndDay || details.monthStartDay || details.monthDay || 1);
+    setEditMonthDay(details.monthStartDay || details.monthDay || 1);
+    setEditDescription(details.taskDescription || '');
+    setEditKeyPoints(parseChecklistFromDesc(task.description || ''));
+  };
+
+  const handleSaveEditedTask = async () => {
+    if (!editingTask) return;
+    if (!editTaskName.trim()) {
+      alert("Please enter a Task Name.");
+      return;
+    }
+    if (!editAssignedToId) {
+      alert("Please select Assigned To.");
+      return;
+    }
+    const isEditRecurring = editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY';
+    if (!isEditRecurring) {
+      if (!editStartDate.trim()) {
+        alert("Start Date & Time is mandatory.");
+        return;
+      }
+      if (!editDueDate.trim()) {
+        alert("Due Date & Time is mandatory.");
+        return;
+      }
+      if (new Date(editStartDate) > new Date(editDueDate)) {
+        alert("Start Date & Time cannot be after Due Date & Time.");
+        return;
+      }
+    }
+
+    const editDayStr = editDueDate ? editDueDate.split('T')[0] : format(new Date(), 'yyyy-MM-dd');
+    if (getAttendance(editAssignedToId, editDayStr) === 'AB') {
+      const memberName = allAssignableMembers.find((m: any) => m.id === editAssignedToId)?.name || 'Member';
+      alert(`Cannot assign task to ${memberName}: Member is marked Absent on this due date (${editDayStr}).`);
+      return;
+    }
+
+    setIsSavingEdit(true);
+    try {
+      const isSEO = isSEODepartment || (editingTask.description || '').toLowerCase().includes('seo');
+      const isEcom = isEcommerceDepartment || (editingTask.description || '').toLowerCase().includes('commerce');
+      const isAdditional = (editingTask.description || '').toLowerCase().includes('additional');
+      const isStandard = isStandardTaskDepartment || isSalesDepartment || isEcom || isAdditional;
+
+      let fullTitle = '';
+      if (isSEO) {
+        const forPrefix = editBrandOrClient ? `[${editBrandOrClient}] ` : '';
+        const typePrefix = editTaskType ? `${editTaskType}: ` : '';
+        fullTitle = `${forPrefix}${typePrefix}${editTaskName || editTaskType || 'SEO Task'}`;
+      } else if (isStandard) {
+        const typePrefix = editTaskType ? `${editTaskType}: ` : '';
+        fullTitle = `${typePrefix}${editTaskName || editTaskType || 'Task'}`;
+      } else {
+        const brandPrefix = editBrandOrClient ? `[${editBrandOrClient}] ` : '';
+        const typePrefix = editTaskType ? `${editTaskType}: ` : '';
+        fullTitle = `${brandPrefix}${typePrefix}${editTaskName}`;
+      }
+
+      let updatedDesc = editingTask.description || '';
+      const replaceOrAppend = (desc: string, tag: string, val: string) => {
+        const regex = new RegExp(`${tag}:[^|]+`, 'g');
+        if (regex.test(desc)) {
+          return desc.replace(regex, `${tag}:${val}`);
+        }
+        return `${tag}:${val} | ${desc}`;
+      };
+
+      if (editBrandOrClient) {
+        updatedDesc = replaceOrAppend(updatedDesc, 'FOR', editBrandOrClient);
+        updatedDesc = replaceOrAppend(updatedDesc, 'BRAND', editBrandOrClient);
+      }
+      if (editTaskType) {
+        updatedDesc = replaceOrAppend(updatedDesc, 'TYPE', editTaskType);
+      }
+      if (editTaskName) {
+        updatedDesc = replaceOrAppend(updatedDesc, 'NAME', editTaskName);
+      }
+      if (editAssignBy) {
+        updatedDesc = replaceOrAppend(updatedDesc, 'ASSIGNED_BY', editAssignBy);
+      }
+      if (editTimelineType === 'WEEKLY' && (!editWeekDays || editWeekDays.length === 0)) {
+        alert("Please select at least one working day for weekly tasks.");
+        return;
+      }
+      const numTarget = parseInt(String(editTarget), 10) || 0;
+      updatedDesc = replaceOrAppend(updatedDesc, 'TARGET', String(numTarget));
+      const finalEditStartDate = (editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY')
+        ? `${format(new Date(), 'yyyy-MM-dd')}T10:00:00` 
+        : (editStartDate ? new Date(editStartDate).toISOString() : new Date().toISOString());
+      const finalEditDueDate = (editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY')
+        ? null 
+        : (editDueDate ? new Date(editDueDate).toISOString() : null);
+
+      updatedDesc = replaceOrAppend(updatedDesc, 'START_DATE', new Date(finalEditStartDate).toISOString());
+      updatedDesc = replaceOrAppend(updatedDesc, 'TIMELINE', editTimelineType);
+      if (editTimelineType === 'WEEKLY') {
+        updatedDesc = replaceOrAppend(updatedDesc, 'WEEK_DAYS', editWeekDays.join(','));
+      }
+      if (editTimelineType === 'MONTHLY') {
+        updatedDesc = replaceOrAppend(updatedDesc, 'MONTH_START_DAY', String(editMonthStartDay));
+        updatedDesc = replaceOrAppend(updatedDesc, 'MONTH_END_DAY', String(editMonthEndDay));
+        updatedDesc = replaceOrAppend(updatedDesc, 'MONTH_DAY', String(editMonthStartDay));
+      }
+      if (editDescription !== undefined) {
+        updatedDesc = replaceOrAppend(updatedDesc, 'DESC', editDescription.replace(/\|/g, '-'));
+      }
+      updatedDesc = encodeChecklistIntoDesc(updatedDesc, editKeyPoints);
+
+      const res = await fetch(`/api/tasks/${editingTask.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: fullTitle,
+          description: updatedDesc,
+          assignedToId: editAssignedToId,
+          startDate: new Date(finalEditStartDate).toISOString(),
+          dueDate: finalEditDueDate,
+          frequency: editTimelineType
+        })
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'Failed to update task');
+      }
+
+      const updatedTask = await res.json();
+      setLocalTasks((prev: any[]) => prev.map((t: any) => t.id === editingTask.id ? { 
+        ...t, 
+        ...updatedTask, 
+        startDate: new Date(finalEditStartDate).toISOString(), 
+        dueDate: finalEditDueDate, 
+        frequency: editTimelineType, 
+        description: updatedDesc 
+      } : t));
+
+      setEditingTask(null);
+      alert("Task updated successfully!");
+      router.refresh();
+    } catch (err: any) {
+      console.error(err);
+      alert(err.message || "Failed to update task");
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  const handleOpenDeleteModal = (task: any) => {
+    setTaskToDelete(task);
+    setDeleteStopMode('tomorrow');
+    setDeleteCustomDate(format(addDays(new Date(), 2), 'yyyy-MM-dd'));
+  };
+
+  const handleConfirmDeleteTask = async () => {
+    if (!taskToDelete) return;
+    setIsDeletingTask(true);
+    try {
+      const details = parseTaskTitleDetails(taskToDelete);
+      const isRecurring = taskToDelete.frequency === 'DAILY' || taskToDelete.frequency === 'WEEKLY' || taskToDelete.frequency === 'MONTHLY' || details.timelineType === 'DAILY' || details.timelineType === 'WEEKLY' || details.timelineType === 'MONTHLY';
+
+      const res = await fetch(`/api/tasks/${taskToDelete.id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stopFrom: isRecurring ? deleteStopMode : 'all',
+          customDate: deleteStopMode === 'custom' ? deleteCustomDate : undefined
+        })
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'Failed to delete task');
+      }
+
+      setTaskToDelete(null);
+      router.refresh();
+    } catch (err: any) {
+      console.error(err);
+      alert(err.message || 'Failed to delete task');
+    } finally {
+      setIsDeletingTask(false);
+    }
+  };
+
+  const filteredReports = teamReports.filter((r: any) => {
+    const reportDate = new Date(r.reportDate || r.createdAt);
+    const now = new Date();
+    
+    if (dateFilter === 'Custom' && dateRange.from) {
+      const from = new Date(dateRange.from);
+      const to = dateRange.to ? new Date(dateRange.to) : new Date(dateRange.from);
+      from.setHours(0,0,0,0);
+      to.setHours(23,59,59,999);
+      return reportDate >= from && reportDate <= to;
+    }
+    
+    if (dateFilter === 'Today') {
+      return format(reportDate, 'yyyy-MM-dd') === format(now, 'yyyy-MM-dd');
+    } else if (dateFilter === 'This Week') {
+      const firstDay = new Date(now);
+      firstDay.setDate(now.getDate() - now.getDay());
+      firstDay.setHours(0,0,0,0);
+      const lastDay = new Date(firstDay);
+      lastDay.setDate(firstDay.getDate() + 6);
+      lastDay.setHours(23,59,59,999);
+      return reportDate >= firstDay && reportDate <= lastDay;
+    } else if (dateFilter === 'This Month') {
+      return reportDate.getMonth() === now.getMonth() && reportDate.getFullYear() === now.getFullYear();
+    }
+    return true; // For 'All Time'
+  }).filter((r: any) => {
+    // Apply table filters
+    if (selectedMemberId !== 'all' && r.user?.id !== selectedMemberId && r.userId !== selectedMemberId) return false;
+    if (searchMember && !r.user?.name?.toLowerCase().includes(searchMember.toLowerCase())) return false;
+    if (moduleFilter !== 'all' && r.entries[0]?.moduleId !== moduleFilter && r.entries[0]?.module?.id !== moduleFilter) return false;
+    if (statusFilter !== 'all') {
+      if (statusFilter === 'COMPLETED' || statusFilter === 'VERIFIED') {
+        if (r.status !== 'VERIFIED') return false;
+      } else if (statusFilter === 'ASSIGNED' || statusFilter === 'SUBMITTED') {
+        if (r.status !== 'SUBMITTED' && r.status !== 'PENDING') return false;
+      } else if (statusFilter === 'IN_PROGRESS' || statusFilter === 'DRAFT') {
+        if (r.status !== 'DRAFT') return false;
+      } else if (r.status !== statusFilter) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const getStatusLabel = (status: string) => {
+    switch (status) {
+      case 'all': return 'All Status';
+      case 'ASSIGNED': return 'Assigned';
+      case 'IN_PROGRESS': return 'In Progress';
+      case 'COMPLETED': return 'Completed';
+      case 'PAUSED': return 'Paused';
+      case 'VERIFIED': return 'Verified';
+      case 'SUBMITTED': return 'Pending';
+      case 'CORRECTION_REQUIRED': return 'Correction';
+      case 'DRAFT': return 'Draft';
+      default: return status;
+    }
+  };
+
+  const isTaskInDateFilter = (t: any) => {
+    const details = parseTaskTitleDetails(t);
+    const taskStart = details.startDate ? new Date(details.startDate) : (t.startDate ? new Date(t.startDate) : new Date(t.createdAt));
+    taskStart.setHours(0, 0, 0, 0);
+
+    const taskEnd = t.dueDate ? new Date(t.dueDate) : new Date(t.createdAt);
+    taskEnd.setHours(23, 59, 59, 999);
+
+    const now = new Date();
+    const timelineType = details.timelineType || t.frequency || 'DAILY';
+    const weekDays = details.weekDays || [];
+
+    // Check if a specific calendar date satisfies the task timeline rule
+    const dateMatchesTimeline = (date: Date) => {
+      const d = new Date(date);
+      d.setHours(0, 0, 0, 0);
+
+      // DAILY TASK: Starts on creation day (taskStart) and repeats every workday (Mon–Sat), excluding Sunday!
+      if (timelineType === 'DAILY') {
+        if (d < taskStart) return false;
+        if (d.getDay() === 0) return false; // Sunday is an off day: daily tasks do not assign on Sundays
+        return true;
+      }
+
+      // WEEKLY TASK: Starts on creation day (taskStart) and repeats on selected weekdays every week!
+      if (timelineType === 'WEEKLY') {
+        if (d < taskStart) return false;
+        if (!weekDays || weekDays.length === 0) return true;
+        const dayIdx = d.getDay(); // 0 = Sunday, 1 = Monday...
+        const mapDay = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][dayIdx];
+        return weekDays.includes(mapDay);
+      }
+
+      // MONTHLY TASK: Repeats between monthStartDay and monthEndDay of each month!
+      if (timelineType === 'MONTHLY') {
+        if (d < taskStart) return false;
+        const dNum = d.getDate();
+        const startDay = details.monthStartDay || details.monthDay || 1;
+        const endDay = details.monthEndDay || startDay;
+        const minDay = Math.min(startDay, endDay);
+        const maxDay = Math.max(startDay, endDay);
+        return dNum >= minDay && dNum <= maxDay;
+      }
+
+      if (d < taskStart || d > taskEnd) return false;
+
+      return true;
+    };
+
+    if (dateFilter === 'Custom' && dateRange.from) {
+      const from = new Date(dateRange.from);
+      const to = dateRange.to ? new Date(dateRange.to) : new Date(dateRange.from);
+      from.setHours(0, 0, 0, 0);
+      to.setHours(23, 59, 59, 999);
+
+      if (timelineType === 'DAILY') {
+        if (to < taskStart) return false;
+        const checkStart = new Date(Math.max(taskStart.getTime(), from.getTime()));
+        const cur = new Date(checkStart);
+        while (cur <= to) {
+          if (cur.getDay() !== 0) return true;
+          cur.setDate(cur.getDate() + 1);
+        }
+        return false;
+      }
+
+      if (timelineType === 'WEEKLY') {
+        if (to < taskStart) return false;
+        const checkStart = new Date(Math.max(taskStart.getTime(), from.getTime()));
+        const cur = new Date(checkStart);
+        while (cur <= to) {
+          if (dateMatchesTimeline(cur)) return true;
+          cur.setDate(cur.getDate() + 1);
+        }
+        return false;
+      }
+
+      if (timelineType === 'MONTHLY') {
+        if (to < taskStart) return false;
+        const checkStart = new Date(Math.max(taskStart.getTime(), from.getTime()));
+        const cur = new Date(checkStart);
+        while (cur <= to) {
+          if (dateMatchesTimeline(cur)) return true;
+          cur.setDate(cur.getDate() + 1);
+        }
+        return false;
+      }
+
+      if (taskStart > to || taskEnd < from) return false;
+
+      const checkStart = new Date(Math.max(taskStart.getTime(), from.getTime()));
+      const checkEnd = new Date(Math.min(taskEnd.getTime(), to.getTime()));
+      const cur = new Date(checkStart);
+      while (cur <= checkEnd) {
+        if (dateMatchesTimeline(cur)) return true;
+        cur.setDate(cur.getDate() + 1);
+      }
+      return false;
+    }
+
+    if (dateFilter === 'Today') {
+      return dateMatchesTimeline(now);
+    } else if (dateFilter === 'This Week') {
+      const firstDay = new Date(now);
+      firstDay.setDate(now.getDate() - now.getDay());
+      firstDay.setHours(0, 0, 0, 0);
+      const lastDay = new Date(firstDay);
+      lastDay.setDate(firstDay.getDate() + 6);
+      lastDay.setHours(23, 59, 59, 999);
+
+      if (timelineType === 'DAILY') {
+        if (lastDay < taskStart) return false;
+        const checkStart = new Date(Math.max(taskStart.getTime(), firstDay.getTime()));
+        const cur = new Date(checkStart);
+        while (cur <= lastDay) {
+          if (cur.getDay() !== 0) return true;
+          cur.setDate(cur.getDate() + 1);
+        }
+        return false;
+      }
+
+      if (timelineType === 'WEEKLY') {
+        if (lastDay < taskStart) return false;
+        const checkStart = new Date(Math.max(taskStart.getTime(), firstDay.getTime()));
+        const cur = new Date(checkStart);
+        while (cur <= lastDay) {
+          if (dateMatchesTimeline(cur)) return true;
+          cur.setDate(cur.getDate() + 1);
+        }
+        return false;
+      }
+
+      if (timelineType === 'MONTHLY') {
+        if (lastDay < taskStart) return false;
+        const checkStart = new Date(Math.max(taskStart.getTime(), firstDay.getTime()));
+        const cur = new Date(checkStart);
+        while (cur <= lastDay) {
+          if (dateMatchesTimeline(cur)) return true;
+          cur.setDate(cur.getDate() + 1);
+        }
+        return false;
+      }
+
+      if (taskStart > lastDay || taskEnd < firstDay) return false;
+
+      const checkStart = new Date(Math.max(taskStart.getTime(), firstDay.getTime()));
+      const checkEnd = new Date(Math.min(taskEnd.getTime(), lastDay.getTime()));
+      const cur = new Date(checkStart);
+      while (cur <= checkEnd) {
+        if (dateMatchesTimeline(cur)) return true;
+        cur.setDate(cur.getDate() + 1);
+      }
+      return false;
+    } else if (dateFilter === 'This Month') {
+      const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+      const lastDayOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+
+      if (timelineType === 'DAILY') {
+        if (lastDayOfMonth < taskStart) return false;
+        const checkStart = new Date(Math.max(taskStart.getTime(), firstDayOfMonth.getTime()));
+        const cur = new Date(checkStart);
+        while (cur <= lastDayOfMonth) {
+          if (cur.getDay() !== 0) return true;
+          cur.setDate(cur.getDate() + 1);
+        }
+        return false;
+      }
+
+      if (timelineType === 'WEEKLY') {
+        if (lastDayOfMonth < taskStart) return false;
+        const checkStart = new Date(Math.max(taskStart.getTime(), firstDayOfMonth.getTime()));
+        const cur = new Date(checkStart);
+        while (cur <= lastDayOfMonth) {
+          if (dateMatchesTimeline(cur)) return true;
+          cur.setDate(cur.getDate() + 1);
+        }
+        return false;
+      }
+
+      if (timelineType === 'MONTHLY') {
+        if (lastDayOfMonth < taskStart) return false;
+        const checkStart = new Date(Math.max(taskStart.getTime(), firstDayOfMonth.getTime()));
+        const cur = new Date(checkStart);
+        while (cur <= lastDayOfMonth) {
+          if (dateMatchesTimeline(cur)) return true;
+          cur.setDate(cur.getDate() + 1);
+        }
+        return false;
+      }
+
+      if (taskStart > lastDayOfMonth || taskEnd < firstDayOfMonth) return false;
+
+      const checkStart = new Date(Math.max(taskStart.getTime(), firstDayOfMonth.getTime()));
+      const checkEnd = new Date(Math.min(taskEnd.getTime(), lastDayOfMonth.getTime()));
+      const cur = new Date(checkStart);
+      while (cur <= checkEnd) {
+        if (dateMatchesTimeline(cur)) return true;
+        cur.setDate(cur.getDate() + 1);
+      }
+      return false;
+    }
+    return true;
+  };
+
+  const filteredTasks = localTasks.filter((t: any) => isTaskInDateFilter(t));
+
+  const usersToRenderRaw = (() => {
+    const userMap = new Map<string, any>();
+    (teamMembers || []).forEach((u: any) => { if (u?.id) userMap.set(u.id, u); });
+    (teamReports || []).forEach((r: any) => { if (r?.user?.id) userMap.set(r.user.id, r.user); });
+    (tasks || []).forEach((t: any) => { if (t?.assignedTo?.id) userMap.set(t.assignedTo.id, t.assignedTo); });
+    if (userMap.size === 0 && currentUserId) {
+      userMap.set(currentUserId, { id: currentUserId, name: ['SYSTEM_ADMIN', 'ADMIN'].includes(currentUserRole) ? 'System Admin' : (currentUserRole === 'DATA_ANALYST' ? 'Data Analyst' : 'Self'), role: { name: currentUserRole } });
+    }
+    return Array.from(userMap.values());
+  })();
+  const filterableMembers = usersToRenderRaw.filter((u: any, idx: number, arr: any[]) => u?.id && arr.findIndex((x: any) => x?.id === u?.id) === idx);
+
+  const isTaskForModule = (t: any, mId?: string) => {
+    const targetModuleId = mId || moduleFilter;
+    if (!targetModuleId || targetModuleId === 'all') return true;
+    if (t.description?.includes(`MODULE:${targetModuleId}`)) return true;
+
+    const targetMod = (modules || []).find((m: any) => m.id === targetModuleId);
+    if (targetMod && targetMod.name) {
+      const modNameLower = targetMod.name.toLowerCase();
+      if (t.description?.toLowerCase().includes(`module:${modNameLower}`)) return true;
+      if (t.title?.toLowerCase().includes(modNameLower)) return true;
+    }
+
+    if (!t.description?.includes('MODULE:')) {
+      if (
+        isStandardTaskDepartment || 
+        isEcommerceDepartment || 
+        (modules && modules.length <= 1) || 
+        targetModuleId === (modules?.[0]?.id)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const effectiveModules = (modules || []).filter((m: any) => {
+    if (isSocialMediaDepartment && m.name?.toLowerCase().trim() === 'graphics') {
+      return false;
+    }
+    return true;
+  });
+
+  const activeModuleObj = effectiveModules.find((m: any) => m.id === moduleFilter);
+  const activeModuleName = activeModuleObj?.name?.toLowerCase();
+
+  const isCoreModule = (moduleObjOrId: any) => {
+    if (isStandardTaskDepartment) return false;
+    const modId = typeof moduleObjOrId === 'string' ? moduleObjOrId : moduleObjOrId?.id;
+    const mod = effectiveModules.find((m: any) => m.id === modId);
+    if (!mod) return true;
+    const name = mod.name.toLowerCase();
+    if (isSEODepartment) return true;
+    if (isEcommerceDepartment) return false;
+    if (isSocialMediaDepartment) {
+      return name.includes('ad creative') || name.includes('social channel') || name.includes('creative');
+    }
+    return !name.includes('brand') && !name.includes('podcast') && !name.includes('additional') && !name.includes('graphic');
+  };
+
+  const coreModules = effectiveModules.filter((m: any) => isCoreModule(m));
+  const otherModules = effectiveModules.filter((m: any) => !isCoreModule(m));
+  const displayModules = moduleFilter === 'all' 
+    ? (coreModules.length > 0 ? coreModules : effectiveModules)
+    : effectiveModules.filter((m: any) => m.id === moduleFilter);
+
+  const usersToRender = usersToRenderRaw.filter((u: any) => {
+    if (selectedMemberId !== 'all' && u.id !== selectedMemberId) {
+      return false;
+    }
+    if (searchMember && searchMember.trim() && !u.name?.toLowerCase().includes(searchMember.toLowerCase())) {
+      return false;
+    }
+
+    if (selectedMemberId === 'all') {
+      // Manager can be included in member views
+    }
+
+    // Module-specific filter for multi-module departments (e.g. Sales, Social Media):
+    // If a specific module is selected, only show members who have tasks or reports in this module
+    if (moduleFilter && moduleFilter !== 'all' && effectiveModules && effectiveModules.length > 1) {
+      const hasTask = tasks.some((t: any) => (t.assignedToId === u.id || t.assignedTo?.id === u.id) && isTaskForModule(t, moduleFilter));
+      const hasReport = (teamReports || []).some((r: any) => (r.user?.id === u.id || r.userId === u.id) && r.entries?.some((e: any) => e.moduleId === moduleFilter || e.module?.id === moduleFilter));
+
+      if (!hasTask && !hasReport) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+
+  const extractTargetForUserAndModule = (userId: string | undefined, moduleId: string, forSummary = false) => {
+    if (!userId) return 0;
+
+    if (!isStandardTaskDepartment && !isSEODepartment && !isEcommerceDepartment && isCoreModule(moduleId)) {
+      // Core module (Ad Creative / Social Channels): Target comes from Daily Target tasks assigned for the selected period
+      const assignTargetTasks = tasks.filter((t: any) => {
+        if (t.assignedToId !== userId) return false;
+        if (!t.title?.startsWith('Daily Target:') && !t.title?.startsWith('Task:')) return false;
+        if (!t.description?.includes(`MODULE:${moduleId}`)) return false;
+        return isTaskInDateFilter(t);
+      });
+
+      let targetFromTasks = 0;
+      assignTargetTasks.forEach((t: any) => {
+        const match = t.description?.match(/TARGET:(\d+)/);
+        if (match && match[1]) targetFromTasks += parseInt(match[1], 10);
+      });
+
+      const userReports = filteredReports.filter((r: any) => r.user?.id === userId);
+      let targetFromReports = 0;
+      userReports.forEach((r: any) => {
+        r.entries?.forEach((e: any) => {
+          if (e.moduleId === moduleId || e.module?.id === moduleId) {
+            try {
+              const vals = typeof e.fieldValues === 'string' ? JSON.parse(e.fieldValues) : e.fieldValues;
+              if (vals && typeof vals.Target === 'number') targetFromReports += vals.Target;
+              else if (vals && typeof vals.Target === 'string' && !isNaN(parseInt(vals.Target, 10))) {
+                targetFromReports += parseInt(vals.Target, 10);
+              }
+            } catch {}
+          }
+        });
+      });
+
+      return Math.max(targetFromTasks, targetFromReports);
+    } else {
+      // Non-core module (Brand / Podcast / Task department / SEO / Ecommerce): Target comes from Department Tasks
+      const userModuleTasks = filteredTasks.filter((t: any) => {
+        if (t.assignedToId !== userId) return false;
+        if (t.title?.startsWith('Daily Target:') && !isSalesDepartment) return false;
+        const isDeptTask = t.isSystem || t.title === 'Team Report' || t.title === 'Daily Meeting' || t.title?.toLowerCase().includes('meeting');
+        if (isDeptTask) return false;
+        return isTaskForModule(t, moduleId);
+      });
+
+      let totalAssignedTarget = 0;
+      userModuleTasks.forEach((t: any) => {
+        const match = t.description?.match(/TARGET:(\d+)/);
+        const taskTarget = (match && match[1]) ? parseInt(match[1], 10) : 0;
+
+        let actualAchieved = 0;
+        const achMatch = t.description?.match(/ACHIEVED:(\d+)/) || t.description?.match(/ACHIEVED_CALL:(\d+)/);
+        if (achMatch && achMatch[1]) {
+          actualAchieved = parseInt(achMatch[1], 10);
+        }
+
+        if (taskTarget > 0) {
+          totalAssignedTarget += taskTarget;
+        } else {
+          // target is 0
+          if (forSummary) {
+            totalAssignedTarget += (actualAchieved > 0 ? actualAchieved : 1);
+          } else {
+            totalAssignedTarget += 1;
+          }
+        }
+      });
+      return totalAssignedTarget;
+    }
+  };
+
+  const extractAchievedForUserAndModule = (userId: string | undefined, moduleId: string, forSummary = false) => {
+    if (!userId) return 0;
+
+    if (!isStandardTaskDepartment && !isSEODepartment && !isEcommerceDepartment && isCoreModule(moduleId)) {
+      // Core module (Ad Creative / Social Channels): Achieved comes from Daily Reports or completed tasks
+      const userReports = filteredReports.filter((r: any) => 
+        r.user?.id === userId && 
+        (r.status === 'SUBMITTED' || r.status === 'VERIFIED')
+      );
+      let reportAchieved = 0;
+      userReports.forEach((r: any) => {
+        r.entries?.forEach((e: any) => {
+          if (e.moduleId === moduleId || e.module?.id === moduleId) {
+            try {
+              const vals = typeof e.fieldValues === 'string' ? JSON.parse(e.fieldValues) : e.fieldValues;
+              if (vals) {
+                if (typeof vals.Achieved === 'number') {
+                  reportAchieved += vals.Achieved;
+                } else if (typeof vals.Achieved === 'string' && !isNaN(parseInt(vals.Achieved, 10))) {
+                  reportAchieved += parseInt(vals.Achieved, 10);
+                } else {
+                  let subSum = 0;
+                  Object.values(vals).forEach((v: any) => {
+                    if (typeof v === 'number') subSum += v;
+                    else if (typeof v === 'string' && !isNaN(parseInt(v, 10))) subSum += parseInt(v, 10);
+                  });
+                  reportAchieved += (subSum > 0 ? subSum : 1);
+                }
+              }
+            } catch {}
+          }
+        });
+      });
+
+      const coreTasks = tasks.filter((t: any) => {
+        if (t.assignedToId !== userId) return false;
+        if (!t.description?.includes(`MODULE:${moduleId}`)) return false;
+        return isTaskInDateFilter(t);
+      });
+      let taskAchieved = 0;
+      coreTasks.forEach((t: any) => {
+        const achMatch = t.description?.match(/ACHIEVED:(\d+)/) || t.description?.match(/ACHIEVED_CALL:(\d+)/);
+        if (achMatch && achMatch[1]) {
+          taskAchieved += parseInt(achMatch[1], 10);
+        } else if (t.status === 'COMPLETED' || t.status === 'VERIFIED') {
+          const match = t.description?.match(/TARGET:(\d+)/);
+          if (match && match[1]) taskAchieved += parseInt(match[1], 10);
+          else taskAchieved += 1;
+        }
+      });
+
+      return Math.max(reportAchieved, taskAchieved);
+    } else {
+      // Non-core module (Brand / Podcast / Task department / SEO / Ecommerce): Achieved comes from completed/verified Department Tasks
+      const userTasks = filteredTasks.filter((t: any) => {
+        if (t.assignedToId !== userId) return false;
+        if (t.title?.startsWith('Daily Target:') && !isSalesDepartment) return false;
+        const isDeptTask = t.isSystem || t.title === 'Team Report' || t.title === 'Daily Meeting' || t.title?.toLowerCase().includes('meeting');
+        if (isDeptTask) return false;
+        return isTaskForModule(t, moduleId);
+      });
+
+      let taskAchieved = 0;
+      userTasks.forEach((t: any) => {
+        const isDone = t.status === 'COMPLETED' || t.status === 'VERIFIED';
+        const targetMatch = t.description?.match(/TARGET:(\d+)/);
+        const taskTarget = (targetMatch && targetMatch[1]) ? parseInt(targetMatch[1], 10) : 0;
+
+        let actualAchieved = 0;
+        const achMatch = t.description?.match(/ACHIEVED:(\d+)/) || t.description?.match(/ACHIEVED_CALL:(\d+)/);
+        if (achMatch && achMatch[1]) {
+          actualAchieved = parseInt(achMatch[1], 10);
+        }
+
+        if (taskTarget > 0) {
+          // Target > 0: count actual achieved if present, or if done count taskTarget
+          if (actualAchieved > 0) {
+            taskAchieved += actualAchieved;
+          } else if (isDone) {
+            taskAchieved += taskTarget;
+          }
+        } else {
+          // Target === 0:
+          // User rule:
+          // "agr target 0 h to achived jo likh rhe h vo bs SEO Team Summary me show hoga
+          // like 0 tha kuch but ume acchived me likh h ki 10 to SEO Team Summary me show hoa 10
+          // but Module-wise Performance me vo 1 taks hi count hoga and complete bhi 1 hi hoga"
+          if (forSummary) {
+            if (actualAchieved > 0) {
+              taskAchieved += actualAchieved;
+            } else if (isDone) {
+              taskAchieved += 1;
+            }
+          } else {
+            // Module-wise Performance: counts as 1 completed task if done (or if actualAchieved > 0)
+            if (isDone || actualAchieved > 0) {
+              taskAchieved += 1;
+            }
+          }
+        }
+      });
+      return taskAchieved;
+    }
+  };
+
+  const extractSpecificTargetForUserAndModule = (userId: string | undefined, moduleId: string, channelKey: string) => {
+    if (!userId) return 0;
+
+    const assignTargetTasks = tasks.filter((t: any) => {
+      if (t.assignedToId !== userId) return false;
+      if (!t.title?.startsWith('Daily Target:') && !t.title?.startsWith('Task:')) return false;
+      if (!t.description?.includes(`MODULE:${moduleId}`)) return false;
+      if (!t.description?.includes(`CHANNEL:${channelKey}`)) return false;
+      return isTaskInDateFilter(t);
+    });
+
+    let targetFromTasks = 0;
+    assignTargetTasks.forEach((t: any) => {
+      const match = t.description?.match(/TARGET:(\d+)/);
+      if (match && match[1]) targetFromTasks += parseInt(match[1], 10);
+    });
+
+    return targetFromTasks;
+  };
+
+  const extractSpecificAchievedForUserAndModule = (userId: string | undefined, moduleId: string, channelKey: string) => {
+    if (!userId) return 0;
+
+    const userReports = filteredReports.filter((r: any) => 
+      r.user?.id === userId && 
+      (r.status === 'SUBMITTED' || r.status === 'VERIFIED')
+    );
+
+    let reportAchieved = 0;
+    userReports.forEach((r: any) => {
+      r.entries?.forEach((e: any) => {
+        if (e.moduleId === moduleId || e.module?.id === moduleId) {
+          try {
+            const vals = typeof e.fieldValues === 'string' ? JSON.parse(e.fieldValues) : e.fieldValues;
+            if (channelKey === 'call') {
+              const val = vals?.CallAchieved ?? vals?.CallsAchieved ?? vals?.['Call Achieved'] ?? vals?.Calls ?? 0;
+              reportAchieved += parseInt(val as any, 10) || 0;
+            } else if (channelKey === 'amount') {
+              const val = vals?.AmountAchieved ?? vals?.['Amount Achieved'] ?? vals?.Amount ?? 0;
+              reportAchieved += parseInt(val as any, 10) || 0;
+            }
+          } catch {}
+        }
+      });
+    });
+
+    const userTasks = filteredTasks.filter((t: any) => {
+      if (t.assignedToId !== userId) return false;
+      if (moduleId && !t.description?.includes(`MODULE:${moduleId}`)) return false;
+      return true;
+    });
+
+    userTasks.forEach((t: any) => {
+      const desc = t.description || '';
+      if (channelKey === 'call') {
+        const callMatch = desc.match(/ACHIEVED_CALL:(\d+)/);
+        if (callMatch && callMatch[1]) {
+          reportAchieved += parseInt(callMatch[1], 10);
+        } else {
+          const isCallChannel = desc.includes('CHANNEL:call');
+          const achMatch = desc.match(/ACHIEVED:(\d+)/);
+          if (isCallChannel && achMatch && achMatch[1]) {
+            reportAchieved += parseInt(achMatch[1], 10);
+          }
+        }
+      } else if (channelKey === 'amount') {
+        const amtMatch = desc.match(/ACHIEVED_AMOUNT:(\d+)/);
+        if (amtMatch && amtMatch[1]) {
+          reportAchieved += parseInt(amtMatch[1], 10);
+        } else {
+          const isAmtChannel = desc.includes('CHANNEL:amount');
+          const achMatch = desc.match(/ACHIEVED:(\d+)/);
+          if (isAmtChannel && achMatch && achMatch[1]) {
+            reportAchieved += parseInt(amtMatch[1], 10);
+          }
+        }
+      }
+    });
+
+    return reportAchieved;
+  };
+
+  const calculateAchievementPercentage = (callTarget: number, callAchieved: number, amountTarget: number, amountAchieved: number, fallbackTarget: number = 0, fallbackAchieved: number = 0) => {
+    const hasCallTarget = callTarget > 0;
+    const hasAmountTarget = amountTarget > 0;
+
+    const callPct = hasCallTarget ? Math.min(100, (callAchieved / callTarget) * 100) : null;
+    const amountPct = hasAmountTarget ? Math.min(100, (amountAchieved / amountTarget) * 100) : null;
+
+    if (callPct !== null && amountPct !== null) {
+      // 50% depend on call achievement and 50% depend on amount achievement
+      return Math.round((callPct * 0.5) + (amountPct * 0.5));
+    } else if (callPct !== null) {
+      return Math.round(callPct);
+    } else if (amountPct !== null) {
+      return Math.round(amountPct);
+    } else if (fallbackTarget > 0) {
+      return Math.round(Math.min(100, (fallbackAchieved / fallbackTarget) * 100));
+    }
+    return 0;
+  };
+
+  const aggregatedData = usersToRender.map((user: any) => {
+    let totalTarget = 0;
+    let totalAchieved = 0;
+    const moduleStats: Record<string, { target: number, achieved: number, callTarget: number, callAchieved: number, amountTarget: number, amountAchieved: number, achievementPercent: number }> = {};
+    
+    displayModules.forEach((m: any) => {
+      const callTarget = extractSpecificTargetForUserAndModule(user.id, m.id, 'call');
+      const amountTarget = extractSpecificTargetForUserAndModule(user.id, m.id, 'amount');
+      const overallTarget = extractTargetForUserAndModule(user.id, m.id);
+
+      const callAchieved = extractSpecificAchievedForUserAndModule(user.id, m.id, 'call');
+      const amountAchieved = extractSpecificAchievedForUserAndModule(user.id, m.id, 'amount');
+      const overallAchieved = extractAchievedForUserAndModule(user.id, m.id);
+
+      const finalCallTarget = callTarget || (overallTarget && !amountTarget ? overallTarget : 0);
+      const finalCallAchieved = callAchieved || (overallAchieved && !amountAchieved ? overallAchieved : 0);
+      const finalAmountTarget = amountTarget;
+      const finalAmountAchieved = amountAchieved;
+
+      let modAchPct = 0;
+      let calcTarget = overallTarget;
+      let calcAchieved = overallAchieved;
+
+      if (isSalesDepartment) {
+        calcTarget = callTarget > 0 ? callTarget : overallTarget;
+        calcAchieved = callAchieved > 0 ? callAchieved : overallAchieved;
+        modAchPct = calculateAchievementPercentage(finalCallTarget, finalCallAchieved, finalAmountTarget, finalAmountAchieved, calcTarget, calcAchieved);
+      } else {
+        calcTarget = overallTarget;
+        calcAchieved = overallAchieved;
+        modAchPct = overallTarget > 0 ? Math.round(Math.min(100, (overallAchieved / overallTarget) * 100)) : 0;
+      }
+
+      moduleStats[m.id] = { 
+        target: calcTarget, 
+        achieved: calcAchieved,
+        callTarget: finalCallTarget,
+        callAchieved: finalCallAchieved,
+        amountTarget: finalAmountTarget,
+        amountAchieved: finalAmountAchieved,
+        achievementPercent: modAchPct
+      };
+      totalTarget += calcTarget;
+      totalAchieved += calcAchieved;
+    });
+
+    // In 'all' view, ensure totalTarget and totalAchieved include tasks across all other modules as well
+    if (moduleFilter === 'all' && otherModules.length > 0) {
+      otherModules.forEach((om: any) => {
+        const omTarget = extractTargetForUserAndModule(user.id, om.id);
+        const omAchieved = extractAchievedForUserAndModule(user.id, om.id);
+        moduleStats[om.id] = {
+          target: omTarget,
+          achieved: omAchieved,
+          callTarget: 0,
+          callAchieved: 0,
+          amountTarget: 0,
+          amountAchieved: 0,
+          achievementPercent: omTarget > 0 ? Math.round(Math.min(100, (omAchieved / omTarget) * 100)) : 0
+        };
+        totalTarget += omTarget;
+        totalAchieved += omAchieved;
+      });
+    }
+
+    const activeStat = moduleFilter !== 'all' ? moduleStats[moduleFilter] : null;
+    let userAchPct = 0;
+    if (activeStat) {
+      userAchPct = activeStat.achievementPercent;
+    } else {
+      userAchPct = totalTarget > 0 ? Math.round(Math.min(100, (totalAchieved / totalTarget) * 100)) : 0;
+    }
+
+    // Calculate Time Taken for assigned tasks of the current user in active module
+    const userTasksForTime = filteredTasks.filter((t: any) => {
+      if (t.assignedToId !== user.id) return false;
+      const isDeptTask = t.isSystem || t.title === 'Team Report' || t.title === 'Daily Meeting' || t.title?.toLowerCase().includes('meeting');
+      if (isDeptTask) return false;
+      if (!isTaskForModule(t, moduleFilter)) return false;
+      return true;
+    });
+
+    let totalTimeSpent = 0;
+    userTasksForTime.forEach((t: any) => {
+      let spent = t.timeSpent || 0;
+      if (t.status === 'IN_PROGRESS' && t.startedAt) {
+        const started = new Date(t.startedAt);
+        const cutoff = new Date(started);
+        if (started.getHours() >= 19) cutoff.setDate(cutoff.getDate() + 1);
+        cutoff.setHours(19, 0, 0, 0);
+        const effectiveEnd = new Date() > cutoff ? cutoff : new Date();
+        spent += Math.max(0, Math.floor((effectiveEnd.getTime() - started.getTime()) / 1000));
+      }
+      totalTimeSpent += spent;
+    });
+
+    // Calculate Overdue / Due Tasks for the selected period
+    let dueTaskCount = 0;
+    let maxDueDays = 0;
+    const now = new Date();
+
+    const userTasksInPeriod = filteredTasks.filter((t: any) => {
+      if (t.assignedToId !== user.id) return false;
+      return isTaskForModule(t, moduleFilter);
+    });
+
+    userTasksInPeriod.forEach((t: any) => {
+      const isPending = t.status !== 'COMPLETED' && t.status !== 'VERIFIED';
+      if (!isPending) return;
+
+      const refDate = t.dueDate ? new Date(t.dueDate) : new Date(t.createdAt);
+      if (refDate < now) {
+        dueTaskCount += 1;
+        const diffDays = Math.max(0, Math.floor((now.getTime() - refDate.getTime()) / (1000 * 60 * 60 * 24)));
+        if (diffDays > maxDueDays) maxDueDays = diffDays;
+      }
+    });
+
+    return {
+      user,
+      moduleStats,
+      totalTarget,
+      totalAchieved,
+      totalTimeSpent,
+      dueTaskCount,
+      maxDueDays,
+      achievementPercent: userAchPct
+    };
+  });
+
+  let currentTotalTarget = 0;
+  let currentTotalAchieved = 0;
+  usersToRender.forEach((user: any) => {
+    displayModules.forEach((m: any) => {
+      if (isSalesDepartment) {
+        const ct = extractSpecificTargetForUserAndModule(user.id, m.id, 'call');
+        const ca = extractSpecificAchievedForUserAndModule(user.id, m.id, 'call');
+        const ot = extractTargetForUserAndModule(user.id, m.id, true);
+        const oa = extractAchievedForUserAndModule(user.id, m.id, true);
+        currentTotalTarget += (ct > 0 ? ct : ot);
+        currentTotalAchieved += (ca > 0 ? ca : oa);
+      } else {
+        currentTotalTarget += extractTargetForUserAndModule(user.id, m.id, true);
+        currentTotalAchieved += extractAchievedForUserAndModule(user.id, m.id, true);
+      }
+    });
+    if (moduleFilter === 'all' && otherModules.length > 0) {
+      otherModules.forEach((om: any) => {
+        currentTotalTarget += extractTargetForUserAndModule(user.id, om.id, true);
+        currentTotalAchieved += extractAchievedForUserAndModule(user.id, om.id, true);
+      });
+    }
+  });
+
+  const currentAchievementPercent = (() => {
+    if (isStandardTaskDepartment || isSEODepartment || isEcommerceDepartment) {
+      return currentTotalTarget > 0 ? Math.round((currentTotalAchieved / currentTotalTarget) * 100) : 0;
+    }
+    let sumPct = 0;
+    let count = 0;
+    aggregatedData.forEach((d: any) => {
+      sumPct += d.achievementPercent;
+      count++;
+    });
+    return count > 0 ? Math.round(sumPct / count) : 0;
+  })();
+
+  const moduleSummaries = displayModules.map((m: any) => {
+    const target = usersToRender.reduce((sum: number, user: any) => {
+      if (isSalesDepartment) {
+        const ct = extractSpecificTargetForUserAndModule(user.id, m.id, 'call');
+        const ot = extractTargetForUserAndModule(user.id, m.id, true);
+        return sum + (ct > 0 ? ct : ot);
+      }
+      return sum + extractTargetForUserAndModule(user.id, m.id, true);
+    }, 0);
+    const achieved = usersToRender.reduce((sum: number, user: any) => {
+      if (isSalesDepartment) {
+        const ca = extractSpecificAchievedForUserAndModule(user.id, m.id, 'call');
+        const oa = extractAchievedForUserAndModule(user.id, m.id, true);
+        return sum + (ca > 0 ? ca : oa);
+      }
+      return sum + extractAchievedForUserAndModule(user.id, m.id, true);
+    }, 0);
+    return { name: m.name, target, achieved, pending: Math.max(0, target - achieved) };
+  });
+
+  const laggingUsers = usersToRender.map((user: any) => {
+    let totalTarget = 0;
+    let totalAchieved = 0;
+    displayModules.forEach((m: any) => {
+      if (isSalesDepartment) {
+        const ct = extractSpecificTargetForUserAndModule(user.id, m.id, 'call');
+        const ca = extractSpecificAchievedForUserAndModule(user.id, m.id, 'call');
+        const ot = extractTargetForUserAndModule(user.id, m.id, false);
+        const oa = extractAchievedForUserAndModule(user.id, m.id, false);
+        totalTarget += (ct > 0 ? ct : ot);
+        totalAchieved += (ca > 0 ? ca : oa);
+      } else {
+        totalTarget += extractTargetForUserAndModule(user.id, m.id, false);
+        totalAchieved += extractAchievedForUserAndModule(user.id, m.id, false);
+      }
+    });
+    return { name: user.name, pending: Math.max(0, totalTarget - totalAchieved) };
+  }).filter((u: any) => u.pending > 0);
+
+  const modulePerformance = effectiveModules.map((m: any, index: number) => {
+    let callTargetSum = 0;
+    let callAchievedSum = 0;
+    let amountTargetSum = 0;
+    let amountAchievedSum = 0;
+    let overallTargetSum = 0;
+    let overallAchievedSum = 0;
+
+    (selectedMemberId !== 'all' ? usersToRender : usersToRenderRaw).forEach((user: any) => {
+      const ct = extractSpecificTargetForUserAndModule(user.id, m.id, 'call');
+      const ca = extractSpecificAchievedForUserAndModule(user.id, m.id, 'call');
+      const at = extractSpecificTargetForUserAndModule(user.id, m.id, 'amount');
+      const aa = extractSpecificAchievedForUserAndModule(user.id, m.id, 'amount');
+      const ot = extractTargetForUserAndModule(user.id, m.id, false);
+      const oa = extractAchievedForUserAndModule(user.id, m.id, false);
+
+      callTargetSum += ct;
+      callAchievedSum += ca;
+      amountTargetSum += at;
+      amountAchievedSum += aa;
+      overallTargetSum += ot;
+      overallAchievedSum += oa;
+    });
+
+    const displayTarget = isSalesDepartment && callTargetSum > 0 ? callTargetSum : overallTargetSum;
+    const displayAchieved = isSalesDepartment && callAchievedSum > 0 ? callAchievedSum : overallAchievedSum;
+
+    const percentage = isSalesDepartment
+      ? calculateAchievementPercentage(callTargetSum, callAchievedSum, amountTargetSum, amountAchievedSum, displayTarget, displayAchieved)
+      : (displayTarget > 0 ? (displayAchieved / displayTarget) * 100 : 0);
+
+    const colors = [
+      { c: 'bg-green-500', t: 'text-green-500', bg: 'bg-green-50', icon: '🎯' },
+      { c: 'bg-amber-500', t: 'text-amber-500', bg: 'bg-amber-50', icon: '📊' },
+      { c: 'bg-blue-500', t: 'text-blue-500', bg: 'bg-blue-50', icon: '🚀' },
+      { c: 'bg-purple-500', t: 'text-purple-500', bg: 'bg-purple-50', icon: '⚡' },
+      { c: 'bg-rose-500', t: 'text-rose-500', bg: 'bg-rose-50', icon: '📌' },
+    ];
+    let theme = colors[index % colors.length];
+    const lowerName = m.name?.toLowerCase() || '';
+    if (lowerName.includes('creative')) {
+      theme = { c: 'bg-green-500', t: 'text-green-500', bg: 'bg-green-50', icon: '🎯' };
+    } else if (lowerName.includes('social')) {
+      theme = { c: 'bg-amber-500', t: 'text-amber-500', bg: 'bg-amber-50', icon: '📊' };
+    } else if (lowerName.includes('brand')) {
+      theme = { c: 'bg-blue-500', t: 'text-blue-500', bg: 'bg-blue-50', icon: '🚀' };
+    } else if (lowerName.includes('podcast')) {
+      theme = { c: 'bg-purple-500', t: 'text-purple-500', bg: 'bg-purple-50', icon: '⚡' };
+    } else if (lowerName.includes('additional')) {
+      theme = { c: 'bg-rose-500', t: 'text-rose-500', bg: 'bg-rose-50', icon: '📌' };
+    }
+
+    return {
+      name: m.name,
+      icon: theme.icon,
+      target: displayTarget,
+      achieved: displayAchieved,
+      p: percentage,
+      c: theme.c,
+      t: theme.t,
+      bg: theme.bg
+    };
+  });
+
+  const teamWiseTasks = (() => {
+    const list = selectedMemberId !== 'all' 
+      ? usersToRender 
+      : filterableMembers.filter((u: any) => {
+          if (searchMember && searchMember.trim() && !u.name?.toLowerCase().includes(searchMember.toLowerCase())) {
+            return false;
+          }
+          return true;
+        });
+
+    return list.map((user: any) => {
+      const userTasks = filteredTasks.filter((t: any) => {
+        const isAssigned = t.assignedToId === user.id || t.assignedTo?.id === user.id;
+        if (!isAssigned) return false;
+        const isDeptTask = t.isSystem || t.title === 'Team Report' || t.title === 'Daily Meeting' || t.title?.toLowerCase().includes('meeting');
+        if (isDeptTask) return false;
+        if (t.title?.startsWith('Daily Target:') && !isSalesDepartment) return false;
+        if (!isTaskForModule(t, moduleFilter)) return false;
+        return true;
+      });
+
+      const totalTasks = userTasks.length;
+      const completedTasks = userTasks.filter((t: any) => t.status === 'COMPLETED' || t.status === 'VERIFIED').length;
+      const inProgressTasks = userTasks.filter((t: any) => t.status === 'IN_PROGRESS' || t.status === 'IN_REVIEW').length;
+      const pendingTasks = userTasks.filter((t: any) => t.status === 'ASSIGNED' || t.status === 'PENDING' || t.status === 'PAUSED').length;
+      const percent = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+
+      return {
+        user,
+        totalTasks,
+        completedTasks,
+        inProgressTasks,
+        pendingTasks,
+        percent
+      };
+    }).sort((a: any, b: any) => {
+      if (b.totalTasks !== a.totalTasks) return b.totalTasks - a.totalTasks;
+      if (b.completedTasks !== a.completedTasks) return b.completedTasks - a.completedTasks;
+      return (a.user?.name || '').localeCompare(b.user?.name || '');
+    });
+  })();
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className={cn(
+        "sticky top-2 z-30 py-3 px-5 rounded-2xl flex flex-wrap items-center justify-between gap-3 transition-all",
+        isSimple
+          ? "bg-white border border-[#E8E5DF] shadow-xs"
+          : isLuxury
+            ? "bg-white/30 backdrop-blur-xl border border-white/60 shadow-lg text-gray-900"
+            : "bg-white/90 backdrop-blur-xl border border-white/60 shadow-md"
+      )}>
+        <div className="shrink-0">
+          <div className="flex items-center text-xs text-[#737373] mb-0.5">
+            <span className={cn("font-medium", isSimple ? "text-[#DE5B49]" : "text-[#D4AF37]")}>Home</span>
+            <span className="mx-1.5">&gt;</span>
+            <span className={cn("font-medium", isSimple ? "text-[#DE5B49]" : "text-[#D4AF37]")}>Team Reports</span>
+            <span className="mx-1.5">&gt;</span>
+            <span className="font-semibold text-gray-700">{departmentName}</span>
+          </div>
+          <h2 className="text-xl font-bold tracking-tight text-[#2A2B2E]">Team Report - {departmentName}</h2>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap justify-end ml-auto">
+          {(dateFilter !== 'All Time' || searchMember || selectedMemberId !== 'all' || moduleFilter !== 'all' || statusFilter !== 'all') && (
+            <Button 
+              variant="ghost" 
+              onClick={() => {
+                setDateFilter('All Time');
+                setDateRange({from: null, to: null});
+                setSearchMember('');
+                setSelectedMemberId('all');
+                setModuleFilter('all');
+                setStatusFilter('all');
+              }}
+              className="h-9 text-red-500 hover:text-red-600 hover:bg-red-50 px-2.5 text-xs font-semibold"
+            >
+              Reset Filter
+            </Button>
+          )}
+          <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+            <PopoverTrigger className={cn("inline-flex items-center justify-center whitespace-nowrap rounded-md text-xs sm:text-sm border h-9 px-3 py-1.5 font-normal outline-none focus:ring-2 focus:ring-[#CC9630]", isSimple ? "bg-white border-input text-muted-foreground hover:bg-accent" : isLuxury ? "bg-white/40 border-white/60 text-gray-800 backdrop-blur-xs hover:bg-white/60" : "bg-white border-input text-muted-foreground hover:bg-accent")}>
+              <Calendar className="mr-1.5 h-3.5 w-3.5" />
+              {dateFilter === 'Custom' && dateRange.from
+                ? (dateRange.to && format(dateRange.from, 'yyyy-MM-dd') !== format(dateRange.to, 'yyyy-MM-dd')
+                    ? `${format(dateRange.from, 'dd MMM yyyy')} - ${format(dateRange.to, 'dd MMM yyyy')}`
+                    : format(dateRange.from, 'dd MMM yyyy (EEE)'))
+                : dateFilter === 'All Time' 
+                  ? 'All Time' 
+                  : format(new Date(), 'dd MMM yyyy (EEE)')}
+            </PopoverTrigger>
+            <PopoverContent className="w-auto p-5 bg-white/70 backdrop-blur-2xl border-2 border-white shadow-[0_10px_40px_rgba(0,0,0,0.15),0_0_24px_rgba(255,255,255,0.8)] rounded-3xl text-gray-800" align="start">
+              <CustomDateRangePicker 
+                dateRange={dateRange} 
+                setDateRange={setDateRange} 
+                setDateFilter={setDateFilter} 
+                onClose={() => setCalendarOpen(false)}
+              />
+            </PopoverContent>
+          </Popover>
+          <div className={cn("flex rounded-md p-0.5", isSimple ? "bg-gray-100" : isLuxury ? "bg-white/30 border border-white/50 backdrop-blur-xs" : "bg-gray-100")}>
+            <button 
+              onClick={() => setDateFilter('Today')} 
+              className={cn(
+                "px-2.5 py-1 text-xs sm:text-sm rounded font-medium whitespace-nowrap transition-colors",
+                dateFilter === 'Today' 
+                  ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs' : 'bg-[#CC9630] text-white') 
+                  : 'text-gray-600 hover:bg-gray-200'
+              )}
+            >
+              Today
+            </button>
+            <button 
+              onClick={() => setDateFilter('This Week')} 
+              className={cn(
+                "px-2.5 py-1 text-xs sm:text-sm rounded font-medium whitespace-nowrap transition-colors",
+                dateFilter === 'This Week' 
+                  ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs' : 'bg-[#CC9630] text-white') 
+                  : 'text-gray-600 hover:bg-gray-200'
+              )}
+            >
+              This Week
+            </button>
+            <button 
+              onClick={() => setDateFilter('This Month')} 
+              className={cn(
+                "px-2.5 py-1 text-xs sm:text-sm rounded font-medium whitespace-nowrap transition-colors",
+                dateFilter === 'This Month' 
+                  ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs' : 'bg-[#CC9630] text-white') 
+                  : 'text-gray-600 hover:bg-gray-200'
+              )}
+            >
+              This Month
+            </button>
+            {dateFilter === 'Custom' && (
+              <button 
+                className={cn(
+                  "px-2.5 py-1 text-xs sm:text-sm rounded font-medium whitespace-nowrap",
+                  isSimple ? 'bg-[#DE5B49] text-white' : 'bg-[#CC9630] text-white'
+                )}
+              >
+                Custom Range
+              </button>
+            )}
+          </div>
+
+          {/* Team Member Filter (Managers / Admins / TLs only) */}
+          {currentUserRole !== 'TEAM_MEMBER' && (
+            <Select 
+              value={selectedMemberId} 
+              onValueChange={(val) => {
+                const nextVal = val || 'all';
+                setSelectedMemberId(nextVal);
+                if (nextVal !== 'all') {
+                  setSelectedPerfUserId(nextVal);
+                }
+              }}
+            >
+              <SelectTrigger className={cn("inline-flex items-center justify-between whitespace-nowrap rounded-md text-xs sm:text-sm border h-9 px-2.5 py-1.5 font-normal text-gray-700 outline-none focus:ring-2 focus:ring-[#CC9630] min-w-[150px] sm:min-w-[170px]", isSimple ? "bg-white border-input hover:bg-accent" : isLuxury ? "bg-white/40 border-white/60 backdrop-blur-xs hover:bg-white/60" : "bg-white border-input hover:bg-accent")}>
+                <div className="flex items-center truncate">
+                  <Users className="mr-1.5 h-3.5 w-3.5 text-gray-500 shrink-0" />
+                  <SelectValue placeholder="All Team Members">
+                    {selectedMemberId === 'all'
+                      ? 'All Team Members'
+                      : filterableMembers.find((m: any) => m.id === selectedMemberId)?.name || 'All Team Members'}
+                  </SelectValue>
+                </div>
+              </SelectTrigger>
+              <SelectContent className="bg-white/95 backdrop-blur-xl border border-gray-200 shadow-xl rounded-xl z-[100] max-h-60">
+                <SelectItem value="all" className="font-semibold text-gray-800">
+                  All Team Members
+                </SelectItem>
+                {filterableMembers.map((m: any) => (
+                  <SelectItem key={m.id} value={m.id} className="font-medium text-gray-800">
+                    {m.name || m.email} {m.role?.name ? `(${m.role.name})` : ''}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+
+          {/* Status Filter */}
+          <Select 
+            value={statusFilter} 
+            onValueChange={(val) => setStatusFilter(val || 'all')}
+          >
+            <SelectTrigger className={cn("inline-flex items-center justify-between whitespace-nowrap rounded-md text-xs sm:text-sm border h-9 px-2.5 py-1.5 font-normal text-gray-700 outline-none focus:ring-2 focus:ring-[#CC9630] min-w-[125px] sm:min-w-[140px]", isSimple ? "bg-white border-input hover:bg-accent" : isLuxury ? "bg-white/40 border-white/60 backdrop-blur-xs hover:bg-white/60" : "bg-white border-input hover:bg-accent")}>
+              <div className="flex items-center truncate">
+                <Filter className="mr-1.5 h-3.5 w-3.5 text-gray-500 shrink-0" />
+                <SelectValue placeholder="All Status">
+                  {getStatusLabel(statusFilter)}
+                </SelectValue>
+              </div>
+            </SelectTrigger>
+            <SelectContent className="bg-white/95 backdrop-blur-xl border border-gray-200 shadow-xl rounded-xl z-[100] max-h-60">
+              <SelectItem value="all" className="font-semibold text-gray-800">
+                All Status
+              </SelectItem>
+              <SelectItem value="ASSIGNED" className="font-medium text-amber-700">Assigned</SelectItem>
+              <SelectItem value="IN_PROGRESS" className="font-medium text-blue-700">In Progress</SelectItem>
+              <SelectItem value="COMPLETED" className="font-medium text-emerald-700">Completed</SelectItem>
+              <SelectItem value="PAUSED" className="font-medium text-gray-700">Paused</SelectItem>
+            </SelectContent>
+          </Select>
+
+          <Button 
+            onClick={() => setPerfCalendarOpen(true)}
+            className={cn(
+              "h-9 font-semibold shadow-sm px-3 text-xs sm:text-sm flex items-center",
+              isSimple 
+                ? "bg-[#DE5B49] hover:bg-[#C84A35] text-white rounded-lg" 
+                : "bg-[#CC9630] hover:bg-[#B3832A] text-[#2A2B2E]"
+            )}
+          >
+            <Calendar className={cn("mr-1.5 h-3.5 w-3.5", isSimple ? "text-white" : "text-[#2A2B2E]")} /> Show Performance on Calendar
+          </Button>
+          <Dialog open={assignDialogOpen} onOpenChange={(open) => {
+            setAssignDialogOpen(open);
+            if (open) {
+              setGlobalTargetDate(format(new Date(), 'yyyy-MM-dd'));
+              if (moduleFilter && moduleFilter !== 'all') {
+                setActiveAssignModule(moduleFilter);
+              } else if (modules?.length > 0) {
+                const socialMod = modules.find((m: any) => m.name.toLowerCase().includes('social'));
+                setActiveAssignModule(socialMod ? socialMod.id : modules[0].id);
+              }
+            }
+          }}>
+            <DialogContent 
+              className="!max-w-4xl sm:!max-w-4xl w-[95vw] md:!w-[920px] !max-h-[90vh] max-h-[90vh] flex flex-col p-6 rounded-3xl !bg-white/70 backdrop-blur-2xl border-2 border-white/60 shadow-[0_20px_60px_rgba(0,0,0,0.18),0_0_24px_rgba(255,255,255,0.7)] text-gray-800 overflow-hidden"
+              style={{ maxWidth: '920px', width: '95vw' }}
+            >
+              <DialogHeader>
+                <DialogTitle className="text-xl font-bold text-gray-800">
+                  Assign Task
+                </DialogTitle>
+              </DialogHeader>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 mt-3 mb-2 pb-2 border-b border-gray-200/50">
+                <div className="flex bg-white/50 backdrop-blur-md rounded-xl p-1 w-fit border border-gray-200/60 overflow-x-auto max-w-full">
+                  {modules.map((m: any) => (
+                    <button 
+                      key={m.id}
+                      type="button"
+                      onClick={() => setActiveAssignModule(m.id)}
+                      className={`px-4 py-1.5 text-sm rounded-lg font-semibold whitespace-nowrap transition-all ${
+                        activeAssignModule === m.id 
+                          ? 'bg-white/90 text-[#CC9630] shadow-xs' 
+                          : 'text-gray-600 hover:bg-white/60'
+                      }`}
+                    >
+                      {m.name}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-gray-600">Target Date:</span>
+                  <Popover>
+                    <PopoverTrigger className="inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-xl border text-xs font-mono font-bold bg-white/60 hover:bg-white/80 text-gray-800 border-gray-300/70 shadow-xs hover:border-amber-300 transition-all outline-none focus:ring-2 focus:ring-[#CC9630]">
+                      <Calendar className="h-4 w-4 text-[#CC9630]" />
+                      <span>{globalTargetDate}</span>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-auto p-4 bg-white border border-gray-200 shadow-2xl rounded-2xl" align="end">
+                      <div className="space-y-3">
+                        <span className="text-xs font-bold text-gray-800 block">Select Target Due Date</span>
+                        <Input 
+                          type="date" 
+                          value={globalTargetDate}
+                          min={format(new Date(), 'yyyy-MM-dd')}
+                          onChange={(e) => handleGlobalTargetDateChange(e.target.value)}
+                          className="h-9 text-xs font-mono border-gray-300 focus:ring-amber-500"
+                        />
+                        <div className="flex gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleGlobalTargetDateChange(format(new Date(), 'yyyy-MM-dd'))}
+                            className="px-2.5 py-1 text-xs font-semibold bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg flex-1 transition-all"
+                          >
+                            Today
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const d = new Date();
+                              d.setDate(d.getDate() + 1);
+                              handleGlobalTargetDateChange(format(d, 'yyyy-MM-dd'));
+                            }}
+                            className="px-2.5 py-1 text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-[#A47148] rounded-lg flex-1 transition-all border border-amber-200/60"
+                          >
+                            Tomorrow
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const d = new Date();
+                              d.setDate(d.getDate() + 7);
+                              handleGlobalTargetDateChange(format(d, 'yyyy-MM-dd'));
+                            }}
+                            className="px-2.5 py-1 text-xs font-semibold bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg flex-1 transition-all border border-blue-200/60"
+                          >
+                            +7 Days
+                          </button>
+                        </div>
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto pr-2 mt-2">
+                {modules.map((moduleObj: any) => {
+                  if (moduleObj.id !== activeAssignModule) return null;
+
+                  return (
+                    <div key={moduleObj.id}>
+                      <div className="space-y-4">
+                          {(() => {
+                            const isAdditionalTask = moduleObj.name.toLowerCase().includes('additional');
+                            const channelList = moduleObj.channels || [];
+                            const brandNameChannels = channelList.filter((c: any) => (c.platform === 'BRAND_NAME' || c.platform === 'FOR_CLIENT') && c.isActive !== false);
+                            const taskTypeChannels = channelList.filter((c: any) => c.platform === 'TASK_TYPE' && c.isActive !== false);
+
+                            const brandNameOptions = brandNameChannels.length > 0 
+                              ? brandNameChannels.map((c: any) => c.name) 
+                              : ['Vastu Shikhar', 'General Brand'];
+
+                            const forOptions = Array.from(new Set([
+                              ...brandNameChannels.map((c: any) => c.name),
+                              'Vastu Shikhar'
+                            ])).filter(Boolean);
+
+                             const defaultSEOTypes = [
+                              'On-Page SEO', 'Off-Page SEO', 'Technical SEO', 'Keyword Research', 
+                              'Backlink Creation', 'Site Audit & Fixing', 'Content Optimization', 
+                              'Competitor Analysis', 'Google Search Console', 'Local SEO', 
+                              'Web Design', 'General Task'
+                            ];
+
+                            const defaultEcommerceTypes = [
+                              'Product Listing', 'Order Processing', 'Inventory Management', 
+                              'Catalog Management', 'Customer Support', 'Listing Optimization', 
+                              'Promotion & Discounts', 'Return / Replacement', 'General Task'
+                            ];
+
+                            const defaultAdditionalTypes = isSalesDepartment ? [
+                              'Client Work', 'Follow-up', 'Sales Calling', 'Payment Recovery', 
+                              'Meeting / Discussion', 'Incentive', 'Data Preparing', 'General Task', 'Urgent Support'
+                            ] : isSEODepartment ? defaultSEOTypes : (isEcommerceDepartment ? defaultEcommerceTypes : [
+                              'General Task', 'Posting', 'Long Video', 'Short Video', 'Graphic Design', 'Video Editing', 'Post & Creative', 
+                              'Content Writing', 'Research & Analysis', 'Incentive', 'Data Preparing', 'Urgent Support', 'Meeting / Discussion', 'Client Work'
+                            ]);
+
+                            const cleanTaskTypeChannels = taskTypeChannels
+                              .map((c: any) => c.name)
+                              .filter((name: string) => {
+                                const n = name.toLowerCase().trim();
+                                if (n === 'shorts' || n === 'reels') return false;
+                                if (isSEODepartment) {
+                                  return n !== 'incentive' && n !== 'data preparing';
+                                }
+                                return true;
+                              });
+
+                            const defaultDataAnalystTypes = [
+                              'Data Analysis', 'Report Verification', 'Daily Work Report', 'Data Audit', 
+                              'Dashboard Monitoring', 'Performance Report', 'Ad-hoc Analysis', 'General Task'
+                            ];
+
+                            const deptNameLower = (departmentName || '').toLowerCase();
+                            const defaultTypes = deptNameLower.includes('content')
+                              ? ['Content Writing', 'Blog Post', 'Script Writing', 'Copywriting', 'Proofreading', 'Research', 'General Task']
+                              : deptNameLower.includes('commerce')
+                              ? defaultEcommerceTypes
+                              : deptNameLower.includes('seo')
+                              ? defaultSEOTypes
+                              : (deptNameLower.includes('analyst') || deptNameLower.includes('analytic') || deptNameLower.includes('data'))
+                              ? defaultDataAnalystTypes
+                              : deptNameLower.includes('automation')
+                              ? ['Workflow Setup', 'API Integration', 'Testing', 'Bug Fixing', 'Maintenance', 'General Task']
+                              : deptNameLower.includes('market')
+                              ? ['Campaign Planning', 'Ad Campaign', 'Lead Generation', 'Email Marketing', 'Analytics', 'General Task']
+                              : ['General Task', 'Project Work', 'Discussion / Meeting', 'Documentation', 'Review'];
+
+                            const isAdCreativeMod = moduleObj.name.toLowerCase().includes('ad creative') || moduleObj.name.toLowerCase().includes('creative');
+                            const isSocialChannelsMod = moduleObj.name.toLowerCase().includes('social channel');
+                            const isPodcastMod = moduleObj.name.toLowerCase().includes('podcast');
+                            const isBrandMod = moduleObj.name.toLowerCase().includes('brand');
+
+                            const socialMediaTypes = isAdCreativeMod 
+                              ? ['Posting', 'Post & Creative', 'Graphic Design', 'Carousel', 'Video Editing', 'Thumbnail', 'Banner', 'Long Video', 'Short Video', 'General Task']
+                              : isSocialChannelsMod
+                                ? ['Posting', 'Long Video', 'Short Video', 'Video Editing', 'Post & Creative', 'Content Writing', 'Community Post', 'General Task']
+                                : isPodcastMod
+                                  ? ['Podcast Episode', 'Posting', 'Long Video', 'Short Video', 'Video Editing', 'Audio Editing', 'Thumbnail', 'General Task']
+                                  : isBrandMod
+                                    ? ['Brand Video', 'Posting', 'Long Video', 'Short Video', 'Graphic Design', 'Photo Shoot', 'Brand Strategy', 'General Task']
+                                    : ['General Task', 'Posting', 'Long Video', 'Short Video', 'Graphic Design', 'Video Editing', 'Post & Creative', 'Content Writing', 'Research & Analysis', 'Incentive', 'Data Preparing', 'Urgent Support', 'Meeting / Discussion', 'Client Work'];
+
+                            const taskTypeOptions = Array.from(new Set(
+                              isEcommerceDepartment
+                                ? [
+                                    ...(cleanTaskTypeChannels.length > 0 ? cleanTaskTypeChannels : defaultEcommerceTypes),
+                                    'Custom'
+                                  ]
+                                : isSEODepartment
+                                  ? [
+                                      ...(cleanTaskTypeChannels.length > 0 ? cleanTaskTypeChannels : defaultSEOTypes),
+                                      'Custom'
+                                    ]
+                                : isStandardTaskDepartment
+                                  ? [
+                                      ...(cleanTaskTypeChannels.length > 0 ? cleanTaskTypeChannels : defaultTypes),
+                                      'Custom'
+                                    ]
+                                : isSalesDepartment
+                                  ? [
+                                      ...cleanTaskTypeChannels,
+                                      ...(moduleObj.name.toLowerCase().includes('recovery')
+                                        ? ['Payment Recovery', 'Follow-up', 'Calling', 'Discussion / Meeting', 'Urgent Support', 'Incentive', 'Data Preparing', 'General Task']
+                                        : ['Sales Calling', 'Follow-up', 'Client Pitch', 'Lead Closing', 'Payment Recovery', 'Meeting / Discussion', 'Incentive', 'Data Preparing', 'General Task', 'Urgent Support']),
+                                      'Custom'
+                                    ]
+                                : [
+                                    ...cleanTaskTypeChannels,
+                                    ...(isSocialMediaDepartment 
+                                      ? socialMediaTypes 
+                                      : (isAdditionalTask ? defaultAdditionalTypes : ['Graphic Design', 'Video Editing', 'Long Video', 'Short Video', 'Brand Strategy', 'PR & Promotion', 'Content Writing', 'General Task'])),
+                                    'Custom'
+                                  ]
+                            ));
+
+                            return (
+                              <div className="space-y-5">
+                                {nonCoreTaskRows.map((row, index) => {
+                                  const selectedBrand = row.brandName || brandNameOptions[0];
+                                  const isCustomMode = !!row.isCustomTaskType || (!!row.taskType && !taskTypeOptions.includes(row.taskType));
+                                  const selectedTaskType = isCustomMode ? 'Custom' : (row.taskType || taskTypeOptions[0]);
+
+                                  return (
+                                    <div 
+                                      key={row.id} 
+                                      className="relative rounded-2xl border border-white/60 bg-white/40 backdrop-blur-md p-5 md:p-6 shadow-[0_8px_30px_rgb(0,0,0,0.04)] hover:shadow-md transition-all space-y-4"
+                                    >
+                                      {/* Card Top Header */}
+                                      <div className="flex items-center justify-between pb-3 border-b border-white/60">
+                                        <div className="flex items-center gap-2.5">
+                                          <span className="flex items-center justify-center w-7 h-7 rounded-xl bg-[#CC9630] text-white font-black text-xs shadow-xs">
+                                            {index + 1}
+                                          </span>
+                                          <div>
+                                            <h4 className="text-sm font-bold text-gray-900 leading-snug">
+                                              {row.taskName.trim() ? row.taskName : `Task #${index + 1}`}
+                                            </h4>
+                                            <span className="text-[11px] text-gray-500 font-medium">
+                                              {moduleObj.name} • {row.taskType || 'Task Details'}
+                                            </span>
+                                          </div>
+                                        </div>
+
+                                        {nonCoreTaskRows.length > 1 && (
+                                          <Button 
+                                            type="button" 
+                                            variant="ghost" 
+                                            size="sm" 
+                                            onClick={() => removeNonCoreRow(row.id)}
+                                            className="h-8 px-2.5 text-xs text-red-600 hover:text-red-700 hover:bg-red-50/60 flex items-center gap-1 font-semibold rounded-lg transition-all"
+                                          >
+                                            <Trash2 className="h-3.5 w-3.5" /> Remove
+                                          </Button>
+                                        )}
+                                      </div>
+
+                                      {/* Row 1: Task Type, For / Brand, Task Name */}
+                                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                        {/* Task Type */}
+                                        <div>
+                                          <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center justify-between">
+                                            <span>Task Type <span className="text-red-500">*</span></span>
+                                            {isCustomMode && (
+                                              <button 
+                                                type="button" 
+                                                onClick={() => {
+                                                  updateNonCoreRow(row.id, 'isCustomTaskType', false);
+                                                  updateNonCoreRow(row.id, 'taskType', taskTypeOptions[0]);
+                                                }}
+                                                className="text-[10px] text-[#CC9630] hover:underline font-bold"
+                                              >
+                                                Select from list
+                                              </button>
+                                            )}
+                                          </label>
+                                          {isCustomMode ? (
+                                            <Input 
+                                              type="text" 
+                                              autoFocus
+                                              placeholder="Type custom task type..." 
+                                              value={row.taskType === 'Custom' ? '' : row.taskType}
+                                              onChange={(e) => updateNonCoreRow(row.id, 'taskType', e.target.value)}
+                                              className="h-10 bg-white/60 hover:bg-white/80 focus:bg-white/95 text-xs font-semibold text-gray-800 border-gray-300/70 focus:ring-amber-500 rounded-xl transition-all"
+                                            />
+                                          ) : (
+                                            <Select 
+                                              value={selectedTaskType} 
+                                              onValueChange={(val) => {
+                                                if (val === 'Custom') {
+                                                  updateNonCoreRow(row.id, 'isCustomTaskType', true);
+                                                  updateNonCoreRow(row.id, 'taskType', '');
+                                                } else {
+                                                  updateNonCoreRow(row.id, 'taskType', val);
+                                                }
+                                              }}
+                                            >
+                                              <SelectTrigger className="h-10 w-full bg-white/60 hover:bg-white/80 text-xs font-semibold text-gray-800 border-gray-300/70 rounded-xl transition-all">
+                                                <SelectValue placeholder="Select Task Type">
+                                                  {selectedTaskType}
+                                                </SelectValue>
+                                              </SelectTrigger>
+                                              <SelectContent align="start" className="bg-white border shadow-xl max-h-72 min-w-[220px] z-50 p-1">
+                                                {taskTypeOptions.map((type: string) => (
+                                                  <SelectItem key={type} value={type} className={`text-xs whitespace-nowrap cursor-pointer py-1.5 pr-8 pl-2 ${type === 'Custom' ? 'font-bold text-[#CC9630] border-t mt-1 pt-2' : ''}`}>
+                                                    {type === 'Custom' ? '✏️ Custom (Type own)' : type}
+                                                  </SelectItem>
+                                                ))}
+                                              </SelectContent>
+                                            </Select>
+                                          )}
+                                        </div>
+
+                                        {/* For / Brand */}
+                                        {isSEODepartment ? (
+                                          <div>
+                                            <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                                              For / Brand <span className="text-red-500">*</span>
+                                            </label>
+                                            <Select 
+                                              value={row.forClient || (row.brandName || forOptions[0] || 'Vastu Shikhar')}
+                                              onValueChange={(val) => {
+                                                updateNonCoreRow(row.id, 'forClient', val);
+                                                updateNonCoreRow(row.id, 'brandName', val);
+                                              }}
+                                            >
+                                              <SelectTrigger className="h-10 w-full bg-white/60 hover:bg-white/80 text-xs font-semibold text-[#A47148] border-gray-300/70 rounded-xl transition-all">
+                                                <SelectValue placeholder="Select For">
+                                                  {row.forClient || (row.brandName || forOptions[0] || 'Vastu Shikhar')}
+                                                </SelectValue>
+                                              </SelectTrigger>
+                                              <SelectContent align="start" className="bg-white border shadow-xl max-h-72 min-w-[180px] z-50 p-1">
+                                                {forOptions.map((opt: string) => (
+                                                  <SelectItem key={opt} value={opt} className="text-xs whitespace-nowrap cursor-pointer py-1.5 pr-8 pl-2 font-medium">
+                                                    {opt}
+                                                  </SelectItem>
+                                                ))}
+                                              </SelectContent>
+                                            </Select>
+                                          </div>
+                                        ) : (!isSocialMediaDepartment && !isAdditionalTask && !isStandardTaskDepartment && !isEcommerceDepartment && !isSalesDepartment) ? (
+                                          <div>
+                                            <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                                              Brand Name <span className="text-red-500">*</span>
+                                            </label>
+                                            <Select 
+                                              value={selectedBrand} 
+                                              onValueChange={(val) => updateNonCoreRow(row.id, 'brandName', val)}
+                                            >
+                                              <SelectTrigger className="h-10 bg-white/60 hover:bg-white/80 text-xs font-semibold text-[#A47148] border-gray-300/70 rounded-xl transition-all">
+                                                <SelectValue placeholder="Select Brand">
+                                                  {selectedBrand}
+                                                </SelectValue>
+                                              </SelectTrigger>
+                                              <SelectContent className="bg-white border shadow-md">
+                                                {brandNameOptions.map((name: string) => (
+                                                  <SelectItem key={name} value={name}>{name}</SelectItem>
+                                                ))}
+                                              </SelectContent>
+                                            </Select>
+                                          </div>
+                                        ) : (
+                                          <div>
+                                            <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                                              Department / Module
+                                            </label>
+                                            <div className="h-10 px-3.5 flex items-center bg-white/40 border border-gray-300/60 rounded-xl text-xs font-semibold text-gray-700">
+                                              {moduleObj.name}
+                                            </div>
+                                          </div>
+                                        )}
+
+                                        {/* Task Name */}
+                                        <div>
+                                          <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                                            Task Name / Title <span className="text-red-500">*</span>
+                                          </label>
+                                          <Input 
+                                            type="text" 
+                                            placeholder="Enter task name / title..." 
+                                            value={row.taskName}
+                                            onChange={(e) => updateNonCoreRow(row.id, 'taskName', e.target.value)}
+                                            className="h-10 bg-white/60 hover:bg-white/80 focus:bg-white/95 text-xs font-medium text-gray-900 border-gray-300/70 focus:ring-amber-500 rounded-xl transition-all"
+                                          />
+                                        </div>
+                                      </div>
+
+                                      {/* Row 2: Assigned To, Assign By, Target */}
+                                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                        {/* Assigned To */}
+                                        <div>
+                                          <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                                            Assigned To <span className="text-red-500">*</span>
+                                          </label>
+                                          {(() => {
+                                            const targetDayStr = row.dueDate ? row.dueDate.split('T')[0] : (globalTargetDate || format(new Date(), 'yyyy-MM-dd'));
+                                            if (currentUserRole === 'TEAM_MEMBER') {
+                                              const isSelfAbsent = getAttendance(currentUserId, targetDayStr) === 'AB';
+                                              return isSelfAbsent ? (
+                                                <div className="h-10 px-3 flex items-center bg-red-500/10 border border-red-300/60 text-xs font-semibold text-red-600 rounded-xl" title="You are marked absent on this date">
+                                                  {currentUserObj?.name || 'Self'} (Absent)
+                                                </div>
+                                              ) : (
+                                                <div className="h-10 px-3 flex items-center bg-white/40 rounded-xl border border-gray-300/60 text-xs font-semibold text-gray-700">
+                                                  {currentUserObj?.name || 'Self'} (You)
+                                                </div>
+                                              );
+                                            }
+
+                                            return (
+                                              <AssigneeMultiSelect
+                                                selectedIds={row.assignedToIds || (row.assignedToId ? [row.assignedToId] : [])}
+                                                onChange={(ids) => updateNonCoreRow(row.id, 'assignedToIds', ids)}
+                                                members={allAssignableMembers}
+                                                targetDayStr={targetDayStr}
+                                                getAttendance={getAttendance}
+                                                currentUserId={currentUserId}
+                                              />
+                                            );
+                                          })()}
+                                        </div>
+
+                                        {/* Assign By */}
+                                        {(isStandardTaskDepartment || isAdditionalTask || isSEODepartment || isEcommerceDepartment || isSocialMediaDepartment || isSalesDepartment) ? (
+                                          <div>
+                                            <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                                              Assign By
+                                            </label>
+                                            <Input 
+                                              type="text" 
+                                              placeholder="Assign By" 
+                                              value={row.assignBy}
+                                              onChange={(e) => updateNonCoreRow(row.id, 'assignBy', e.target.value)}
+                                              className="h-10 bg-white/60 hover:bg-white/80 focus:bg-white/95 text-xs text-amber-800 font-semibold border-gray-300/70 rounded-xl transition-all"
+                                            />
+                                          </div>
+                                        ) : (
+                                          <div>
+                                            <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                                              Assign By
+                                            </label>
+                                            <div className="h-10 px-3.5 flex items-center bg-white/40 border border-gray-300/60 rounded-xl text-xs font-semibold text-gray-700">
+                                              {row.assignBy || defaultAssignBy}
+                                            </div>
+                                          </div>
+                                        )}
+
+                                        {/* Target */}
+                                        <div>
+                                          <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                                            Numeric Target
+                                          </label>
+                                          <Input 
+                                            type="number" 
+                                            min="0"
+                                            placeholder="0" 
+                                            value={row.target !== undefined ? row.target : 0}
+                                            onChange={(e) => updateNonCoreRow(row.id, 'target', e.target.value === '' ? '' : Math.max(0, parseInt(e.target.value, 10) || 0))}
+                                            className="h-10 bg-white/60 hover:bg-white/80 focus:bg-white/95 text-xs font-bold text-gray-800 border-gray-300/70 rounded-xl transition-all"
+                                          />
+                                        </div>
+                                      </div>
+
+                                      {/* Row 3: Timeline / Frequency, Start Date & Time, Due Date & Time */}
+                                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                        {/* Task Timeline / Frequency */}
+                                        <div>
+                                          <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                                            Task Timeline / Frequency
+                                          </label>
+                                          <Popover>
+                                            <PopoverTrigger className="inline-flex items-center justify-between gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold bg-white/60 hover:bg-white/80 border-gray-300/70 text-gray-800 shadow-xs transition-all w-full h-10">
+                                              <div className="flex items-center gap-2 truncate">
+                                                {row.timelineType === 'DAILY' && <span className="text-emerald-700 font-bold">📅 Daily Basis</span>}
+                                                {row.timelineType === 'WEEKLY' && (
+                                                  <span className="text-blue-700 font-bold truncate">
+                                                    🗓️ Weekly ({row.weekDays?.length === 7 ? 'All Days' : (row.weekDays?.map(d => d.slice(0, 3)).join(', ') || 'Select Days')})
+                                                  </span>
+                                                )}
+                                                {row.timelineType === 'MONTHLY' && (
+                                                  <span className="text-purple-700 font-bold truncate">
+                                                    🗓️ Monthly (Day {row.monthStartDay || row.monthDay || 1}{(row.monthEndDay && row.monthEndDay !== (row.monthStartDay || row.monthDay || 1)) ? ` - ${row.monthEndDay}` : ''})
+                                                  </span>
+                                                )}
+                                                {row.timelineType === 'CUSTOM' && (
+                                                  <span className="text-amber-800 font-bold truncate">
+                                                    📌 Custom (One-time)
+                                                  </span>
+                                                )}
+                                              </div>
+                                              <ChevronDown className="h-4 w-4 text-gray-400 shrink-0" />
+                                            </PopoverTrigger>
+                                            <PopoverContent className="w-[340px] p-3.5 bg-white border border-gray-200 shadow-xl rounded-2xl z-50 text-left" align="center">
+                                              <div className="space-y-3">
+                                                <div>
+                                                  <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider block mb-1.5">Recurrence Timeline</span>
+                                                  <div className="grid grid-cols-4 gap-1 bg-gray-100 p-1 rounded-xl">
+                                                    {(['DAILY', 'WEEKLY', 'MONTHLY', 'CUSTOM'] as const).map(type => (
+                                                      <button
+                                                        key={type}
+                                                        type="button"
+                                                        onClick={() => updateNonCoreRow(row.id, 'timelineType', type)}
+                                                        className={`py-1.5 text-xs font-bold rounded-lg transition-all ${
+                                                          row.timelineType === type 
+                                                            ? 'bg-white text-[#CC9630] shadow-xs' 
+                                                            : 'text-gray-600 hover:text-gray-900'
+                                                        }`}
+                                                      >
+                                                        {type === 'DAILY' ? 'Daily' : type === 'WEEKLY' ? 'Weekly' : type === 'MONTHLY' ? 'Monthly' : 'Custom'}
+                                                      </button>
+                                                    ))}
+                                                  </div>
+                                                </div>
+
+                                                {row.timelineType === 'DAILY' && (
+                                                  <p className="text-[11px] text-amber-900 bg-amber-50/90 p-2.5 rounded-xl border border-amber-200/80 leading-relaxed font-medium">
+                                                    🔄 Daily task starts today and automatically re-assigns every workday (Mon–Sat, excluding Sundays) during office hours (10:00 AM – 07:00 PM) until deleted.
+                                                  </p>
+                                                )}
+
+                                                {row.timelineType === 'CUSTOM' && (
+                                                  <p className="text-[11px] text-amber-900 bg-amber-50/90 p-2.5 rounded-xl border border-amber-200/80 leading-relaxed font-medium">
+                                                    📌 <strong>Custom Task:</strong> Single one-time task with open Start Date & Due Date. This task will not automatically re-assign.
+                                                  </p>
+                                                )}
+
+                                                {row.timelineType === 'WEEKLY' && (
+                                                  <div>
+                                                    <div className="flex items-center justify-between mb-1.5">
+                                                      <span className="text-xs font-semibold text-gray-700">Select Working Days:</span>
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                          const allDays = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+                                                          const isAllSelected = row.weekDays?.length === 7;
+                                                          updateNonCoreRow(row.id, 'weekDays', isAllSelected ? ['MON', 'TUE', 'WED'] : allDays);
+                                                        }}
+                                                        className="text-[10px] font-bold text-[#CC9630] hover:underline"
+                                                      >
+                                                        {row.weekDays?.length === 7 ? 'Reset' : 'Select All'}
+                                                      </button>
+                                                    </div>
+                                                    <div className="grid grid-cols-7 gap-1">
+                                                      {[
+                                                        { label: 'M', full: 'MON' },
+                                                        { label: 'T', full: 'TUE' },
+                                                        { label: 'W', full: 'WED' },
+                                                        { label: 'T', full: 'THU' },
+                                                        { label: 'F', full: 'FRI' },
+                                                        { label: 'S', full: 'SAT' },
+                                                        { label: 'S', full: 'SUN' },
+                                                      ].map(d => {
+                                                        const isSelected = row.weekDays?.includes(d.full);
+                                                        return (
+                                                          <button
+                                                            key={d.full}
+                                                            type="button"
+                                                            title={d.full}
+                                                            onClick={() => {
+                                                              const current = row.weekDays || [];
+                                                              const updated = isSelected 
+                                                                ? current.filter(x => x !== d.full)
+                                                                : [...current, d.full];
+                                                              updateNonCoreRow(row.id, 'weekDays', updated);
+                                                            }}
+                                                            className={`h-8 rounded-lg text-xs font-bold transition-all ${
+                                                              isSelected
+                                                                ? 'bg-[#CC9630] text-white shadow-xs'
+                                                                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                                            }`}
+                                                          >
+                                                            {d.label}
+                                                          </button>
+                                                        );
+                                                      })}
+                                                    </div>
+                                                  </div>
+                                                )}
+
+                                                {row.timelineType === 'MONTHLY' && (
+                                                  <div>
+                                                    <label className="text-xs font-semibold text-gray-700 block mb-1.5">
+                                                      Recurring Days of Month (1 - 31):
+                                                    </label>
+                                                    <div className="grid grid-cols-2 gap-2">
+                                                      <div>
+                                                        <span className="text-[10px] text-gray-500 font-semibold block mb-1">From Day:</span>
+                                                        <Input
+                                                          type="number"
+                                                          min="1"
+                                                          max="31"
+                                                          value={row.monthStartDay || row.monthDay || 1}
+                                                          onChange={(e) => {
+                                                            const val = Math.min(31, Math.max(1, parseInt(e.target.value, 10) || 1));
+                                                            updateNonCoreRow(row.id, 'monthStartDay', val);
+                                                            if (!row.monthEndDay || row.monthEndDay < val) {
+                                                              updateNonCoreRow(row.id, 'monthEndDay', val);
+                                                            }
+                                                          }}
+                                                          className="h-8 text-xs font-mono font-bold text-center rounded-lg bg-gray-50 focus:bg-white"
+                                                        />
+                                                      </div>
+                                                      <div>
+                                                        <span className="text-[10px] text-gray-500 font-semibold block mb-1">To Day:</span>
+                                                        <Input
+                                                          type="number"
+                                                          min="1"
+                                                          max="31"
+                                                          value={row.monthEndDay || row.monthStartDay || row.monthDay || 1}
+                                                          onChange={(e) => {
+                                                            const val = Math.min(31, Math.max(1, parseInt(e.target.value, 10) || 1));
+                                                            updateNonCoreRow(row.id, 'monthEndDay', val);
+                                                          }}
+                                                          className="h-8 text-xs font-mono font-bold text-center rounded-lg bg-gray-50 focus:bg-white"
+                                                        />
+                                                      </div>
+                                                    </div>
+                                                    <p className="text-[11px] text-purple-900 bg-purple-50/90 p-2.5 rounded-xl border border-purple-200/80 leading-relaxed font-medium mt-2">
+                                                      🗓️ Task will auto-assign and run from Day {row.monthStartDay || row.monthDay || 1} to Day {row.monthEndDay || row.monthStartDay || row.monthDay || 1} of every month during office hours (10:00 AM – 07:00 PM).
+                                                    </p>
+                                                  </div>
+                                                )}
+                                              </div>
+                                            </PopoverContent>
+                                          </Popover>
+                                        </div>
+
+                                        {/* Start Date & Time */}
+                                        <div>
+                                          <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center justify-between">
+                                            <span>{(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') ? 'Start Time (Office Hours)' : 'Start Date & Time'} <span className="text-red-500">*</span></span>
+                                            {(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') && (
+                                              <span className="text-[10px] text-amber-800 font-bold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-300/50">
+                                                ⏰ 10:00 AM
+                                              </span>
+                                            )}
+                                          </label>
+                                          {(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') ? (
+                                            <div className="h-10 px-3.5 bg-amber-500/5 border border-amber-300/60 rounded-xl flex items-center justify-between text-xs font-bold text-amber-900 select-none shadow-xs">
+                                              <span>10:00 AM (Office Start)</span>
+                                              <span className="text-[10px] bg-amber-200/70 text-amber-800 font-extrabold px-2 py-0.5 rounded-full">
+                                                {row.timelineType === 'DAILY' ? 'Auto Daily' : row.timelineType === 'WEEKLY' ? 'Auto Weekly' : 'Auto Monthly'}
+                                              </span>
+                                            </div>
+                                          ) : (
+                                            <Input 
+                                              type="datetime-local" 
+                                              value={row.startDate}
+                                              onChange={(e) => updateNonCoreRow(row.id, 'startDate', e.target.value)}
+                                              className="h-10 text-xs font-mono transition-all rounded-xl bg-white/60 hover:bg-white/80 focus:bg-white/95 text-gray-800 border-gray-300/70 focus:ring-amber-500"
+                                              required
+                                            />
+                                          )}
+                                        </div>
+
+                                        {/* Due Date & Time */}
+                                        <div>
+                                          <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center justify-between">
+                                            <span>{(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') ? 'Due Time (Office Hours)' : 'Due Date & Time'} <span className="text-red-500">*</span></span>
+                                            {(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') && (
+                                              <span className="text-[10px] text-amber-800 font-bold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-300/50">
+                                                ⏰ 07:00 PM
+                                              </span>
+                                            )}
+                                          </label>
+                                          {(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') ? (
+                                            <div className="h-10 px-3.5 bg-amber-500/5 border border-amber-300/60 rounded-xl flex items-center justify-between text-xs font-bold text-amber-900 select-none shadow-xs">
+                                              <span>07:00 PM (Office End)</span>
+                                              <span className="text-[10px] bg-amber-200/70 text-amber-800 font-extrabold px-2 py-0.5 rounded-full">
+                                                {row.timelineType === 'DAILY' ? 'Auto Daily' : row.timelineType === 'WEEKLY' ? 'Auto Weekly' : 'Auto Monthly'}
+                                              </span>
+                                            </div>
+                                          ) : (
+                                            <Input 
+                                              type="datetime-local" 
+                                              value={row.dueDate}
+                                              onChange={(e) => updateNonCoreRow(row.id, 'dueDate', e.target.value)}
+                                              className="h-10 bg-white/60 hover:bg-white/80 focus:bg-white/95 text-xs font-mono border-gray-300/70 focus:ring-amber-500 rounded-xl transition-all"
+                                              required
+                                            />
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      {row.timelineType === 'DAILY' && (
+                                        <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50/50 border border-amber-200/80 text-amber-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
+                                          <span className="text-base">✨</span>
+                                          <span>
+                                            <strong className="font-bold text-amber-950">Daily Recurring Task:</strong> Starting today, this task auto-assigns every workday (Mon–Sat, excluding Sundays) for office hours (10:00 AM – 07:00 PM) until deleted. Neither start date nor due date required.
+                                          </span>
+                                        </div>
+                                      )}
+
+                                      {row.timelineType === 'WEEKLY' && (
+                                        <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-50 to-indigo-50/50 border border-blue-200/80 text-blue-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
+                                          <span className="text-base">🗓️</span>
+                                          <span>
+                                            <strong className="font-bold text-blue-950">Weekly Recurring Task:</strong> Auto-assigns every week on selected working days ({row.weekDays && row.weekDays.length > 0 ? (row.weekDays.length === 7 ? 'All Days' : row.weekDays.map(d => d.slice(0, 3)).join(', ')) : 'Select Days'}) for office hours (10:00 AM – 07:00 PM) until deleted. Neither start date nor due date required.
+                                          </span>
+                                        </div>
+                                      )}
+
+                                      {row.timelineType === 'MONTHLY' && (
+                                        <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-purple-50 to-pink-50/50 border border-purple-200/80 text-purple-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
+                                          <span className="text-base">🗓️</span>
+                                          <span>
+                                            <strong className="font-bold text-purple-950">Monthly Recurring Task:</strong> Auto-assigns every month between Day {row.monthStartDay || row.monthDay || 1} and Day {row.monthEndDay || row.monthStartDay || row.monthDay || 1} for office hours (10:00 AM – 07:00 PM) until deleted. Neither start date nor due date required.
+                                          </span>
+                                        </div>
+                                      )}
+
+                                      {row.timelineType === 'CUSTOM' && (
+                                        <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50/50 border border-amber-200/80 text-amber-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
+                                          <span className="text-base">📌</span>
+                                          <span>
+                                            <strong className="font-bold text-amber-950">Custom Task:</strong> Single one-time task running between your selected Start Date & Due Date. This task does not automatically re-assign.
+                                          </span>
+                                        </div>
+                                      )}
+
+                                      {/* Key Points / Checklist (Before Task Description) */}
+                                      <div className="pt-1">
+                                        <TaskKeyPointsEditor
+                                          items={row.keyPoints || []}
+                                          onChange={(newKeyPoints) => updateNonCoreRow(row.id, 'keyPoints', newKeyPoints)}
+                                          assignees={(row.assignedToIds || (row.assignedToId ? [row.assignedToId] : []))
+                                            .map(uid => allAssignableMembers.find((m: any) => m.id === uid))
+                                            .filter(Boolean)}
+                                        />
+                                      </div>
+
+                                      {/* Row 4: Description (NEW!) */}
+                                      <div>
+                                        <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center justify-between">
+                                          <span>Task Description & Guidelines (Optional)</span>
+                                          <span className="text-[11px] font-normal text-gray-400">Scope, reference links or instructions</span>
+                                        </label>
+                                        <textarea 
+                                          rows={3}
+                                          placeholder="Enter task description, reference URLs, deliverables, guidelines or specific instructions for the team member..."
+                                          value={row.description || ''}
+                                          onChange={(e) => updateNonCoreRow(row.id, 'description', e.target.value)}
+                                          className="w-full text-xs p-3.5 rounded-xl border border-gray-300/70 focus:outline-none focus:ring-2 focus:ring-[#CC9630]/30 focus:border-[#CC9630] bg-white/60 hover:bg-white/70 focus:bg-white/95 transition-all text-gray-800 placeholder:text-gray-400 resize-y min-h-[75px]"
+                                        />
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+
+                                <div className="pt-1 pb-2">
+                                  <Button 
+                                    type="button" 
+                                    variant="outline" 
+                                    onClick={() => addNonCoreRow(moduleObj.id)}
+                                    className="h-11 border-2 border-dashed border-[#CC9630]/40 bg-white/40 hover:bg-amber-50/60 hover:border-[#CC9630] text-[#A47148] font-bold text-xs rounded-2xl flex items-center justify-center gap-2 transition-all w-full shadow-2xs"
+                                  >
+                                    <PlusCircle className="h-4 w-4 text-[#CC9630]" /> Add Another Task Card
+                                  </Button>
+                                </div>
+                              </div>
+                            );
+                          })()}
+                        </div>
+                        <div className="flex justify-end mt-6 gap-3 pb-4">
+                          <Button variant="outline" onClick={() => setAssignDialogOpen(false)} className="rounded-xl px-4 text-xs font-semibold bg-white/60 hover:bg-white/80 border-gray-300/70 shadow-xs">Cancel</Button>
+                          <Button 
+                            className="bg-[#CC9630] hover:bg-[#B3832A] text-white" 
+                            onClick={() => handleSaveNonCoreAssignments(moduleObj.id)}
+                            disabled={isAssigning}
+                          >
+                            {isAssigning ? 'Saving...' : `Save ${moduleObj.name} Tasks`}
+                          </Button>
+                        </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </DialogContent>
+          </Dialog>
+        </div>
+
+        {/* Performance Calendar Modal */}
+        <Dialog open={perfCalendarOpen} onOpenChange={setPerfCalendarOpen}>
+          <DialogContent 
+            style={{ backgroundColor: 'rgba(245, 243, 238, 0.55)', backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)' }}
+            className="!max-w-[96vw] w-[96vw] !max-h-[94vh] h-[94vh] flex flex-col p-6 rounded-3xl !bg-transparent border border-white/60 shadow-[0_25px_70px_rgba(0,0,0,0.25)] overflow-hidden"
+          >
+            <DialogHeader className="pb-3 border-b border-gray-900/10 flex flex-row items-center justify-between shrink-0">
+              <div>
+                <DialogTitle className="text-2xl font-black text-gray-900 tracking-tight flex items-center gap-2">
+                  <Calendar className="h-6 w-6 text-[#CC9630]" /> Team Performance Calendar
+                </DialogTitle>
+                <p className="text-xs text-gray-600 font-medium mt-1">
+                  View daily target status (🟢 Achieved vs 🔴 Pending) for any team member.
+                </p>
+              </div>
+            </DialogHeader>
+
+            {/* Controls Bar: User Filter & Month Navigation & Legend */}
+            <div 
+              style={{ backgroundColor: 'rgba(255, 255, 255, 0.4)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' }}
+              className="flex flex-wrap items-center justify-between gap-4 my-3 p-3.5 rounded-2xl border border-white/60 shrink-0 shadow-xs"
+            >
+              {/* Team Member Dropdown */}
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-bold text-gray-700 uppercase tracking-wider">Team Member:</span>
+                <Select value={selectedPerfUserId} onValueChange={(val) => setSelectedPerfUserId(val || '')}>
+                  <SelectTrigger className="w-[260px] bg-white/60 border-gray-300 font-bold text-gray-800 rounded-xl shadow-xs">
+                    <SelectValue placeholder="Select Member">
+                      {teamMembers.find((m: any) => m.id === selectedPerfUserId)?.name || 'Select Member'}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent className="bg-white/95 backdrop-blur-xl border shadow-lg z-[100]">
+                    {teamMembers.map((m: any) => (
+                      <SelectItem key={m.id} value={m.id} className="font-semibold text-gray-800">
+                        {m.name || m.email} {m.role?.name ? `(${m.role.name})` : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Month Navigator */}
+              <div className="flex items-center gap-2">
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={() => {
+                    const prev = new Date(perfMonthDate);
+                    prev.setMonth(prev.getMonth() - 1);
+                    setPerfMonthDate(prev);
+                  }}
+                  className="h-8 w-8 p-0 rounded-lg border-gray-300 text-gray-700 hover:bg-gray-200/80 font-bold bg-white/50"
+                >
+                  &lt;
+                </Button>
+                <span className="text-base font-black text-gray-900 min-w-[150px] text-center">
+                  {format(perfMonthDate, 'MMMM yyyy')}
+                </span>
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={() => {
+                    const next = new Date(perfMonthDate);
+                    next.setMonth(next.getMonth() + 1);
+                    setPerfMonthDate(next);
+                  }}
+                  className="h-8 w-8 p-0 rounded-lg border-gray-300 text-gray-700 hover:bg-gray-200/80 font-bold bg-white/50"
+                >
+                  &gt;
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setPerfMonthDate(new Date());
+                    setSelectedPerfDay(new Date());
+                  }}
+                  className="text-xs text-[#CC9630] font-extrabold hover:bg-amber-50 rounded-lg ml-1"
+                >
+                  Today
+                </Button>
+              </div>
+
+              {/* Legend */}
+              <div className="flex items-center gap-3.5 text-xs font-bold text-gray-600 flex-wrap">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 rounded-full bg-emerald-500 inline-block shadow-xs"></span>
+                  <span>Target Achieved (🟢)</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 rounded-full bg-indigo-600 inline-block shadow-xs"></span>
+                  <span>In Progress (⏳)</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 rounded-full bg-amber-500 inline-block shadow-xs"></span>
+                  <span>Complete (Due) (🟠)</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 rounded-full bg-rose-500 inline-block shadow-xs"></span>
+                  <span>Target Pending (🔴)</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 rounded-full bg-blue-600 inline-block shadow-xs"></span>
+                  <span>Task Assigned (🔵)</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="px-1.5 py-0.2 rounded bg-emerald-600 text-white font-black text-[10px] shadow-xs">P</span>
+                  <span>Present</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="px-1.5 py-0.2 rounded bg-rose-600 text-white font-black text-[10px] shadow-xs">AB</span>
+                  <span>Absent</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="px-1.5 py-0.2 rounded bg-amber-500 text-white font-black text-[10px] shadow-xs">HL</span>
+                  <span>Half Day Leave</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="px-1.5 py-0.2 rounded bg-purple-600 text-white font-bold text-[10px] shadow-xs">HOLIDAY</span>
+                  <span>Holiday / Sunday</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 rounded-full bg-gray-300 inline-block"></span>
+                  <span>No Target</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Monthly KPI Summary Cards */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-3 shrink-0">
+              {/* 1. Total Assigned */}
+              <div 
+                style={{ backgroundColor: 'rgba(255, 255, 255, 0.45)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' }}
+                className="p-3 rounded-2xl border border-white/60 shadow-xs flex items-center gap-3 transition-transform hover:scale-[1.02]"
+              >
+                <div className="w-10 h-10 rounded-xl bg-blue-500/15 text-blue-700 flex items-center justify-center font-black shrink-0">
+                  <ClipboardList className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider truncate">Total Assigned</div>
+                  <div className="text-lg font-black text-gray-900 leading-tight">
+                    {monthStats.total} <span className="text-xs font-semibold text-gray-500">Tasks</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. Completed (On-Time) */}
+              <div 
+                style={{ backgroundColor: 'rgba(255, 255, 255, 0.45)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' }}
+                className="p-3 rounded-2xl border border-white/60 shadow-xs flex items-center gap-3 transition-transform hover:scale-[1.02]"
+              >
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-700 flex items-center justify-center font-black shrink-0">
+                  <CheckCircle2 className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider truncate">Completed (On-time)</div>
+                  <div className="text-lg font-black text-emerald-700 leading-tight">
+                    {monthStats.completedOnTime} <span className="text-xs font-semibold text-emerald-600">Tasks</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. In Progress */}
+              <div 
+                style={{ backgroundColor: 'rgba(255, 255, 255, 0.45)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' }}
+                className="p-3 rounded-2xl border border-white/60 shadow-xs flex items-center gap-3 transition-transform hover:scale-[1.02]"
+              >
+                <div className="w-10 h-10 rounded-xl bg-indigo-500/15 text-indigo-700 flex items-center justify-center font-black shrink-0">
+                  <Clock className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold text-indigo-700 uppercase tracking-wider truncate">In Progress</div>
+                  <div className="text-lg font-black text-indigo-700 leading-tight">
+                    {monthStats.inProgress} <span className="text-xs font-semibold text-indigo-600">Tasks</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. Complete (Due) */}
+              <div 
+                style={{ backgroundColor: 'rgba(255, 255, 255, 0.45)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' }}
+                className="p-3 rounded-2xl border border-white/60 shadow-xs flex items-center gap-3 transition-transform hover:scale-[1.02]"
+              >
+                <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-700 flex items-center justify-center font-black shrink-0">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold text-amber-700 uppercase tracking-wider truncate">Complete (Due)</div>
+                  <div className="text-lg font-black text-amber-700 leading-tight">
+                    {monthStats.completedLate} <span className="text-xs font-semibold text-amber-600">Tasks</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 5. Pending (Overdue) */}
+              <div 
+                style={{ backgroundColor: 'rgba(255, 255, 255, 0.45)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' }}
+                className="p-3 rounded-2xl border border-white/60 shadow-xs flex items-center gap-3 transition-transform hover:scale-[1.02]"
+              >
+                <div className="w-10 h-10 rounded-xl bg-rose-500/15 text-rose-700 flex items-center justify-center font-black shrink-0">
+                  <AlertCircle className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold text-rose-700 uppercase tracking-wider truncate">Pending (Overdue)</div>
+                  <div className="text-lg font-black text-rose-700 leading-tight">
+                    {monthStats.pendingOverdue} <span className="text-xs font-semibold text-rose-600">Tasks</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Split Main Content Area */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1 min-h-0 overflow-y-auto pr-1 pb-1">
+              
+              {/* LEFT SIDE: CALENDAR GRID (7 Columns) */}
+              <div 
+                style={{ backgroundColor: 'rgba(255, 255, 255, 0.35)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)' }}
+                className="lg:col-span-7 flex flex-col border border-white/60 rounded-2xl overflow-hidden shadow-sm h-full"
+              >
+                {/* Days of Week Header */}
+                <div 
+                  style={{ backgroundColor: 'rgba(255, 255, 255, 0.45)' }}
+                  className="grid grid-cols-7 border-b border-white/50 text-center py-2.5 text-xs font-black text-gray-800 tracking-wider shrink-0"
+                >
+                  <div>MON</div>
+                  <div>TUE</div>
+                  <div>WED</div>
+                  <div>THU</div>
+                  <div>FRI</div>
+                  <div>SAT</div>
+                  <div>SUN</div>
+                </div>
+
+                {/* Month Days Grid */}
+                <div className="grid grid-cols-7 divide-x divide-y divide-white/50 bg-transparent flex-1">
+                  {calendarGridDays.map((item, idx) => {
+                    const perf = getDayPerformance(selectedPerfUserId, item.date);
+                    const isSelected = format(item.date, 'yyyy-MM-dd') === format(selectedPerfDay, 'yyyy-MM-dd');
+                    const isToday = format(item.date, 'yyyy-MM-dd') === format(new Date(), 'yyyy-MM-dd');
+                    const itemDateStr = format(item.date, 'yyyy-MM-dd');
+                    const todayStr = format(new Date(), 'yyyy-MM-dd');
+                    const isDayFuture = itemDateStr > todayStr;
+
+                    return (
+                      <div
+                        key={idx}
+                        onClick={() => setSelectedPerfDay(item.date)}
+                        style={{
+                          backgroundColor: isSelected
+                            ? 'rgba(251, 191, 36, 0.35)'
+                            : perf.isAbsent
+                              ? 'rgba(244, 63, 94, 0.15)'
+                              : perf.isOffDay
+                                ? 'rgba(168, 85, 247, 0.12)'
+                                : perf.isHalfDay
+                                  ? 'rgba(245, 158, 11, 0.15)'
+                                  : perf.isFutureAssigned
+                                    ? 'rgba(59, 130, 246, 0.15)'
+                                    : perf.pendingTasksCount > 0
+                                      ? 'rgba(244, 63, 94, 0.12)'
+                                      : perf.isInProgress
+                                        ? 'rgba(99, 102, 241, 0.12)'
+                                        : perf.isCompletedLate
+                                          ? 'rgba(245, 158, 11, 0.12)'
+                                          : perf.isAchieved
+                                            ? 'rgba(16, 185, 129, 0.12)'
+                                            : !item.isCurrentMonth
+                                              ? 'rgba(255, 255, 255, 0.15)'
+                                              : 'rgba(255, 255, 255, 0.25)',
+                          backdropFilter: isSelected ? 'blur(8px)' : undefined
+                        }}
+                        className={cn(
+                          "p-2 flex flex-col justify-between cursor-pointer transition-all hover:bg-amber-400/30 relative min-h-[72px]",
+                          !item.isCurrentMonth && "text-gray-500/60 opacity-50",
+                          isSelected && "ring-2 ring-[#CC9630] z-10 rounded-lg shadow-sm"
+                        )}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className={cn(
+                            "text-xs font-bold px-1.5 py-0.5 rounded-md",
+                            isToday ? "bg-[#CC9630] text-white font-black" : item.isCurrentMonth ? "text-gray-900" : "text-gray-400"
+                          )}>
+                            {format(item.date, 'd')}
+                          </span>
+                          {!isDayFuture && perf.userAtt === 'P' && (
+                            <span className="px-1.5 py-0.2 rounded-full text-[9px] font-black shadow-2xs flex items-center gap-0.5 bg-emerald-500 text-white shrink-0" title="Present (P)">
+                              <Check className="h-2 w-2 stroke-[3]" />
+                              <span>P</span>
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Status Circle / AB / HL / P / Assigned Badge */}
+                        <div className="flex items-center justify-center my-1">
+                          {perf.isAbsent ? (
+                            <div className="flex items-center justify-center px-2 py-0.5 rounded-md bg-rose-600 text-white font-black text-xs shadow-md transition-transform hover:scale-110" title="Absent (AB)">
+                              AB
+                            </div>
+                          ) : perf.isOffDay ? (
+                            <div className="flex items-center justify-center px-1.5 py-0.5 rounded-md bg-purple-600 text-white font-bold text-[10px] shadow-sm tracking-tight" title={perf.offLabel || 'Weekly Off / Holiday'}>
+                              HOLIDAY
+                            </div>
+                          ) : perf.isHalfDay ? (
+                            <div className="flex items-center justify-center gap-1">
+                              <div className="flex items-center justify-center px-1.5 py-0.5 rounded-md bg-amber-500 text-white font-black text-xs shadow-md transition-transform hover:scale-110" title="Half Day Leave (HL)">
+                                HL
+                              </div>
+                              {perf.isFutureAssigned ? (
+                                <div className="flex items-center justify-center w-5 h-5 rounded-full bg-blue-600 text-white shadow-sm font-black text-[10px]" title={`${perf.totalAssignedTasks} Task${perf.totalAssignedTasks > 1 ? 's' : ''} Assigned`}>
+                                  {perf.totalAssignedTasks}
+                                </div>
+                              ) : perf.hasTargets && (
+                                perf.pendingTasksCount > 0 ? (
+                                  <div className="flex items-center justify-center w-5 h-5 rounded-full bg-rose-500 text-white shadow-sm font-black text-[10px]" title="Target Pending / Overdue">
+                                    !
+                                  </div>
+                                ) : perf.isInProgress ? (
+                                  <div className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white shadow-sm font-black text-[10px]" title="Task In Progress">
+                                    ⏳
+                                  </div>
+                                ) : perf.isCompletedLate ? (
+                                  <div className="flex items-center justify-center w-5 h-5 rounded-full bg-amber-500 text-white shadow-sm font-black text-[10px]" title="Complete (Due)">
+                                    ⚠️
+                                  </div>
+                                ) : perf.isAchieved ? (
+                                  <div className="flex items-center justify-center w-5 h-5 rounded-full bg-emerald-500 text-white shadow-sm font-black text-[10px]" title="Target Achieved">
+                                    ✓
+                                  </div>
+                                ) : null
+                              )}
+                            </div>
+                          ) : (!isDayFuture && perf.userAtt === 'P') ? (
+                            <div className="flex items-center justify-center gap-1">
+                              <div className="flex items-center justify-center px-1.5 py-0.5 rounded-md bg-emerald-600 text-white font-black text-xs shadow-md transition-transform hover:scale-110" title="Present (P)">
+                                P
+                              </div>
+                              {perf.isFutureAssigned ? (
+                                <div className="flex items-center justify-center w-5 h-5 rounded-full bg-blue-600 text-white shadow-sm font-black text-[10px]" title={`${perf.totalAssignedTasks} Task${perf.totalAssignedTasks > 1 ? 's' : ''} Assigned`}>
+                                  {perf.totalAssignedTasks}
+                                </div>
+                              ) : perf.hasTargets ? (
+                                perf.pendingTasksCount > 0 ? (
+                                  <div className="flex items-center justify-center w-5 h-5 rounded-full bg-rose-500 text-white shadow-md font-black text-xs transition-transform hover:scale-110" title="Target Pending / Overdue">
+                                    !
+                                  </div>
+                                ) : perf.isInProgress ? (
+                                  <div className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white shadow-md font-black text-[10px] transition-transform hover:scale-110" title="Task In Progress">
+                                    ⏳
+                                  </div>
+                                ) : perf.isCompletedLate ? (
+                                  <div className="flex items-center justify-center w-5 h-5 rounded-full bg-amber-500 text-white shadow-md font-black text-[10px] transition-transform hover:scale-110" title="Complete (Due)">
+                                    ⚠️
+                                  </div>
+                                ) : perf.isAchieved ? (
+                                  <div className="flex items-center justify-center w-5 h-5 rounded-full bg-emerald-500 text-white shadow-md font-black text-xs transition-transform hover:scale-110" title="Target Achieved">
+                                    ✓
+                                  </div>
+                                ) : (
+                                  <div className="w-2.5 h-2.5 rounded-full bg-emerald-500/80" title="Present (No Targets)"></div>
+                                )
+                              ) : (
+                                <div className="w-2.5 h-2.5 rounded-full bg-emerald-500/80" title="Present (No Targets)"></div>
+                              )}
+                            </div>
+                          ) : perf.isFutureAssigned ? (
+                            <div className="flex items-center justify-center w-7 h-7 rounded-full bg-blue-600 text-white shadow-md font-black text-xs transition-transform hover:scale-110" title={`${perf.totalAssignedTasks} Task${perf.totalAssignedTasks > 1 ? 's' : ''} Assigned`}>
+                              {perf.totalAssignedTasks}
+                            </div>
+                          ) : perf.hasTargets ? (
+                            perf.pendingTasksCount > 0 ? (
+                              <div className="flex items-center justify-center w-7 h-7 rounded-full bg-rose-500 text-white shadow-md font-black text-xs transition-transform hover:scale-110" title="Target Pending / Overdue">
+                                !
+                              </div>
+                            ) : perf.isInProgress ? (
+                              <div className="flex items-center justify-center w-7 h-7 rounded-full bg-indigo-600 text-white shadow-md font-black text-xs transition-transform hover:scale-110" title="Task In Progress">
+                                ⏳
+                              </div>
+                            ) : perf.isCompletedLate ? (
+                              <div className="flex items-center justify-center w-7 h-7 rounded-full bg-amber-500 text-white shadow-md font-black text-xs transition-transform hover:scale-110" title="Complete (Due)">
+                                ⚠️
+                              </div>
+                            ) : perf.isAchieved ? (
+                              <div className="flex items-center justify-center w-7 h-7 rounded-full bg-emerald-500 text-white shadow-md font-black text-xs transition-transform hover:scale-110" title="Target Achieved">
+                                ✓
+                              </div>
+                            ) : (
+                              <div className="w-2.5 h-2.5 rounded-full bg-gray-400/50" title="No Target"></div>
+                            )
+                          ) : (
+                            <div className="w-2.5 h-2.5 rounded-full bg-gray-400/50" title="No Target"></div>
+                          )}
+                        </div>
+
+                        {/* Label */}
+                        <div className="text-[10px] text-center font-bold truncate">
+                          {perf.isAbsent ? (
+                            <span className="text-rose-600 font-black">Absent (AB)</span>
+                          ) : perf.isOffDay ? (
+                            <span className="text-purple-700 font-bold truncate">🏖️ {perf.offLabel || 'Holiday'}</span>
+                          ) : perf.isHalfDay ? (
+                            perf.isFutureAssigned ? (
+                              <span className="text-blue-700 font-black">
+                                {perf.totalAssignedTasks} Task{perf.totalAssignedTasks > 1 ? 's' : ''} Assigned (HL)
+                              </span>
+                            ) : perf.hasTargets ? (
+                              perf.pendingTasksCount > 0 ? (
+                                <span className="text-rose-800 font-black">
+                                  {perf.pendingTasksCount} Task{perf.pendingTasksCount > 1 ? 's' : ''} Pend (HL)
+                                </span>
+                              ) : perf.isInProgress ? (
+                                <span className="text-indigo-800 font-black">
+                                  {perf.inProgressCount > 0 ? `${perf.inProgressCount} In Progress (HL)` : 'In Progress (HL)'}
+                                </span>
+                              ) : perf.isCompletedLate ? (
+                                <span className="text-amber-800 font-black">
+                                  Complete (Due) (HL)
+                                </span>
+                              ) : perf.isAchieved ? (
+                                <span className="text-emerald-800 font-black">
+                                  {perf.completedTasksCount > 0
+                                    ? `${perf.completedTasksCount} Task${perf.completedTasksCount > 1 ? 's' : ''} Achieved (HL)`
+                                    : perf.workingTimeSeconds > 0
+                                      ? `${perf.formattedWorkingTime} Worked (HL)`
+                                      : 'Achieved (HL)'}
+                                </span>
+                              ) : (
+                                <span className="text-amber-600 font-black">Half Day (HL)</span>
+                              )
+                            ) : (
+                              <span className="text-amber-600 font-black">Half Day (HL)</span>
+                            )
+                          ) : perf.isFutureAssigned ? (
+                            <span className="text-blue-700 font-black">
+                              {perf.totalAssignedTasks} Task{perf.totalAssignedTasks > 1 ? 's' : ''} Assigned
+                            </span>
+                          ) : perf.hasTargets ? (
+                            perf.pendingTasksCount > 0 ? (
+                              <span className="text-rose-800 font-black">
+                                {perf.pendingTasksCount} Task{perf.pendingTasksCount > 1 ? 's' : ''} Pending
+                              </span>
+                            ) : perf.isInProgress ? (
+                              <span className="text-indigo-800 font-black">
+                                {perf.inProgressCount > 0 ? `${perf.inProgressCount} In Progress` : 'In Progress'}
+                              </span>
+                            ) : perf.isCompletedLate ? (
+                              <span className="text-amber-800 font-black">
+                                Complete (Due)
+                              </span>
+                            ) : perf.isAchieved ? (
+                              <span className="text-emerald-800 font-black">
+                                {perf.completedTasksCount > 0
+                                  ? `${perf.completedTasksCount} Task${perf.completedTasksCount > 1 ? 's' : ''} Achieved`
+                                  : perf.workingTimeSeconds > 0
+                                    ? `${perf.formattedWorkingTime} Worked`
+                                    : 'Achieved'}
+                              </span>
+                            ) : (
+                              <span className="text-gray-400/70 font-normal">-</span>
+                            )
+                          ) : (
+                            <span className="text-gray-400/70 font-normal">-</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* RIGHT SIDE: PERFORMANCE DETAILS PANEL (5 Columns) */}
+              <div className="lg:col-span-5 flex flex-col h-full">
+                {selectedPerfDay ? (
+                  <div className="p-6 bg-slate-900/60 backdrop-blur-2xl text-white rounded-2xl shadow-2xl border border-white/10 flex flex-col h-full overflow-y-auto">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/10 shrink-0">
+                      <div className="flex items-center gap-3">
+                        <Calendar className="h-5 w-5 text-[#D4AF37]" />
+                        <h4 className="font-extrabold text-lg text-white">
+                          Details: {format(selectedPerfDay, 'EEEE, dd MMM yyyy')}
+                        </h4>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {selectedPerfUserId && selectedPerfDay && (() => {
+                          const targetDayStr = format(selectedPerfDay, 'yyyy-MM-dd');
+                          const todayStr = format(new Date(), 'yyyy-MM-dd');
+                          if (targetDayStr > todayStr) return null; // No attendance badge on future dates
+                          const att = getAttendance(selectedPerfUserId, targetDayStr);
+                          if (att === 'AB') {
+                            return (
+                              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                                Absent (AB)
+                              </span>
+                            );
+                          }
+                          if (att === 'HL') {
+                            return (
+                              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                Half Day (HL)
+                              </span>
+                            );
+                          }
+                          if (att === 'OFF') {
+                            return (
+                              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                                🏖️ Holiday / Sunday Off
+                              </span>
+                            );
+                          }
+                          if (att === 'P') {
+                            return (
+                              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                Present (P)
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
+                        <div className="text-xs font-bold px-3 py-1 rounded-full bg-slate-800/60 border border-white/10 text-slate-300">
+                          {teamMembers.find((m: any) => m.id === selectedPerfUserId)?.name || 'Selected Member'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Breakdown Body */}
+                    {(() => {
+                      const perf = getDayPerformance(selectedPerfUserId, selectedPerfDay);
+                      if (perf.isAbsent) {
+                        return (
+                          <div className="py-12 text-center text-rose-300 font-medium text-sm flex flex-col items-center justify-center gap-2 flex-1">
+                            <div className="w-12 h-12 rounded-2xl bg-rose-600 text-white flex items-center justify-center font-black text-xl shadow-lg mb-1">
+                              AB
+                            </div>
+                            <h5 className="font-extrabold text-lg text-rose-300">Member Marked Absent (AB) 🛑</h5>
+                            <p className="text-xs text-rose-200/80 max-w-xs text-center">
+                              Targets & task expectations for this date are waived because the team member was marked absent.
+                            </p>
+                          </div>
+                        );
+                      }
+
+                      if (perf.isOffDay) {
+                        return (
+                          <div className="py-12 text-center text-purple-300 font-medium text-sm flex flex-col items-center justify-center gap-2 flex-1">
+                            <div className="w-12 h-12 rounded-2xl bg-purple-600 text-white flex items-center justify-center font-black text-xl shadow-lg mb-1">
+                              🏖️
+                            </div>
+                            <h5 className="font-extrabold text-lg text-purple-300">{perf.offLabel || 'Weekly Off / Holiday'}</h5>
+                            <p className="text-xs text-purple-200/80 max-w-xs text-center">
+                              Office is closed on Sundays and official holidays. No task assignments or attendance required.
+                            </p>
+                          </div>
+                        );
+                      }
+
+                      if (perf.isHalfDay && !perf.hasTargets) {
+                        return (
+                          <div className="py-12 text-center text-amber-300 font-medium text-sm flex flex-col items-center justify-center gap-2 flex-1">
+                            <div className="w-12 h-12 rounded-2xl bg-amber-500 text-white flex items-center justify-center font-black text-xl shadow-lg mb-1">
+                              HL
+                            </div>
+                            <h5 className="font-extrabold text-lg text-amber-300">Member on Half Day Leave (HL) 🌤️</h5>
+                            <p className="text-xs text-amber-200/80 max-w-xs text-center">
+                              No targets or tasks were assigned for this half-day shift.
+                            </p>
+                          </div>
+                        );
+                      }
+
+                      if (!perf.hasTargets) {
+                        return (
+                          <div className="py-12 text-center text-slate-400 font-medium text-sm flex flex-col items-center justify-center gap-2 flex-1">
+                            <AlertCircle className="h-10 w-10 text-slate-500 mb-1" />
+                            No targets or tasks were assigned for this specific date.
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="mt-4 flex flex-col gap-4 flex-1">
+                          {/* Half Day Notification Banner */}
+                          {perf.isHalfDay && (
+                            <div className="p-3.5 rounded-xl bg-amber-950/60 backdrop-blur-md border border-amber-500/40 text-amber-200 flex items-center justify-between">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-8 rounded-lg bg-amber-500 text-white flex items-center justify-center font-black text-xs shadow-xs">
+                                  HL
+                                </div>
+                                <div>
+                                  <h5 className="font-extrabold text-xs text-amber-300">Member on Half Day Leave (HL) 🌤️</h5>
+                                  <p className="text-[11px] text-amber-200/80">Task performance for assigned half-day shift</p>
+                                </div>
+                              </div>
+                              <span className={cn(
+                                "text-xs font-bold px-2.5 py-1 rounded-md",
+                                perf.isAchieved ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40" : "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+                              )}>
+                                {perf.isAchieved ? '✓ Target Achieved' : '⚠️ Target Pending'}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Overall Status Banner */}
+                          {perf.isFutureAssigned ? (
+                            <div className="p-4 rounded-xl bg-blue-950/60 backdrop-blur-md border border-blue-500/40 text-blue-200 flex items-center gap-3">
+                              <Clock className="h-6 w-6 text-blue-400 flex-shrink-0" />
+                              <div>
+                                <h5 className="font-extrabold text-base text-blue-300">Upcoming Tasks Assigned 📋</h5>
+                                <p className="text-xs text-blue-200/80">
+                                  {perf.totalAssignedTasks} task{perf.totalAssignedTasks > 1 ? 's' : ''} assigned / scheduled for this date.
+                                </p>
+                              </div>
+                            </div>
+                          ) : perf.pendingTasksCount > 0 ? (
+                            <div className="p-4 rounded-xl bg-rose-950/60 backdrop-blur-md border border-rose-500/40 text-rose-200 flex items-center gap-3">
+                              <AlertCircle className="h-6 w-6 text-rose-400 flex-shrink-0" />
+                              <div>
+                                <h5 className="font-extrabold text-base text-rose-300">Target Incomplete / Pending ⚠️</h5>
+                                <p className="text-xs text-rose-200/80">
+                                  {perf.pendingTasksCount} task{perf.pendingTasksCount > 1 ? 's are' : ' is'} overdue past scheduled deadline.
+                                </p>
+                              </div>
+                            </div>
+                          ) : perf.isInProgress ? (
+                            <div className="p-4 rounded-xl bg-indigo-950/60 backdrop-blur-md border border-indigo-500/40 text-indigo-200 flex items-center gap-3">
+                              <Clock className="h-6 w-6 text-indigo-400 flex-shrink-0" />
+                              <div>
+                                <h5 className="font-extrabold text-base text-indigo-300">Task In Progress ⏳</h5>
+                                <p className="text-xs text-indigo-200/80">
+                                  {perf.inProgressCount} task{perf.inProgressCount > 1 ? 's are' : ' is'} actively running within scheduled deadline.
+                                </p>
+                              </div>
+                            </div>
+                          ) : perf.isCompletedLate ? (
+                            <div className="p-4 rounded-xl bg-amber-950/60 backdrop-blur-md border border-amber-500/40 text-amber-200 flex items-center gap-3">
+                              <AlertTriangle className="h-6 w-6 text-amber-400 flex-shrink-0" />
+                              <div>
+                                <h5 className="font-extrabold text-base text-amber-300">Complete (Due) ⚠️</h5>
+                                <p className="text-xs text-amber-200/80">
+                                  Tasks assigned for this schedule were completed after the due date.
+                                </p>
+                              </div>
+                            </div>
+                          ) : perf.isAchieved ? (
+                            <div className="p-4 rounded-xl bg-emerald-950/60 backdrop-blur-md border border-emerald-500/40 text-emerald-200 flex items-center gap-3">
+                              <CheckCircle2 className="h-6 w-6 text-emerald-400 flex-shrink-0" />
+                              <div>
+                                <h5 className="font-extrabold text-base text-emerald-300">Target Fully Achieved! 🎉</h5>
+                                <p className="text-xs text-emerald-200/80">All targets assigned for this date were met.</p>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="p-4 rounded-xl bg-slate-800/60 backdrop-blur-md border border-slate-700/60 text-slate-200 flex items-center gap-3">
+                              <Clock className="h-6 w-6 text-slate-400 flex-shrink-0" />
+                              <div>
+                                <h5 className="font-extrabold text-base text-slate-300">No Target Pending</h5>
+                                <p className="text-xs text-slate-400">Regular working day record.</p>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Detailed Metrics Grid */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {/* Working Time */}
+                            <div className="bg-slate-800/60 backdrop-blur-md border border-slate-700/60 p-4 rounded-xl flex flex-col justify-between">
+                              <div className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center justify-between">
+                                <span className="flex items-center gap-1.5">
+                                  <Clock className="h-3.5 w-3.5 text-[#D4AF37]" /> WORKING TIME
+                                </span>
+                                {(() => {
+                                  const attRec = attendanceDetails[`${selectedPerfUserId}_${format(selectedPerfDay, 'yyyy-MM-dd')}`];
+                                  if (attRec?.checkInTime) {
+                                    return (
+                                      <span className="text-[10px] text-emerald-400 font-medium">
+                                        In: {format(new Date(attRec.checkInTime), 'hh:mm a')}
+                                        {attRec.checkOutTime ? ` • Out: ${format(new Date(attRec.checkOutTime), 'hh:mm a')}` : ' • Active'}
+                                      </span>
+                                    );
+                                  }
+                                  return null;
+                                })()}
+                              </div>
+                              <div className="flex items-baseline justify-between mt-3">
+                                <span className="text-lg font-black text-white">{perf.formattedWorkingTime}</span>
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300">
+                                  {(perf.workingTimeSeconds || 0) > 0 ? 'Active Work' : 'No Activity'}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Video Target & Deliverables Card */}
+                            {perf.videoTarget > 0 && (
+                              <div className="bg-slate-800/60 backdrop-blur-md border border-slate-700/60 p-4 rounded-xl flex flex-col justify-between sm:col-span-2">
+                                <div className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center justify-between">
+                                  <span>🎥 VIDEO TARGET & DELIVERABLES</span>
+                                  <span className={cn(
+                                    "text-xs font-bold px-2.5 py-1 rounded-md",
+                                    perf.videoPending === 0 ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"
+                                  )}>
+                                    {perf.videoPending === 0 ? 'Completed' : `⚠️ ${perf.videoPending} Pending`}
+                                  </span>
+                                </div>
+                                <div className="mt-2.5 flex items-baseline justify-between">
+                                  <span className="text-2xl font-black text-white">{perf.videoAchieved} / {perf.videoTarget}</span>
+                                  <span className="text-xs text-slate-300 font-semibold">Total Videos</span>
+                                </div>
+                                <div className="mt-3 pt-2.5 border-t border-slate-700/50 grid grid-cols-2 gap-2 text-xs">
+                                  <div className="bg-slate-900/60 p-2.5 rounded-xl border border-slate-700/50">
+                                    <div className="text-[11px] font-bold text-blue-400 uppercase">Short Videos</div>
+                                    <div className="font-extrabold text-base text-white mt-0.5">
+                                      {perf.videoShortAchieved} / {perf.videoShortTarget}
+                                    </div>
+                                    <div className="text-[10px] font-semibold text-slate-400 mt-0.5">
+                                      {perf.videoShortPending > 0 ? `⚠️ ${perf.videoShortPending} Pending` : '✓ All Done'}
+                                    </div>
+                                  </div>
+                                  <div className="bg-slate-900/60 p-2.5 rounded-xl border border-slate-700/50">
+                                    <div className="text-[11px] font-bold text-indigo-400 uppercase">Long Videos</div>
+                                    <div className="font-extrabold text-base text-white mt-0.5">
+                                      {perf.videoLongAchieved} / {perf.videoLongTarget}
+                                    </div>
+                                    <div className="text-[10px] font-semibold text-slate-400 mt-0.5">
+                                      {perf.videoLongPending > 0 ? `⚠️ ${perf.videoLongPending} Pending` : '✓ All Done'}
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Graphics & Creative Deliverables Card */}
+                            {perf.creativeTarget > 0 && (
+                              <div className="bg-slate-800/60 backdrop-blur-md border border-slate-700/60 p-4 rounded-xl flex flex-col justify-between sm:col-span-2">
+                                <div className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center justify-between">
+                                  <span>🎨 GRAPHICS & CREATIVES TARGET</span>
+                                  <span className={cn(
+                                    "text-xs font-bold px-2.5 py-1 rounded-md",
+                                    perf.creativePending === 0 ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"
+                                  )}>
+                                    {perf.creativePending === 0 ? 'Completed' : `⚠️ ${perf.creativePending} Pending`}
+                                  </span>
+                                </div>
+                                <div className="mt-2.5 flex items-baseline justify-between">
+                                  <span className="text-2xl font-black text-white">{perf.creativeAchieved} / {perf.creativeTarget}</span>
+                                  <span className="text-xs text-slate-300 font-semibold">Total Creatives</span>
+                                </div>
+                                {(perf.creativePostTarget > 0 || perf.creativeCarouselTarget > 0 || perf.creativeThumbnailTarget > 0 || perf.creativeBannerTarget > 0) && (
+                                  <div className="mt-3 pt-2.5 border-t border-slate-700/50 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                                    <div className="bg-slate-900/60 p-2 rounded-xl border border-slate-700/50 text-center">
+                                      <div className="text-[10px] font-bold text-blue-400 uppercase">Post</div>
+                                      <div className="font-extrabold text-sm text-white mt-0.5">
+                                        {perf.creativePostAchieved} / {perf.creativePostTarget}
+                                      </div>
+                                      <div className="text-[10px] font-semibold text-slate-400 mt-0.5">
+                                        {perf.creativePostPending > 0 ? `⚠️ ${perf.creativePostPending} Pend` : '✓ Done'}
+                                      </div>
+                                    </div>
+                                    <div className="bg-slate-900/60 p-2 rounded-xl border border-slate-700/50 text-center">
+                                      <div className="text-[10px] font-bold text-purple-400 uppercase">Carousel</div>
+                                      <div className="font-extrabold text-sm text-white mt-0.5">
+                                        {perf.creativeCarouselAchieved} / {perf.creativeCarouselTarget}
+                                      </div>
+                                      <div className="text-[10px] font-semibold text-slate-400 mt-0.5">
+                                        {perf.creativeCarouselPending > 0 ? `⚠️ ${perf.creativeCarouselPending} Pend` : '✓ Done'}
+                                      </div>
+                                    </div>
+                                    <div className="bg-slate-900/60 p-2 rounded-xl border border-slate-700/50 text-center">
+                                      <div className="text-[10px] font-bold text-indigo-400 uppercase">Thumbnail</div>
+                                      <div className="font-extrabold text-sm text-white mt-0.5">
+                                        {perf.creativeThumbnailAchieved} / {perf.creativeThumbnailTarget}
+                                      </div>
+                                      <div className="text-[10px] font-semibold text-slate-400 mt-0.5">
+                                        {perf.creativeThumbnailPending > 0 ? `⚠️ ${perf.creativeThumbnailPending} Pend` : '✓ Done'}
+                                      </div>
+                                    </div>
+                                    <div className="bg-slate-900/60 p-2 rounded-xl border border-slate-700/50 text-center">
+                                      <div className="text-[10px] font-bold text-rose-400 uppercase">Banner</div>
+                                      <div className="font-extrabold text-sm text-white mt-0.5">
+                                        {perf.creativeBannerAchieved} / {perf.creativeBannerTarget}
+                                      </div>
+                                      <div className="text-[10px] font-semibold text-slate-400 mt-0.5">
+                                        {perf.creativeBannerPending > 0 ? `⚠️ ${perf.creativeBannerPending} Pend` : '✓ Done'}
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Calls (Sales) */}
+                            {perf.callTarget > 0 && (
+                              <div className="bg-slate-800/60 backdrop-blur-md border border-slate-700/60 p-4 rounded-xl flex flex-col justify-between">
+                                <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">CALL TARGET</div>
+                                <div className="flex items-baseline justify-between mt-3">
+                                  <span className="text-xl font-black text-white">{perf.callAchieved} / {perf.callTarget}</span>
+                                  <span className={cn(
+                                    "text-xs font-bold px-2.5 py-1 rounded-md",
+                                    perf.callPending === 0 ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"
+                                  )}>
+                                    {perf.callPending === 0 ? 'Completed' : `⚠️ ${perf.callPending} Pending`}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Amount (Sales) */}
+                            {perf.amountTarget > 0 && (
+                              <div className="bg-slate-800/60 backdrop-blur-md border border-slate-700/60 p-4 rounded-xl flex flex-col justify-between">
+                                <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">AMOUNT TARGET</div>
+                                <div className="flex items-baseline justify-between mt-3">
+                                  <span className="text-lg font-black text-white">₹{perf.amountAchieved.toLocaleString('en-IN')} / ₹{perf.amountTarget.toLocaleString('en-IN')}</span>
+                                  <span className={cn(
+                                    "text-xs font-bold px-2.5 py-1 rounded-md",
+                                    perf.amountPending === 0 ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"
+                                  )}>
+                                    {perf.amountPending === 0 ? 'Completed' : `⚠️ ₹${perf.amountPending.toLocaleString('en-IN')} Pending`}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Tasks */}
+                            {perf.dayTasks.length > 0 && (
+                              <div className="bg-slate-800/60 backdrop-blur-md border border-slate-700/60 p-4 rounded-xl flex flex-col justify-between">
+                                <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">TASKS ASSIGNED</div>
+                                <div className="flex items-baseline justify-between mt-3">
+                                  <span className="text-lg font-black text-white">{perf.dayTasks.length} Assigned</span>
+                                  <span className={cn(
+                                    "text-xs font-bold px-2.5 py-1 rounded-md",
+                                    perf.isFutureAssigned
+                                      ? "bg-blue-500/20 text-blue-300 border border-blue-500/30"
+                                      : perf.pendingTasksCount > 0
+                                        ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                                        : perf.isInProgress
+                                          ? "bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
+                                          : perf.isCompletedLate
+                                            ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                                            : "bg-emerald-500/20 text-emerald-300"
+                                  )}>
+                                    {perf.isFutureAssigned
+                                      ? `${perf.totalAssignedTasks} Upcoming`
+                                      : perf.pendingTasksCount > 0
+                                        ? `⚠️ ${perf.pendingTasksCount} Overdue`
+                                        : perf.isInProgress
+                                          ? `⏳ ${perf.inProgressCount} In Progress`
+                                          : perf.isCompletedLate
+                                            ? `Complete (Due)`
+                                            : 'All Completed'}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Day Tasks Breakdown: Task Type, Target Achieved, Remark */}
+                          {perf.dayTasks.length > 0 && (
+                            <div className="mt-3 bg-slate-800/70 backdrop-blur-md border border-slate-700/70 rounded-xl overflow-hidden shadow-md">
+                              <div className="px-4 py-2.5 bg-slate-900/50 border-b border-slate-700/70 flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                  <Target className="h-4 w-4 text-[#D4AF37]" />
+                                  <span className="text-xs font-black text-white uppercase tracking-wider">
+                                    Tasks & Remarks Breakdown
+                                  </span>
+                                </div>
+                                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+                                  {perf.dayTasks.length} {perf.dayTasks.length === 1 ? 'Task' : 'Tasks'}
+                                </span>
+                              </div>
+
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs border-collapse">
+                                  <thead>
+                                    <tr className="border-b border-slate-700/60 bg-slate-900/60 text-slate-400 font-bold text-[10px] uppercase tracking-wider">
+                                      <th className="py-2.5 px-3.5">Task Type</th>
+                                      <th className="py-2.5 px-3.5 text-center">Target Achieved</th>
+                                      <th className="py-2.5 px-3.5">Remark</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-700/50">
+                                    {perf.dayTasks.map((t: any) => {
+                                      const { taskType, taskName, forClient, brandName } = parseTaskTitleDetails(t);
+                                      const desc = t.description || '';
+                                      
+                                      const matchTarget = desc.match(/TARGET:(\d+)/);
+                                      let targetNum = matchTarget ? parseInt(matchTarget[1], 10) : 0;
+
+                                      const matchAch = desc.match(/ACHIEVED:(\d+)/);
+                                      const matchCallAch = desc.match(/ACHIEVED_CALL:(\d+)/);
+                                      const matchAmtAch = desc.match(/ACHIEVED_AMOUNT:(\d+)/);
+                                      const shortAch = desc.match(/SHORT_ACHIEVED:(\d+)/);
+                                      const longAch = desc.match(/LONG_ACHIEVED:(\d+)/);
+                                      const postAch = desc.match(/POST_ACHIEVED:(\d+)/);
+                                      const carouselAch = desc.match(/CAROUSEL_ACHIEVED:(\d+)/);
+                                      const bannerAch = desc.match(/BANNER_ACHIEVED:(\d+)/);
+                                      const thumbAch = desc.match(/THUMBNAIL_ACHIEVED:(\d+)/);
+
+                                      const shortT = desc.match(/SHORT_TARGET:(\d+)/);
+                                      const longT = desc.match(/LONG_TARGET:(\d+)/);
+                                      const postT = desc.match(/POST_TARGET:(\d+)/);
+                                      const carouselT = desc.match(/CAROUSEL_TARGET:(\d+)/);
+                                      const bannerT = desc.match(/BANNER_TARGET:(\d+)/);
+                                      const thumbT = desc.match(/THUMBNAIL_TARGET:(\d+)/);
+
+                                      let achievedNum = matchAch ? parseInt(matchAch[1], 10) : 0;
+                                      if (matchCallAch) {
+                                        achievedNum = parseInt(matchCallAch[1], 10);
+                                      } else if (matchAmtAch) {
+                                        achievedNum = parseInt(matchAmtAch[1], 10);
+                                      } else if (shortAch || longAch) {
+                                        achievedNum = (shortAch ? parseInt(shortAch[1], 10) : 0) + (longAch ? parseInt(longAch[1], 10) : 0);
+                                        const sT = shortT ? parseInt(shortT[1], 10) : 0;
+                                        const lT = longT ? parseInt(longT[1], 10) : 0;
+                                        if (targetNum === 0) targetNum = sT + lT;
+                                      } else if (postAch || carouselAch || bannerAch || thumbAch) {
+                                        achievedNum = (postAch ? parseInt(postAch[1], 10) : 0) + (carouselAch ? parseInt(carouselAch[1], 10) : 0) + (bannerAch ? parseInt(bannerAch[1], 10) : 0) + (thumbAch ? parseInt(thumbAch[1], 10) : 0);
+                                        const pT = postT ? parseInt(postT[1], 10) : 0;
+                                        const cT = carouselT ? parseInt(carouselT[1], 10) : 0;
+                                        const bT = bannerT ? parseInt(bannerT[1], 10) : 0;
+                                        const tT = thumbT ? parseInt(thumbT[1], 10) : 0;
+                                        if (targetNum === 0) targetNum = pT + cT + bT + tT;
+                                      }
+
+                                      if ((t.status === 'COMPLETED' || t.status === 'VERIFIED') && achievedNum === 0 && targetNum > 0) {
+                                        achievedNum = targetNum;
+                                      }
+
+                                      const descRemarkMatch = desc.match(/REMARK:([^|]+)/);
+                                      const remarkText = (t.completionRemark || (descRemarkMatch ? descRemarkMatch[1].trim() : '')).trim();
+                                      const hasNumericTarget = targetNum > 0;
+                                      const isCompleted = t.status === 'COMPLETED' || t.status === 'VERIFIED';
+
+                                      return (
+                                        <tr key={t.id} className="hover:bg-slate-700/30 transition-colors">
+                                          {/* 1. Task Type */}
+                                          <td className="py-3 px-3.5 align-middle min-w-[130px]">
+                                            <div className="font-extrabold text-white text-xs">
+                                              {taskType || 'General Task'}
+                                            </div>
+                                            {taskName && taskName !== taskType && (
+                                              <div className="text-[11px] text-slate-300 font-medium truncate max-w-[170px]">
+                                                {taskName}
+                                              </div>
+                                            )}
+                                            {(forClient || brandName) && (
+                                              <span className="text-[10px] text-[#D4AF37] font-semibold block mt-0.5">
+                                                {forClient || brandName}
+                                              </span>
+                                            )}
+                                          </td>
+
+                                          {/* 2. Target Achieved */}
+                                          <td className="py-3 px-3.5 align-middle text-center min-w-[130px]">
+                                            {(() => {
+                                              const todayStr = format(new Date(), 'yyyy-MM-dd');
+                                              const selectedDateStr = format(selectedPerfDay, 'yyyy-MM-dd');
+                                              const isPastDate = selectedDateStr < todayStr;
+                                              const taskDueStr = t.dueDate ? format(new Date(t.dueDate), 'yyyy-MM-dd') : null;
+                                              const compDate = t.completedAt ? new Date(t.completedAt) : (t.updatedAt ? new Date(t.updatedAt) : null);
+                                              const compDateStr = compDate ? format(compDate, 'yyyy-MM-dd') : null;
+                                              const isLate = Boolean(isCompleted && taskDueStr && compDate && format(compDate, 'yyyy-MM-dd') > taskDueStr);
+
+                                              const details = parseTaskTitleDetails(t);
+                                              const timelineType = details.timelineType || t.frequency;
+                                              const isDaily = timelineType === 'DAILY' || t.frequency === 'DAILY' || (!t.dueDate);
+                                              const isDoneOnDate = (isCompleted && compDateStr === selectedDateStr) || (isCompleted && selectedDateStr === todayStr);
+
+                                              const isDailyMissed = isDaily && isPastDate && !isDoneOnDate;
+                                              const isProjectOverdue = !isDaily && Boolean(!isCompleted && taskDueStr && todayStr > taskDueStr);
+                                              const isOverdue = isDailyMissed || isProjectOverdue;
+
+                                              if (hasNumericTarget) {
+                                                if (achievedNum >= targetNum) {
+                                                  return (
+                                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/20 text-emerald-300 font-bold text-xs border border-emerald-500/30 shadow-xs">
+                                                      ✓ {achievedNum} / {targetNum} Achieved
+                                                    </span>
+                                                  );
+                                                }
+                                                if (achievedNum > 0) {
+                                                  return (
+                                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500/20 text-amber-300 font-bold text-xs border border-amber-500/30 shadow-xs">
+                                                      ⚠️ {achievedNum} / {targetNum}
+                                                    </span>
+                                                  );
+                                                }
+                                                if (!isOverdue) {
+                                                  return (
+                                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-500/20 text-indigo-300 font-bold text-xs border border-indigo-500/30 shadow-xs">
+                                                      ⏳ 0 / {targetNum} In Progress
+                                                    </span>
+                                                  );
+                                                }
+                                                return (
+                                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-500/20 text-rose-300 font-bold text-xs border border-rose-500/30 shadow-xs">
+                                                    0 / {targetNum} Pending (Overdue)
+                                                  </span>
+                                                );
+                                              }
+
+                                              if (isCompleted) {
+                                                if (isLate) {
+                                                  return (
+                                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500/20 text-amber-300 font-bold text-xs border border-amber-500/30 shadow-xs">
+                                                      ⚠️ Complete (Due)
+                                                    </span>
+                                                  );
+                                                }
+                                                return (
+                                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-300 font-semibold text-xs border border-emerald-500/20">
+                                                    ✓ Completed
+                                                  </span>
+                                                );
+                                              }
+
+                                              if (!isOverdue) {
+                                                return (
+                                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-500/20 text-indigo-300 font-bold text-xs border border-indigo-500/30 shadow-xs">
+                                                    ⏳ In Progress
+                                                  </span>
+                                                );
+                                              }
+
+                                              return (
+                                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-500/20 text-rose-300 font-bold text-xs border border-rose-500/30 shadow-xs">
+                                                  ⚠️ Overdue Pending
+                                                </span>
+                                              );
+                                            })()}
+                                          </td>
+
+                                          {/* 3. Remark */}
+                                          <td className="py-3 px-3.5 align-middle min-w-[150px]">
+                                            {remarkText ? (
+                                              <div className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/20 px-2.5 py-1.5 rounded-lg font-medium break-words leading-relaxed">
+                                                💬 {remarkText}
+                                              </div>
+                                            ) : (
+                                              <span className="text-xs text-slate-500 italic">No remark added</span>
+                                            )}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Pending Items Specific List */}
+                          {perf.pendingTasksCount > 0 && (
+                            <div className="mt-2 p-4 bg-rose-950/40 border border-rose-800/60 rounded-xl text-xs flex-1">
+                              <div className="font-black text-rose-300 mb-2.5 flex items-center gap-2 text-sm">
+                                <AlertCircle className="h-4 w-4 text-rose-400" /> Pending Breakdown for this Date:
+                              </div>
+                              <ul className="list-disc list-inside space-y-2 text-rose-200">
+                                {perf.videoPending > 0 && (
+                                  <li className="font-semibold text-sm">
+                                    <strong className="text-white">{perf.videoPending} Video(s) Pending</strong> out of {perf.videoTarget} target videos (Achieved: {perf.videoAchieved}).
+                                    {(perf.videoShortTarget > 0 || perf.videoLongTarget > 0) && (
+                                      <div className="text-xs text-blue-200 ml-4 mt-0.5">
+                                        • Short: {perf.videoShortPending} Pending (Target: {perf.videoShortTarget}, Done: {perf.videoShortAchieved}) | Long: {perf.videoLongPending} Pending (Target: {perf.videoLongTarget}, Done: {perf.videoLongAchieved})
+                                      </div>
+                                    )}
+                                  </li>
+                                )}
+                                {perf.creativePending > 0 && (
+                                  <li className="font-semibold text-sm">
+                                    <strong className="text-white">{perf.creativePending} Creative(s) Pending</strong> out of {perf.creativeTarget} target creatives (Achieved: {perf.creativeAchieved}).
+                                    {(perf.creativePostTarget > 0 || perf.creativeCarouselTarget > 0 || perf.creativeThumbnailTarget > 0 || perf.creativeBannerTarget > 0) && (
+                                      <div className="text-xs text-purple-200 ml-4 mt-0.5">
+                                        • Post: {perf.creativePostPending} Pending | Carousel: {perf.creativeCarouselPending} Pending | Thumbnail: {perf.creativeThumbnailPending} Pending | Banner: {perf.creativeBannerPending} Pending
+                                      </div>
+                                    )}
+                                  </li>
+                                )}
+                                {perf.callPending > 0 && (
+                                  <li className="font-semibold text-sm">
+                                    <strong className="text-white">{perf.callPending} Call(s) Pending</strong> out of {perf.callTarget} target calls (Achieved: {perf.callAchieved}).
+                                  </li>
+                                )}
+                                {perf.amountPending > 0 && (
+                                  <li className="font-semibold text-sm">
+                                    <strong className="text-white">₹{perf.amountPending.toLocaleString('en-IN')} Amount Pending</strong> out of ₹{perf.amountTarget.toLocaleString('en-IN')} target amount (Achieved: ₹{perf.amountAchieved.toLocaleString('en-IN')}).
+                                  </li>
+                                )}
+                                {perf.pendingTasksList.map((t: any) => (
+                                  <li key={t.id} className="font-medium text-sm">
+                                    Task Pending: <span className="text-white font-bold">{t.title}</span> ({t.priority} Priority)
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                ) : (
+                  <div className="p-6 bg-slate-900 text-white rounded-2xl shadow-xl border border-slate-800 flex items-center justify-center h-full text-slate-400 text-sm">
+                    Click any date on the calendar to view performance details.
+                  </div>
+                )}
+              </div>
+
+            </div>
+          </DialogContent>
+        </Dialog>
+      </div>
+
+      {/* View Switcher: 1. Dashboard, 2. Team Performance */}
+      <div className="flex items-center justify-between">
+        <div className={cn(
+          "flex items-center gap-2 p-1.5 rounded-2xl w-fit transition-all",
+          isSimple 
+            ? "bg-white border border-[#E8E5DF] shadow-xs" 
+            : isLuxury
+              ? "bg-white/30 backdrop-blur-xl border border-white/60 shadow-lg"
+              : "bg-white/40 backdrop-blur-xl border border-white/60 shadow-xs"
+        )}>
+          {/* 1. Dashboard Tab Button */}
+          <button
+            type="button"
+            onClick={() => setDepartmentView('dashboard')}
+            className={cn(
+              "px-4 py-2 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-2 cursor-pointer select-none",
+              departmentView === 'dashboard'
+                ? (isSimple 
+                    ? "bg-[#DE5B49] text-white shadow-xs" 
+                    : isLuxury
+                      ? "bg-gradient-to-r from-[#D8A738] to-[#BD8A20] text-white shadow-sm"
+                      : "bg-[#CC9630] text-white shadow-sm")
+                : "text-gray-600 hover:text-gray-900 hover:bg-black/5"
+            )}
+          >
+            <LayoutDashboard className="h-4 w-4" />
+            <span>Dashboard</span>
+          </button>
+
+          {/* 2. Team Performance Tab Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setPerformanceNow(Date.now());
+              setDepartmentView('team_performance');
+            }}
+            className={cn(
+              "px-4 py-2 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-2 cursor-pointer select-none",
+              departmentView === 'team_performance'
+                ? (isSimple 
+                    ? "bg-[#DE5B49] text-white shadow-xs" 
+                    : isLuxury
+                      ? "bg-gradient-to-r from-[#D8A738] to-[#BD8A20] text-white shadow-sm"
+                      : "bg-[#CC9630] text-white shadow-sm")
+                : "text-gray-600 hover:text-gray-900 hover:bg-black/5"
+            )}
+          >
+            <Users className="h-4 w-4" />
+            <span>Team Performance</span>
+          </button>
+        </div>
+      </div>
+
+      {/* ===================== VIEW 1: DASHBOARD (2nd Image) ===================== */}
+      {departmentView === 'dashboard' && (
+        <div className="space-y-6 animate-in fade-in-50 duration-200">
+          {/* KPIs Row */}
+          {(() => {
+        const kpiTasks = localTasks.filter((t: any) => {
+          const isDeptTask = t.isSystem || t.title === 'Team Report' || t.title === 'Daily Meeting' || t.title?.toLowerCase().includes('meeting');
+          if (isDeptTask) return false;
+          if (!isTaskForModule(t, moduleFilter)) return false;
+          if (!isTaskInDateFilter(t)) return false;
+          if (selectedMemberId !== 'all') {
+            const isAssigned = t.assignedTo?.id === selectedMemberId || t.assignedToId === selectedMemberId;
+            if (!isAssigned) return false;
+          }
+          if (searchMember.trim()) {
+            const query = searchMember.toLowerCase();
+            const userName = t.assignedTo?.name?.toLowerCase() || '';
+            if (!userName.includes(query)) return false;
+          }
+          return true;
+        });
+
+        const toDoCount = kpiTasks.filter((t: any) => t.status === 'ASSIGNED' || t.status === 'PENDING').length;
+        const inProgressCount = kpiTasks.filter((t: any) => t.status === 'IN_PROGRESS' || t.status === 'IN_REVIEW' || t.status === 'PAUSED').length;
+        const completeCount = kpiTasks.filter((t: any) => t.status === 'COMPLETED' || t.status === 'VERIFIED').length;
+        const dueCount = kpiTasks.filter((t: any) => 
+          (t.status !== 'COMPLETED' && t.status !== 'VERIFIED') && 
+          (t.dueDate ? new Date(t.dueDate) < new Date() : false)
+        ).length;
+
+        const dueDisplayValue: string | number = dueCount;
+
+        return (
+          <div className="grid gap-4 md:grid-cols-4">
+            <KpiCard title="To Do Task" value={toDoCount} icon={<FileText className="h-5 w-5 text-gray-500" />} className="col-span-1 border-t-4 border-t-gray-400" />
+            <KpiCard title="In Progress" value={inProgressCount} icon={<Target className="h-5 w-5 text-blue-500" />} className="col-span-1 border-t-4 border-t-blue-500" />
+            <KpiCard title="Complete" value={completeCount} icon={<CheckCircle2 className="h-5 w-5 text-green-500" />} className="col-span-1 border-t-4 border-t-green-500" />
+            <KpiCard title="Due Task" value={dueDisplayValue} icon={<AlertCircle className="h-5 w-5 text-red-500" />} className="col-span-1 border-t-4 border-t-red-500" />
+          </div>
+        );
+      })()}
+
+      {/* Main Content Layout */}
+      <div className="grid grid-cols-12 gap-6">
+        {/* Left Column */}
+        <div className="col-span-12 lg:col-span-8 flex flex-col">
+          {/* Summary */}
+          <div className={cn(
+            "rounded-2xl overflow-hidden flex flex-col w-full h-full",
+            isSimple 
+              ? "bg-white border border-[#E8E5DF] shadow-xs" 
+              : isLuxury
+                ? "bg-white/30 backdrop-blur-xl border border-white/60 shadow-lg"
+                : "glass-card bg-transparent"
+          )}>
+            <div className={cn(
+              "p-4 flex items-start gap-3 border-b",
+              isSimple 
+                ? "bg-white border-[#F0ECE4]" 
+                : isLuxury
+                  ? "bg-white/20 border-b border-white/30"
+                  : "bg-amber-50/60"
+            )}>
+              <div className={cn(
+                "p-2.5 rounded-xl shrink-0 mt-0.5",
+                isSimple ? "bg-[#FFF0ED] text-[#DE5B49]" : "bg-[#A47148] text-white"
+              )}>
+                <Users className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[#2A2B2E]">{departmentName} Team Summary</h3>
+                <p className="text-xs text-gray-600 mt-1 leading-relaxed">
+                  {selectedMemberId !== 'all' 
+                    ? <><strong>{filterableMembers.find((m: any) => m.id === selectedMemberId)?.name || 'Selected member'}</strong> completed </>
+                    : <>The {departmentName} team completed </>
+                  }
+                  <strong>{currentTotalAchieved}</strong> out of <strong>{currentTotalTarget}</strong> planned activities, achieving <strong>{currentAchievementPercent}%</strong> of the assigned target for {format(new Date(), 'dd MMMM yyyy')}.
+                </p>
+              </div>
+            </div>
+            <div className={cn(
+              "grid grid-cols-3 gap-0 flex-1 divide-x",
+              isSimple ? "divide-[#F0ECE4]" : isLuxury ? "divide-white/30" : "divide-gray-200"
+            )}>
+              <div className={cn("p-4 flex flex-col justify-start", isSimple ? "bg-[#F8FAF9]" : isLuxury ? "bg-emerald-500/10 backdrop-blur-xs" : "bg-green-50/40")}>
+                <h4 className="text-xs font-bold text-green-800 flex items-center mb-2.5">
+                  <CheckCircle2 className="h-4 w-4 mr-1.5 text-green-600 shrink-0" /> Key Completed Work
+                </h4>
+                <ul className="text-xs text-gray-700 list-disc pl-4 space-y-2 leading-relaxed">
+                  {isStandardTaskDepartment || isSEODepartment || isEcommerceDepartment || isSalesDepartment ? (
+                    (() => {
+                      const completedTasks = localTasks.filter((t: any) => {
+                        if (t.title?.startsWith('Daily Target:') && !isSalesDepartment) return false;
+                        const isDeptTask = t.isSystem || t.title === 'Team Report' || t.title === 'Daily Meeting' || t.title?.toLowerCase().includes('meeting');
+                        if (isDeptTask) return false;
+                        if (!isTaskForModule(t, moduleFilter)) return false;
+                        if (!isTaskInDateFilter(t)) return false;
+                        if (selectedMemberId !== 'all') {
+                          const isAssigned = t.assignedTo?.id === selectedMemberId || t.assignedToId === selectedMemberId;
+                          if (!isAssigned) return false;
+                        }
+                        if (searchMember.trim()) {
+                          const query = searchMember.toLowerCase();
+                          const userName = t.assignedTo?.name?.toLowerCase() || '';
+                          if (!userName.includes(query)) return false;
+                        }
+                        return t.status === 'COMPLETED' || t.status === 'VERIFIED';
+                      });
+
+                      if (completedTasks.length === 0) {
+                        return <li><span className="font-semibold text-gray-900">0</span> {departmentName} completed</li>;
+                      }
+
+                      return completedTasks.map((t: any) => {
+                        const { taskType, taskName, forClient, target, achieved } = parseTaskTitleDetails(t);
+                        return (
+                          <li key={t.id}>
+                            <span className="font-semibold text-gray-900">{taskType}</span>
+                            {isSEODepartment && forClient && <> for <span className="font-semibold text-[#A47148]">{forClient}</span></>}
+                            {taskName && taskName !== taskType && <> - <span className="text-gray-800">{taskName}</span></>}
+                            {target > 0 && achieved > 0 && achieved !== target ? (
+                              <> (Target: <span className="font-semibold text-gray-900">{target}</span>, Achieved: <span className="font-semibold text-green-700">{achieved}</span>)</>
+                            ) : target > 0 ? (
+                              <> (Target: <span className="font-semibold text-gray-900">{target}</span>)</>
+                            ) : achieved > 0 ? (
+                              <> (Achieved: <span className="font-semibold text-green-700">{achieved}</span>)</>
+                            ) : null}
+                            {' is completed'}
+                          </li>
+                        );
+                      });
+                    })()
+                  ) : (
+                    moduleSummaries.map((m: any) => (
+                      <li key={m.name}>
+                        <span className="font-semibold text-gray-900">{m.achieved}</span> {m.name} completed
+                      </li>
+                    ))
+                  )}
+                </ul>
+              </div>
+              
+              <div className={cn("p-4 flex flex-col justify-start", isSimple ? "bg-[#FFFDF7]" : isLuxury ? "bg-amber-500/10 backdrop-blur-xs" : "bg-amber-50/40")}>
+                <h4 className="text-xs font-bold text-amber-800 flex items-center mb-2.5">
+                  <AlertCircle className="h-4 w-4 mr-1.5 text-amber-600 shrink-0" /> Pending / Delayed
+                </h4>
+                <ul className="text-xs text-gray-700 list-disc pl-4 space-y-2 leading-relaxed">
+                  {isStandardTaskDepartment || isSEODepartment || isEcommerceDepartment || isSalesDepartment ? (
+                    (() => {
+                      const pendingTasks = localTasks.filter((t: any) => {
+                        if (t.title?.startsWith('Daily Target:') && !isSalesDepartment) return false;
+                        const isDeptTask = t.isSystem || t.title === 'Team Report' || t.title === 'Daily Meeting' || t.title?.toLowerCase().includes('meeting');
+                        if (isDeptTask) return false;
+                        if (!isTaskForModule(t, moduleFilter)) return false;
+                        if (!isTaskInDateFilter(t)) return false;
+                        if (selectedMemberId !== 'all') {
+                          const isAssigned = t.assignedTo?.id === selectedMemberId || t.assignedToId === selectedMemberId;
+                          if (!isAssigned) return false;
+                        }
+                        if (searchMember.trim()) {
+                          const query = searchMember.toLowerCase();
+                          const userName = t.assignedTo?.name?.toLowerCase() || '';
+                          if (!userName.includes(query)) return false;
+                        }
+                        return t.status !== 'COMPLETED' && t.status !== 'VERIFIED';
+                      });
+
+                      if (pendingTasks.length === 0) {
+                        return <li className="text-green-700 font-medium">No pending tasks!</li>;
+                      }
+
+                      return pendingTasks.map((t: any) => {
+                        const { taskType, taskName, forClient, target } = parseTaskTitleDetails(t);
+                        return (
+                          <li key={t.id}>
+                            <span className="font-semibold text-amber-900">{taskType}</span>
+                            {isSEODepartment && forClient && <> for <span className="font-semibold text-[#A47148]">{forClient}</span></>}
+                            {taskName && taskName !== taskType && <> - <span className="text-gray-800">{taskName}</span></>}
+                            {target > 0 && <> (Target: <span className="font-semibold text-gray-900">{target}</span>)</>}
+                            {' is pending'}
+                          </li>
+                        );
+                      });
+                    })()
+                  ) : (
+                    <>
+                      {moduleSummaries.filter((m: any) => m.pending > 0).map((m: any) => (
+                        <li key={m.name}>
+                          <span className="font-semibold text-amber-900">{m.pending}</span> {m.name} pending
+                        </li>
+                      ))}
+                      {moduleSummaries.every((m: any) => m.pending === 0) && (
+                        <li className="text-green-700 font-medium">No pending tasks!</li>
+                      )}
+                    </>
+                  )}
+                </ul>
+              </div>
+              
+              <div className={cn("p-4 flex flex-col justify-start", isSimple ? "bg-[#FFF8F8]" : isLuxury ? "bg-rose-500/10 backdrop-blur-xs" : "bg-red-50/40")}>
+                {(() => {
+                  const taskBlockersAndDeps: Array<{
+                    id: string;
+                    taskId: string;
+                    taskTitle: string;
+                    forClient?: string;
+                    type: 'BLOCKER' | 'DEPENDENCY';
+                    reason: string;
+                    taggedUserName?: string;
+                    taggedUserDept?: string;
+                    assigneeName?: string;
+                  }> = [];
+
+                  const candidateTasks = localTasks.filter((t: any) => {
+                    if (t.title?.startsWith('Daily Target:') && !isSalesDepartment) return false;
+                    const isDeptTask = t.isSystem || t.title === 'Team Report' || t.title === 'Daily Meeting' || t.title?.toLowerCase().includes('meeting');
+                    if (isDeptTask) return false;
+                    if (!isTaskForModule(t, moduleFilter)) return false;
+                    if (!isTaskInDateFilter(t)) return false;
+                    if (selectedMemberId !== 'all') {
+                      const isAssigned = t.assignedTo?.id === selectedMemberId || t.assignedToId === selectedMemberId;
+                      if (!isAssigned) return false;
+                    }
+                    if (searchMember.trim()) {
+                      const query = searchMember.toLowerCase();
+                      const userName = t.assignedTo?.name?.toLowerCase() || '';
+                      if (!userName.includes(query)) return false;
+                    }
+                    return t.status !== 'COMPLETED' && t.status !== 'VERIFIED';
+                  });
+
+                  candidateTasks.forEach((t: any) => {
+                    const { taskType, taskName, forClient } = parseTaskTitleDetails(t);
+                    const taskDisplayName = taskName && taskName !== taskType
+                      ? `${taskType} - ${taskName}`
+                      : (taskName || taskType || t.title || 'Task');
+
+                    // 1. Structured blockers from TaskBlockersSection
+                    const structuredList = parseBlockersFromDesc(t.description || '');
+                    const openBlockers = structuredList.filter((b: any) => b.status === 'OPEN' || !b.status);
+
+                    if (openBlockers.length > 0) {
+                      openBlockers.forEach((b: any, idx: number) => {
+                        taskBlockersAndDeps.push({
+                          id: b.id || `${t.id}-blocker-${idx}`,
+                          taskId: t.id,
+                          taskTitle: taskDisplayName,
+                          forClient: isSEODepartment ? forClient : undefined,
+                          type: b.type === 'DEPENDENCY' ? 'DEPENDENCY' : 'BLOCKER',
+                          reason: b.reason || '',
+                          taggedUserName: b.taggedUserName || '',
+                          taggedUserDept: b.taggedUserDepartment || '',
+                          assigneeName: t.assignedTo?.name || ''
+                        });
+                      });
+                      return;
+                    }
+
+                    // 2. Plain-text mentions in description or remarks
+                    const rawDesc = t.description || '';
+                    const cleanDesc = rawDesc
+                      .replace(/\s*\|\s*BLOCKERS_DATA:[A-Za-z0-9+/=]+/g, '')
+                      .replace(/BLOCKERS_DATA:[A-Za-z0-9+/=]+/g, '')
+                      .trim();
+
+                    const textToSearch = `${cleanDesc} ${t.completionRemark || ''}`;
+
+                    const blockerMatch = textToSearch.match(/(?:🛑\s*|🚨\s*)?(?:blocker|blockers)[\s:-]+([^|\n\r;]+)/i);
+                    const depMatch = textToSearch.match(/(?:🔗\s*)?(?:dependency|dependencies|dependent\s+on)[\s:-]+([^|\n\r;]+)/i);
+
+                    if (blockerMatch && blockerMatch[1]?.trim()) {
+                      taskBlockersAndDeps.push({
+                        id: `${t.id}-plain-blocker`,
+                        taskId: t.id,
+                        taskTitle: taskDisplayName,
+                        forClient: isSEODepartment ? forClient : undefined,
+                        type: 'BLOCKER',
+                        reason: blockerMatch[1].trim(),
+                        assigneeName: t.assignedTo?.name || ''
+                      });
+                    }
+
+                    if (depMatch && depMatch[1]?.trim()) {
+                      taskBlockersAndDeps.push({
+                        id: `${t.id}-plain-dep`,
+                        taskId: t.id,
+                        taskTitle: taskDisplayName,
+                        forClient: isSEODepartment ? forClient : undefined,
+                        type: 'DEPENDENCY',
+                        reason: depMatch[1].trim(),
+                        assigneeName: t.assignedTo?.name || ''
+                      });
+                    }
+                  });
+
+                  return (
+                    <>
+                      <h4 className="text-xs font-bold text-red-800 flex items-center justify-between mb-2.5">
+                        <span className="flex items-center">
+                          <AlertCircle className="h-4 w-4 mr-1.5 text-red-600 shrink-0" /> Important Notes
+                        </span>
+                        {taskBlockersAndDeps.length > 0 && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-300">
+                            <span className="h-1.5 w-1.5 rounded-full bg-rose-600 animate-ping" />
+                            {taskBlockersAndDeps.length} {taskBlockersAndDeps.length === 1 ? 'Issue' : 'Issues'}
+                          </span>
+                        )}
+                      </h4>
+                      <ul className="text-xs text-gray-700 list-disc pl-4 space-y-2.5 leading-relaxed">
+                        {/* 1. Blockers and Dependencies from Tasks */}
+                        {taskBlockersAndDeps.map((item) => {
+                          const isBlocker = item.type === 'BLOCKER';
+                          return (
+                            <li key={item.id} className={cn("font-medium", isBlocker ? "text-rose-700" : "text-amber-800")}>
+                              <span className={cn("font-extrabold", isBlocker ? "text-rose-800" : "text-amber-800")}>
+                                {isBlocker ? '🛑 Blocker' : '🔗 Dependency'}:
+                              </span>{' '}
+                              <span className="font-semibold text-gray-900">{item.taskTitle}</span>
+                              {item.forClient && <> for <span className="font-semibold text-[#A47148]">{item.forClient}</span></>}
+                              {item.taggedUserName ? (
+                                <span className="text-gray-700">
+                                  {' '}&ndash; {isBlocker ? 'Waiting on' : 'Dependent on'}: <span className="font-bold text-gray-900">{item.taggedUserName}</span>
+                                  {item.taggedUserDept && item.taggedUserDept !== departmentName && (
+                                    <span className="text-gray-500 text-[11px]"> ({item.taggedUserDept})</span>
+                                  )}
+                                </span>
+                              ) : item.assigneeName ? (
+                                <span className="text-gray-500"> ({item.assigneeName})</span>
+                              ) : null}
+                              {item.reason && (
+                                <div className={cn(
+                                  "mt-1 text-[11px] font-normal pl-2.5 border-l-2 ml-1 italic",
+                                  isBlocker ? "text-rose-950 border-rose-300" : "text-amber-950 border-amber-300"
+                                )}>
+                                  &ldquo;{item.reason}&rdquo;
+                                </div>
+                              )}
+                            </li>
+                          );
+                        })}
+
+                        {/* 2. Target Pending Users */}
+                        {laggingUsers.map((u: any) => (
+                          <li key={u.name} className="text-red-600 font-medium">
+                            Target pending: <span className="text-gray-900 font-semibold">{u.name}</span>
+                          </li>
+                        ))}
+
+                        {/* 3. Empty State if nothing is pending or blocked */}
+                        {taskBlockersAndDeps.length === 0 && laggingUsers.length === 0 && (
+                          <li className="text-green-700 font-medium">All team members have achieved their targets!</li>
+                        )}
+                      </ul>
+                    </>
+                  );
+                })()}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Column */}
+        <div className="col-span-12 lg:col-span-4 space-y-6">
+          
+
+          {/* Module Performance Grid */}
+          <div className={cn(
+            "rounded-2xl overflow-hidden",
+            isSimple 
+              ? "bg-white border border-[#E8E5DF] shadow-xs" 
+              : isLuxury
+                ? "bg-white/30 backdrop-blur-xl border border-white/60 shadow-lg"
+                : "glass-card bg-transparent"
+          )}>
+            <div className={cn(
+              "p-4 border-b flex justify-between items-center",
+              isSimple ? "border-[#F0ECE4] bg-white" : isLuxury ? "border-b border-white/30 bg-white/20" : ""
+            )}>
+              <h3 className="text-sm font-bold text-gray-900">Module-wise Performance</h3>
+              <a href="#" className="text-xs text-blue-600 font-semibold hover:underline">View Details</a>
+            </div>
+            <div className="p-4">
+              <div className="grid grid-cols-2 gap-3">
+                {modulePerformance.map((m: any) => (
+                  <div key={m.name} className={cn(
+                    "border rounded-xl p-3",
+                    isSimple ? "bg-[#FAF9F6] border-[#E8E5DF]" : isLuxury ? "bg-white/30 border-white/50 backdrop-blur-xs" : "bg-gray-50"
+                  )}>
+                    <div className="flex items-center gap-2 mb-2">
+                      <div className={`w-6 h-6 rounded flex items-center justify-center text-xs ${m.bg}`}>{m.icon}</div>
+                      <span className="text-xs font-bold text-gray-800 truncate">{m.name}</span>
+                    </div>
+                    <div className="flex justify-between text-xs mb-1">
+                      <div className="text-gray-500">Target <br/><span className="font-bold text-black">{m.target}</span></div>
+                      <div className="text-gray-500 text-right">Achieved <br/><span className="font-bold text-black">{m.achieved}</span></div>
+                    </div>
+                    <div className={`text-xs font-bold ${m.t} mb-1`}>{m.p.toFixed(1)}%</div>
+                    <div className="h-1.5 w-full bg-gray-200 rounded-full overflow-hidden">
+                      <div className={`h-full ${m.c}`} style={{ width: `${Math.min(m.p, 100)}%` }}></div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Team-wise Tasks Card */}
+          <div className={cn(
+            "rounded-2xl overflow-hidden",
+            isSimple 
+              ? "bg-white border border-[#E8E5DF] shadow-xs" 
+              : isLuxury
+                ? "bg-white/30 backdrop-blur-xl border border-white/60 shadow-lg"
+                : "glass-card bg-transparent"
+          )}>
+            <div className={cn(
+              "p-4 border-b flex justify-between items-center",
+              isSimple ? "border-[#F0ECE4] bg-white" : isLuxury ? "border-b border-white/30 bg-white/20" : ""
+            )}>
+              <div className="flex items-center gap-2">
+                <div className={cn(
+                  "p-1.5 rounded-lg shrink-0",
+                  isSimple ? "bg-[#FFF0ED] text-[#DE5B49]" : "bg-[#A47148] text-white"
+                )}>
+                  <Users className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-gray-900">Team-wise Tasks</h3>
+                  <p className="text-[11px] text-gray-500 font-medium">1 task count per assignment</p>
+                </div>
+              </div>
+              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                {teamWiseTasks.reduce((sum: number, item: any) => sum + item.totalTasks, 0)} {teamWiseTasks.reduce((sum: number, item: any) => sum + item.totalTasks, 0) === 1 ? 'Task' : 'Tasks'}
+              </span>
+            </div>
+            <div className="p-4">
+              {teamWiseTasks.length === 0 ? (
+                <div className="text-center py-6 text-gray-400 text-xs">No team members found</div>
+              ) : (
+                <div className="space-y-2.5 max-h-[320px] overflow-y-auto pr-1">
+                  {teamWiseTasks.map(({ user, totalTasks, completedTasks, pendingTasks, inProgressTasks, percent }: any) => {
+                    const initials = (user?.name || 'U').substring(0, 2).toUpperCase();
+
+                    return (
+                      <div 
+                        key={user?.id}
+                        className={cn(
+                          "p-3 rounded-xl border transition-all flex flex-col gap-2",
+                          isSimple ? "bg-[#FAF9F6] border-[#E8E5DF]" : isLuxury ? "bg-white/30 border-white/50 backdrop-blur-xs" : "bg-gray-50/70 border-gray-100",
+                          totalTasks > 0 ? "hover:border-[#CC9630]/60 hover:shadow-xs" : "opacity-75"
+                        )}
+                      >
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-[#DE5B49] to-[#CC9630] text-white flex items-center justify-center text-xs font-bold shrink-0 shadow-xs">
+                              {initials}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-gray-900 truncate flex items-center gap-1.5">
+                                <span>{user?.name || 'Unknown'}</span>
+                                {user?.role?.name === 'DEPARTMENT_MANAGER' && (
+                                  <span className="text-[9px] font-semibold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800">
+                                    Manager
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-gray-500 flex items-center gap-1.5 mt-0.5">
+                                {totalTasks > 0 ? (
+                                  <>
+                                    <span className="text-green-700 font-semibold">{completedTasks} completed</span>
+                                    {pendingTasks > 0 && <span>• <span className="text-amber-700 font-semibold">{pendingTasks} pending</span></span>}
+                                    {inProgressTasks > 0 && <span>• <span className="text-blue-700 font-semibold">{inProgressTasks} in progress</span></span>}
+                                  </>
+                                ) : (
+                                  <span className="text-gray-400 italic">No tasks assigned</span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="text-right shrink-0">
+                            <span className={cn(
+                              "text-xs font-bold px-2 py-0.5 rounded-md inline-block",
+                              totalTasks > 0 
+                                ? (completedTasks === totalTasks ? "bg-green-100 text-green-800 border border-green-200" : "bg-blue-100 text-blue-800 border border-blue-200")
+                                : "bg-gray-100 text-gray-500 border border-gray-200"
+                            )}>
+                              {totalTasks} {totalTasks === 1 ? 'Task' : 'Tasks'}
+                            </span>
+                            {totalTasks > 0 && (
+                              <div className="text-[10px] font-semibold text-gray-500 mt-0.5">
+                                {percent}% done
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {totalTasks > 0 && (
+                          <div className="h-1.5 w-full bg-gray-200 rounded-full overflow-hidden">
+                            <div 
+                              className={cn(
+                                "h-full transition-all duration-300",
+                                percent === 100 ? "bg-green-500" : (percent > 0 ? "bg-blue-500" : "bg-gray-300")
+                              )} 
+                              style={{ width: `${percent}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+        </div>
+      </div>
+      </div>
+      )}
+
+      {/* ===================== VIEW 2: TEAM PERFORMANCE (3rd Image) ===================== */}
+      {departmentView === 'team_performance' && (
+      <div className="space-y-6 animate-in fade-in-50 duration-200">
+        {/* Tabs */}
+        <div className={cn(
+          "flex items-center justify-between overflow-x-auto p-2.5 rounded-2xl transition-all",
+          isSimple 
+            ? "bg-white border border-[#E8E5DF] shadow-xs" 
+            : "bg-white/20 backdrop-blur-md border border-white/30 shadow-sm"
+        )}>
+          <div className="flex items-center gap-2">
+            {(isSocialMediaDepartment || isSalesDepartment) && (
+              <button 
+                onClick={() => setModuleFilter('all')}
+                className={`px-4 py-2 text-sm font-medium rounded-lg transition-all ${
+                  moduleFilter === 'all' 
+                    ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs font-bold' : 'bg-[#A47148] text-white shadow-sm font-bold') 
+                    : (isSimple ? 'bg-[#F0ECE4] text-gray-700 hover:bg-[#E8E5DF]' : 'bg-white/40 text-gray-700 hover:bg-white/80')
+                }`}
+              >
+                All
+              </button>
+            )}
+            {coreModules.map((m: any) => (
+              <button 
+                key={m.id} 
+                onClick={() => setModuleFilter(m.id)}
+                className={`px-4 py-2 text-sm font-medium rounded-lg transition-all ${
+                  moduleFilter === m.id 
+                    ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs font-bold' : 'bg-[#A47148] text-white shadow-sm font-bold') 
+                    : (isSimple ? 'bg-[#F0ECE4] text-gray-700 hover:bg-[#E8E5DF]' : 'bg-white/40 text-gray-700 hover:bg-white/80')
+                }`}
+              >
+                {m.name}
+              </button>
+            ))}
+          </div>
+
+          {otherModules.length > 0 && (
+            <div className={cn(
+              "flex items-center gap-2 border-l pl-4 ml-auto",
+              isSimple ? "border-[#E8E5DF]" : "border-gray-300/50"
+            )}>
+              <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mr-1">Other Modules:</span>
+              {otherModules.map((m: any) => (
+                <button 
+                  key={m.id} 
+                  onClick={() => setModuleFilter(m.id)}
+                  className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all ${
+                    moduleFilter === m.id 
+                      ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs' : 'bg-[#A47148] text-white shadow-sm font-bold') 
+                      : (isSimple ? 'bg-[#FFEBE6] text-[#DE5B49] hover:bg-[#FFDDD6]' : 'bg-white/40 text-gray-700 hover:bg-white/80')
+                  }`}
+                >
+                  {m.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Team Performance Table */}
+        <div className={cn(
+          "rounded-2xl overflow-hidden",
+          isSimple 
+            ? "bg-white border border-[#E8E5DF] shadow-xs" 
+            : "glass-card bg-transparent"
+        )}>
+          <div className={cn(
+            "flex justify-between items-center p-4 border-b",
+            isSimple ? "border-[#F0ECE4] bg-white" : ""
+          )}>
+            <h3 className="text-base font-bold text-[#2A2B2E]">{currentUserRole === 'TEAM_MEMBER' ? 'My Performance' : 'Team Performance'}</h3>
+            <div className="flex gap-2 items-center">
+              {!isEcommerceDepartment && !isStandardTaskDepartment && (
+                <>
+                  {currentUserRole !== 'TEAM_MEMBER' && (
+                    <Input placeholder="Search team member..." value={searchMember} onChange={e => setSearchMember(e.target.value)} className="h-8 w-[200px] text-xs bg-white/20 border-white/30 text-[#2A2B2E] placeholder:text-gray-600 focus-visible:ring-1 focus-visible:ring-[#CC9630]" />
+                  )}
+                  <Select value={moduleFilter} onValueChange={(val) => setModuleFilter(val || 'all')}>
+                    <SelectTrigger className="h-8 w-[150px] text-xs bg-white/20 border-white/30 text-[#2A2B2E] focus:ring-1 focus:ring-[#CC9630]">
+                      <SelectValue placeholder="All Modules">
+                        {moduleFilter === 'all' 
+                          ? (isSalesDepartment ? 'All (Sales & Recovery)' : (isSEODepartment ? 'All (SEO)' : 'All Modules')) 
+                          : effectiveModules.find((m: any) => m.id === moduleFilter)?.name || 'All Modules'}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent className="bg-white/90 backdrop-blur-md">
+                      <SelectItem value="all">{isSalesDepartment ? 'All (Sales & Recovery)' : (isSEODepartment ? 'All (SEO)' : 'All Modules')}</SelectItem>
+                      {coreModules.map((m: any) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
+                      {otherModules.map((m: any) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Select value={statusFilter} onValueChange={(val) => setStatusFilter(val || 'all')}>
+                    <SelectTrigger className="h-8 w-[130px] text-xs bg-white/20 border-white/30 text-[#2A2B2E] focus:ring-1 focus:ring-[#CC9630]">
+                      <SelectValue placeholder="All Status">
+                        {getStatusLabel(statusFilter)}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent className="bg-white/90 backdrop-blur-md">
+                      <SelectItem value="all">All Status</SelectItem>
+                      <SelectItem value="ASSIGNED">Assigned</SelectItem>
+                      <SelectItem value="IN_PROGRESS">In Progress</SelectItem>
+                      <SelectItem value="COMPLETED">Completed</SelectItem>
+                      <SelectItem value="PAUSED">Paused</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </>
+              )}
+              <Button 
+                size="sm"
+                onClick={() => {
+                  setGlobalTargetDate(format(new Date(), 'yyyy-MM-dd'));
+                  if (moduleFilter && moduleFilter !== 'all') {
+                    setActiveAssignModule(moduleFilter);
+                  } else if (modules?.length > 0) {
+                    const socialMod = modules.find((m: any) => m.name.toLowerCase().includes('social'));
+                    setActiveAssignModule(socialMod ? socialMod.id : modules[0].id);
+                  }
+                  setAssignDialogOpen(true);
+                }}
+                className={cn(
+                  "h-8 text-xs font-semibold shadow-xs whitespace-nowrap flex items-center",
+                  isSimple 
+                    ? "bg-[#DE5B49] hover:bg-[#C84A35] text-white rounded-xl px-4" 
+                    : "bg-[#CC9630] hover:bg-[#B3832A] text-[#2A2B2E]"
+                )}
+              >
+                <PlusCircle className="mr-1.5 h-3.5 w-3.5" /> 
+                Assign Task
+              </Button>
+            </div>
+          </div>
+          <div className="p-0 overflow-x-auto">
+            {(() => {
+              const isAdditionalFilter = activeModuleName?.includes('additional');
+
+                return (
+                  <table className="w-full text-sm">
+                    <thead className="bg-gray-50 border-b">
+                      <tr className="text-left text-gray-500 font-semibold text-xs">
+                        <th className="p-3 pl-4 whitespace-nowrap">Task Type</th>
+                        {isSEODepartment ? (
+                          <th className="p-3 pl-4">For</th>
+                        ) : (
+                          !isSocialMediaDepartment && !isAdditionalFilter && !isStandardTaskDepartment && !isEcommerceDepartment && !isSalesDepartment && <th className="p-3 pl-4">Brand Name</th>
+                        )}
+                        <th className="p-3">Task Name</th>
+                        <th className="p-3">Assign By</th>
+                        <th className="p-3">Assigned To</th>
+                        <th className="p-3 text-center whitespace-nowrap min-w-[70px]">Target</th>
+                        <th className="p-3 text-center whitespace-nowrap min-w-[130px]">Start Date</th>
+                        <th className="p-3 text-center whitespace-nowrap min-w-[120px]">Timeline</th>
+                        <th className="p-3 text-center whitespace-nowrap min-w-[130px]">Due Date & Time</th>
+                        <th className="p-3 text-center">Status</th>
+                        <th className="p-3 text-center">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(() => {
+                        const nonCoreTasks = localTasks.filter((t: any) => {
+                          if (!isTaskForModule(t, moduleFilter)) return false;
+                          const isDeptTask = t.isSystem || t.title === 'Team Report' || t.title === 'Daily Meeting';
+                          if (isDeptTask) return false;
+
+                          if (!isTaskInDateFilter(t)) return false;
+
+                          if (selectedMemberId !== 'all') {
+                            const isAssigned = t.assignedTo?.id === selectedMemberId || t.assignedToId === selectedMemberId;
+                            if (!isAssigned) return false;
+                          }
+
+                          if (searchMember.trim()) {
+                            const query = searchMember.toLowerCase();
+                            const userName = t.assignedTo?.name?.toLowerCase() || '';
+                            if (!userName.includes(query)) return false;
+                          }
+
+                          if (statusFilter !== 'all') {
+                            if (statusFilter === 'COMPLETED') {
+                              if (t.status !== 'COMPLETED' && t.status !== 'VERIFIED') return false;
+                            } else if (statusFilter === 'ASSIGNED') {
+                              if (t.status !== 'ASSIGNED' && t.status !== 'PENDING') return false;
+                            } else if (statusFilter === 'IN_PROGRESS') {
+                              if (t.status !== 'IN_PROGRESS' && t.status !== 'IN_REVIEW') return false;
+                            } else if (statusFilter === 'PAUSED') {
+                              if (t.status !== 'PAUSED') return false;
+                            } else if (statusFilter === 'SUBMITTED') {
+                              if (t.status !== 'IN_REVIEW' && t.status !== 'SUBMITTED' && t.status !== 'ASSIGNED') return false;
+                            } else if (statusFilter === 'VERIFIED') {
+                              if (t.status !== 'VERIFIED' && t.status !== 'COMPLETED') return false;
+                            } else {
+                              if (t.status !== statusFilter) return false;
+                            }
+                          }
+
+                          return true;
+                        });
+
+                        if (nonCoreTasks.length === 0) {
+                          const colCount = (isSEODepartment || (!isSocialMediaDepartment && !isAdditionalFilter && !isStandardTaskDepartment && !isEcommerceDepartment && !isSalesDepartment)) ? 11 : 10;
+                          return (
+                            <tr>
+                              <td colSpan={colCount} className="py-12 px-4 text-center text-gray-400 text-xs font-normal">
+                                <div className="flex flex-col items-center justify-center">
+                                  <FileText className="h-6 w-6 text-gray-300 mb-1.5 opacity-80" />
+                                  <span>{moduleFilter === 'all' ? 'No tasks assigned yet.' : 'No tasks assigned for this module yet.'}</span>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        }
+
+                        return nonCoreTasks.map((task: any) => {
+                          const { brandName, taskType, taskName, assignBy, forClient, target, startDate, timelineType, timelineDisplay, weekDays, monthStartDay, monthEndDay } = parseTaskTitleDetails(task);
+                          const assignedUser = task.assignedTo || (teamMembers || []).find((m: any) => m.id === task.assignedToId);
+                          const taskModuleId = task.description?.match(/MODULE:([^|\s]+)/)?.[1];
+                          const taskModuleObj = effectiveModules.find((m: any) => m.id === taskModuleId);
+                          const moduleBadgeName = taskModuleObj?.name;
+                          const showModuleBadge = moduleFilter === 'all' && moduleBadgeName && !taskName.toLowerCase().includes(moduleBadgeName.toLowerCase());
+
+                          return (
+                            <tr key={task.id} className="border-b last:border-0 hover:bg-gray-50/50">
+                              <td className="p-3 pl-4 font-semibold text-gray-700 whitespace-nowrap">{taskType}</td>
+                              {isSEODepartment ? (
+                                <td className="p-3 pl-4 font-semibold text-[#A47148]">{forClient || 'Vastu Shikhar'}</td>
+                              ) : (
+                                !isSocialMediaDepartment && !isAdditionalFilter && !isStandardTaskDepartment && !isEcommerceDepartment && !isSalesDepartment && <td className="p-3 pl-4 font-semibold text-[#A47148]">{brandName}</td>
+                              )}
+                              <td className="p-3 font-semibold text-gray-900">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span>{taskName}</span>
+                                  {showModuleBadge && (
+                                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-amber-50 text-[#A47148] border border-amber-200/80">
+                                      {moduleBadgeName}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="p-3">
+                                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                  {assignBy}
+                                </span>
+                              </td>
+                              <td className="p-3">
+                                <div className="flex items-center gap-2">
+                                  <div className="w-6 h-6 rounded-full bg-gray-200 overflow-hidden text-[10px] flex items-center justify-center font-bold text-gray-600">
+                                    {assignedUser?.name?.substring(0, 2).toUpperCase() || 'U'}
+                                  </div>
+                                  <span className="text-gray-800 font-medium text-xs">{assignedUser?.name || 'Unassigned'}</span>
+                                </div>
+                              </td>
+                              <td className="p-3 text-center">
+                                {target > 0 ? (
+                                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                    {task.description?.includes('CHANNEL:amount') ? `₹${target.toLocaleString('en-IN')}` : target}
+                                  </span>
+                                ) : (
+                                  <span className="text-gray-400 text-xs font-mono font-medium" title="No numeric target">-</span>
+                                )}
+                              </td>
+                              <td className="p-3 text-center text-xs font-mono text-gray-600 whitespace-nowrap">
+                                {timelineType === 'DAILY' ? (
+                                  <span className="font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                                    Daily (10:00 AM)
+                                  </span>
+                                ) : timelineType === 'WEEKLY' ? (
+                                  <span className="font-semibold text-blue-800 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
+                                    Weekly (10:00 AM)
+                                  </span>
+                                ) : timelineType === 'MONTHLY' ? (
+                                  <span className="font-semibold text-purple-800 bg-purple-50 px-2 py-0.5 rounded-md border border-purple-200">
+                                    Monthly (10:00 AM)
+                                  </span>
+                                ) : (startDate ? format(new Date(startDate), 'dd MMM yyyy, hh:mm a') : (task.startDate ? format(new Date(task.startDate), 'dd MMM yyyy, hh:mm a') : '-'))}
+                              </td>
+                              <td className="p-3 text-center whitespace-nowrap">
+                                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${
+                                  timelineType === 'WEEKLY'
+                                    ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                    : timelineType === 'MONTHLY'
+                                      ? 'bg-purple-50 text-purple-700 border-purple-200'
+                                      : timelineType === 'CUSTOM'
+                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                }`}>
+                                  {timelineDisplay}
+                                </span>
+                              </td>
+                              <td className="p-3 text-center text-xs font-mono text-gray-600 whitespace-nowrap">
+                                {timelineType === 'DAILY' ? (
+                                  <span className="font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                                    Daily (07:00 PM)
+                                  </span>
+                                ) : timelineType === 'WEEKLY' ? (
+                                  <span className="font-semibold text-indigo-800 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
+                                    Weekly (07:00 PM)
+                                  </span>
+                                ) : timelineType === 'MONTHLY' ? (
+                                  <span className="font-semibold text-purple-800 bg-purple-50 px-2 py-0.5 rounded-md border border-purple-200">
+                                    Monthly (07:00 PM)
+                                  </span>
+                                ) : (task.dueDate ? format(new Date(task.dueDate), 'dd MMM yyyy, hh:mm a') : 'No Due Date')}
+                              </td>
+                              <td className="p-3 text-center">
+                                <div className="flex flex-col items-center justify-center gap-1">
+                                  {(() => {
+                                    const isDone = task.status === 'COMPLETED' || task.status === 'VERIFIED';
+                                    const completionDate = task.completedAt 
+                                      ? new Date(task.completedAt) 
+                                      : (isDone && task.updatedAt ? new Date(task.updatedAt) : null);
+                                    const isDueOverdue = !isDone && (
+                                      (timelineType === 'DAILY' || timelineType === 'WEEKLY' || timelineType === 'MONTHLY')
+                                        ? (() => {
+                                            const now = new Date();
+                                            if (timelineType === 'DAILY' && now.getDay() === 0) return false;
+                                            if (timelineType === 'WEEKLY') {
+                                              const todayCode = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][now.getDay()];
+                                              if (weekDays && weekDays.length > 0 && !weekDays.includes(todayCode)) return false;
+                                            }
+                                            if (timelineType === 'MONTHLY') {
+                                              const dNum = now.getDate();
+                                              const sDay = monthStartDay || 1;
+                                              const eDay = monthEndDay || sDay;
+                                              const minD = Math.min(sDay, eDay);
+                                              const maxD = Math.max(sDay, eDay);
+                                              if (dNum < minD || dNum > maxD) return false;
+                                            }
+                                            const cutoffToday = new Date();
+                                            cutoffToday.setHours(19, 0, 0, 0);
+                                            return now > cutoffToday;
+                                          })()
+                                        : Boolean(task.dueDate && new Date(task.dueDate) < new Date())
+                                    );
+                                    const isCompletedLate = isDone && task.dueDate && completionDate && new Date(task.dueDate) < completionDate;
+
+                                    if (isDueOverdue) {
+                                      return (
+                                        <span className="inline-flex items-center px-2.5 py-0.5 text-xs font-bold rounded-full bg-rose-100 text-rose-700 border border-rose-300">
+                                          ⚠️ DUE (OVERDUE)
+                                        </span>
+                                      );
+                                    }
+
+                                    if (isDone) {
+                                      if (isCompletedLate) {
+                                        return (
+                                          <div className="flex flex-col items-center gap-0.5">
+                                            <span className="inline-flex items-center px-2.5 py-0.5 text-xs font-bold rounded-full bg-amber-100 text-amber-800 border border-amber-300 shadow-2xs">
+                                              Complete (Due)
+                                            </span>
+                                            {completionDate && (
+                                              <span className="text-[10px] text-gray-500 font-mono font-medium whitespace-nowrap">
+                                                {format(completionDate, 'dd MMM yyyy, hh:mm a')}
+                                              </span>
+                                            )}
+                                          </div>
+                                        );
+                                      }
+
+                                      return (
+                                        <div className="flex flex-col items-center gap-0.5">
+                                          <span className="inline-flex px-2.5 py-0.5 text-xs font-bold rounded-full bg-green-100 text-green-700 border border-green-200">
+                                            {task.status}
+                                          </span>
+                                          {completionDate && (
+                                            <span className="text-[10px] text-gray-400 font-mono font-medium whitespace-nowrap">
+                                              {format(completionDate, 'dd MMM yyyy, hh:mm a')}
+                                            </span>
+                                          )}
+                                        </div>
+                                      );
+                                    }
+
+                                    return (
+                                      <span className={`inline-flex px-2.5 py-0.5 text-xs font-bold rounded-full ${
+                                        task.status === 'IN_PROGRESS' || task.status === 'IN_REVIEW'
+                                          ? 'bg-blue-100 text-blue-700 border border-blue-200'
+                                          : 'bg-amber-100 text-amber-700 border border-amber-200'
+                                      }`}>
+                                        {task.status}
+                                      </span>
+                                    );
+                                  })()}
+                                  {(() => {
+                                    const bList = parseBlockersFromDesc(task.description || '');
+                                    const openList = bList.filter((b: any) => b.status === 'OPEN');
+                                    const hasBlocker = openList.some((b: any) => b.type === 'BLOCKER');
+                                    const hasDep = openList.some((b: any) => b.type === 'DEPENDENCY');
+                                    if (hasBlocker) {
+                                      return (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-black rounded-full bg-rose-100 text-rose-800 border border-rose-300">
+                                          <span className="h-1.5 w-1.5 rounded-full bg-rose-600 animate-ping"></span>
+                                          🛑 Blocked ({openList.length})
+                                        </span>
+                                      );
+                                    }
+                                    if (hasDep) {
+                                      return (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-black rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                                          🔗 Dep ({openList.length})
+                                        </span>
+                                      );
+                                    }
+                                    return null;
+                                  })()}
+                                </div>
+                              </td>
+                              <td className="p-3 text-center">
+                                <div className="flex items-center justify-center gap-1">
+                                  <Dialog>
+                                    <DialogTrigger render={<Button variant="ghost" size="icon" className="h-7 w-7" title="View Details"><Eye className="h-4 w-4 text-gray-600 hover:text-gray-900" /></Button>} />
+                                    <DialogContent className="!max-w-5xl sm:!max-w-5xl w-[95vw] md:!w-[1000px] !max-h-[88vh] max-h-[88vh] flex flex-col p-6 sm:p-8 rounded-3xl !bg-white/70 backdrop-blur-2xl border-2 border-white/60 shadow-[0_20px_60px_rgba(0,0,0,0.18),0_0_24px_rgba(255,255,255,0.7)] text-gray-800 transition-all duration-300 overflow-hidden">
+                                      <DialogHeader className="border-b pb-4 mb-2 shrink-0">
+                                        <DialogTitle className="text-xl md:text-2xl font-bold text-gray-900 flex items-center justify-between pr-8">
+                                          <span>Task Details & Action</span>
+                                          <div className="flex items-center gap-2">
+                                            {isManager && (
+                                              <Button 
+                                                size="sm" 
+                                                variant="outline"
+                                                onClick={() => handleOpenEditModal(task)}
+                                                className="h-7 text-xs font-semibold text-[#CC9630] border-amber-300 hover:bg-amber-50 flex items-center gap-1 shadow-xs"
+                                              >
+                                                <Pencil className="h-3.5 w-3.5" /> Edit
+                                              </Button>
+                                            )}
+                                            <Button 
+                                              size="sm" 
+                                              variant="outline"
+                                              onClick={() => handleOpenHistoryModal(task)}
+                                              className="h-7 text-xs font-semibold text-blue-600 border-blue-200 hover:bg-blue-50 flex items-center gap-1 shadow-xs"
+                                              title="View Task History"
+                                            >
+                                              <History className="h-3.5 w-3.5" /> History
+                                            </Button>
+                                            {isManager && (
+                                              <Button 
+                                                size="sm" 
+                                                variant="outline"
+                                                onClick={() => handleOpenDeleteModal(task)}
+                                                className="h-7 text-xs font-semibold text-red-600 border-red-200 hover:bg-red-50 flex items-center gap-1 shadow-xs"
+                                                title="Delete Task"
+                                              >
+                                                <Trash2 className="h-3.5 w-3.5" /> Delete
+                                              </Button>
+                                            )}
+                                            <span className="text-sm font-bold px-3.5 py-1.5 rounded-full bg-amber-50 text-[#A47148] border border-amber-200/80 shrink-0 shadow-sm">
+                                              {isAdditionalFilter ? (assignBy ? `Assigned By: ${assignBy}` : 'Additional Task') : (isSEODepartment ? (forClient || 'Vastu Shikhar') : (isEcommerceDepartment ? 'E-commerce' : (isStandardTaskDepartment ? (forClient || departmentName) : brandName)))}
+                                            </span>
+                                          </div>
+                                        </DialogTitle>
+                                      </DialogHeader>
+                                      <div className="pt-2 space-y-6 overflow-y-auto flex-1 pr-1 sm:pr-2">
+                                        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 p-5 rounded-2xl bg-amber-50/40 border border-amber-200/60 shadow-sm w-full">
+                                          <div className="min-w-0">
+                                            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">Task Type</span>
+                                            <span className="text-sm md:text-base font-bold text-gray-900 block truncate">{taskType}</span>
+                                          </div>
+                                          <div className="min-w-0">
+                                            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">Task Name</span>
+                                            <span className="text-sm md:text-base font-bold text-gray-900 block truncate">{taskName}</span>
+                                          </div>
+                                          <div className="min-w-0">
+                                            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">Assigned To</span>
+                                            <span className="text-sm md:text-base font-bold text-gray-900 block truncate">{assignedUser?.name || 'Unassigned'}</span>
+                                          </div>
+                                          <div className="min-w-0">
+                                            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">Start Date & Time</span>
+                                            <span className="text-sm md:text-base font-mono font-bold text-gray-800 block">
+                                              {startDate ? format(new Date(startDate), 'dd MMM yyyy, hh:mm a') : (task.startDate ? format(new Date(task.startDate), 'dd MMM yyyy, hh:mm a') : 'Not Set')}
+                                            </span>
+                                          </div>
+                                          <div className="min-w-0">
+                                            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">Task Timeline</span>
+                                            <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                                              {timelineDisplay}
+                                            </span>
+                                          </div>
+                                          <div className="min-w-0">
+                                            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">Due Date & Time</span>
+                                            <span className="text-sm md:text-base font-mono font-bold text-gray-800 block">{task.dueDate ? format(new Date(task.dueDate), 'dd MMM yyyy, hh:mm a') : 'No Due Date'}</span>
+                                          </div>
+                                          {(task.status === 'COMPLETED' || task.status === 'VERIFIED') && (task.completedAt || task.updatedAt) && (
+                                            <div className="min-w-0">
+                                              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">Completed Date & Time</span>
+                                              <span className={`text-sm md:text-base font-mono font-bold block ${
+                                                task.dueDate && new Date(task.dueDate) < new Date(task.completedAt || task.updatedAt)
+                                                  ? 'text-amber-700'
+                                                  : 'text-green-700'
+                                              }`}>
+                                                {format(new Date(task.completedAt || task.updatedAt), 'dd MMM yyyy, hh:mm a')}
+                                              </span>
+                                            </div>
+                                          )}
+                                          {(isSEODepartment || isEcommerceDepartment || isStandardTaskDepartment) && (
+                                            <div className="min-w-0">
+                                              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">Target</span>
+                                              <span className="text-sm md:text-base font-bold text-gray-900 block truncate">{target > 0 ? target : "-"}</span>
+                                            </div>
+                                          )}
+                                          {(isAdditionalFilter || isSEODepartment || isEcommerceDepartment || isStandardTaskDepartment) && (
+                                            <div className="min-w-0 col-span-2">
+                                              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">Assigned By</span>
+                                              <span className="text-sm md:text-base font-bold text-amber-800 block truncate">{assignBy || 'Self'}</span>
+                                            </div>
+                                          )}
+                                        </div>
+
+                                        <div className="pt-2 border-t border-gray-100">
+                                          <TaskTimerRow 
+                                            task={task} 
+                                            modules={modules}
+                                            departmentName={departmentName}
+                                            isSales={isSalesDepartment}
+                                            currentUserId={currentUserId}
+                                            isReadOnly={task.assignedToId !== currentUserId && task.assignedTo?.id !== currentUserId}
+                                            onEditTask={isManager ? handleOpenEditModal : undefined}
+                                            onDeleteTask={isManager ? handleOpenDeleteModal : undefined}
+                                            onHistoryTask={handleOpenHistoryModal}
+                                            onStatusChange={handleTaskStatusChange} 
+                                          />
+                                        </div>
+                                      </div>
+                                    </DialogContent>
+                                  </Dialog>
+                                  <Button 
+                                    variant="ghost" 
+                                    size="icon" 
+                                    onClick={() => handleOpenHistoryModal(task)}
+                                    className="h-7 w-7 text-blue-600 hover:text-blue-800 hover:bg-blue-50"
+                                    title="View Task History"
+                                  >
+                                    <History className="h-4 w-4" />
+                                  </Button>
+                                  {isManager && (
+                                    <Button 
+                                      variant="ghost" 
+                                      size="icon" 
+                                      onClick={() => handleOpenEditModal(task)}
+                                      className="h-7 w-7 text-[#CC9630] hover:text-[#B3832A] hover:bg-amber-50"
+                                      title="Edit Task"
+                                    >
+                                      <Pencil className="h-4 w-4" />
+                                    </Button>
+                                  )}
+                                  {isManager && (
+                                    <Button 
+                                      variant="ghost" 
+                                      size="icon" 
+                                      onClick={() => handleOpenDeleteModal(task)}
+                                      className="h-7 w-7 text-red-500 hover:text-red-700 hover:bg-red-50"
+                                      title="Delete Task"
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </Button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        });
+                      })()}
+                    </tbody>
+                  </table>
+                );
+              })()}
+          </div>
+        </div>
+      </div>
+      )}
+
+      {/* Manager Edit Task Modal */}
+      {isManager && editingTask && (() => {
+        const editTaskModuleId = editingTask?.moduleId || editingTask?.description?.match(/MODULE:([^|\s]+)/)?.[1];
+        const editModuleObj = modules?.find((m: any) => m.id === editTaskModuleId) || (modules?.length > 0 ? modules[0] : null);
+        const editChannelList = editModuleObj?.channels || [];
+        const editBrandNameChannels = editChannelList.filter((c: any) => (c.platform === 'BRAND_NAME' || c.platform === 'FOR_CLIENT') && c.isActive !== false);
+        const editTaskTypeChannels = editChannelList.filter((c: any) => c.platform === 'TASK_TYPE' && c.isActive !== false);
+
+        const editBrandNameOptions = editBrandNameChannels.length > 0 
+          ? editBrandNameChannels.map((c: any) => c.name) 
+          : ['Vastu Shikhar', 'General Brand'];
+
+        const editForOptions = Array.from(new Set([
+          ...editBrandNameChannels.map((c: any) => c.name),
+          'Vastu Shikhar'
+        ])).filter(Boolean);
+
+        const defaultSEOTypes = [
+          'On-Page SEO', 'Off-Page SEO', 'Technical SEO', 'Keyword Research', 
+          'Backlink Creation', 'Site Audit & Fixing', 'Content Optimization', 
+          'Competitor Analysis', 'Google Search Console', 'Local SEO', 
+          'Web Design', 'General Task'
+        ];
+
+        const defaultEcommerceTypes = [
+          'Product Listing', 'Order Processing', 'Inventory Management', 
+          'Catalog Management', 'Customer Support', 'Listing Optimization', 
+          'Promotion & Discounts', 'Return / Replacement', 'General Task'
+        ];
+
+        const cleanEditTaskTypeChannels = editTaskTypeChannels
+          .map((c: any) => c.name)
+          .filter((name: string) => {
+            const n = name.toLowerCase().trim();
+            if (n === 'shorts' || n === 'reels') return false;
+            if (isSEODepartment) {
+              return n !== 'incentive' && n !== 'data preparing';
+            }
+            return true;
+          });
+
+        const defaultDataAnalystTypes = [
+          'Data Analysis', 'Report Verification', 'Daily Work Report', 'Data Audit', 
+          'Dashboard Monitoring', 'Performance Report', 'Ad-hoc Analysis', 'General Task'
+        ];
+
+        const deptNameLower = (departmentName || '').toLowerCase();
+        const defaultTypes = deptNameLower.includes('content')
+          ? ['Content Writing', 'Blog Post', 'Script Writing', 'Copywriting', 'Proofreading', 'Research', 'General Task']
+          : deptNameLower.includes('commerce')
+          ? defaultEcommerceTypes
+          : deptNameLower.includes('seo')
+          ? defaultSEOTypes
+          : (deptNameLower.includes('analyst') || deptNameLower.includes('analytic') || deptNameLower.includes('data'))
+          ? defaultDataAnalystTypes
+          : deptNameLower.includes('automation')
+          ? ['Workflow Setup', 'API Integration', 'Testing', 'Bug Fixing', 'Maintenance', 'General Task']
+          : deptNameLower.includes('market')
+          ? ['Campaign Planning', 'Ad Campaign', 'Lead Generation', 'Email Marketing', 'Analytics', 'General Task']
+          : ['General Task', 'Project Work', 'Discussion / Meeting', 'Documentation', 'Review'];
+
+        const isAdCreativeMod = (editModuleObj?.name || '').toLowerCase().includes('ad creative') || (editModuleObj?.name || '').toLowerCase().includes('creative');
+        const isSocialChannelsMod = (editModuleObj?.name || '').toLowerCase().includes('social channel');
+        const isPodcastMod = (editModuleObj?.name || '').toLowerCase().includes('podcast');
+        const isBrandMod = (editModuleObj?.name || '').toLowerCase().includes('brand');
+
+        const socialMediaTypes = isAdCreativeMod 
+          ? ['Posting', 'Post & Creative', 'Graphic Design', 'Carousel', 'Video Editing', 'Thumbnail', 'Banner', 'Long Video', 'Short Video', 'General Task']
+          : isSocialChannelsMod
+            ? ['Posting', 'Long Video', 'Short Video', 'Video Editing', 'Post & Creative', 'Content Writing', 'Community Post', 'General Task']
+            : isPodcastMod
+              ? ['Podcast Episode', 'Posting', 'Long Video', 'Short Video', 'Video Editing', 'Audio Editing', 'Thumbnail', 'General Task']
+              : isBrandMod
+                ? ['Brand Video', 'Posting', 'Long Video', 'Short Video', 'Graphic Design', 'Photo Shoot', 'Brand Strategy', 'General Task']
+                : ['General Task', 'Posting', 'Long Video', 'Short Video', 'Graphic Design', 'Video Editing', 'Post & Creative', 'Content Writing', 'Research & Analysis', 'Incentive', 'Data Preparing', 'Urgent Support', 'Meeting / Discussion', 'Client Work'];
+
+        const editTaskTypeOptions = Array.from(new Set(
+          isEcommerceDepartment
+            ? [
+                ...(cleanEditTaskTypeChannels.length > 0 ? cleanEditTaskTypeChannels : defaultEcommerceTypes),
+                'Custom'
+              ]
+            : isSEODepartment
+              ? [
+                  ...(cleanEditTaskTypeChannels.length > 0 ? cleanEditTaskTypeChannels : defaultSEOTypes),
+                  'Custom'
+                ]
+            : isStandardTaskDepartment
+              ? [
+                  ...(cleanEditTaskTypeChannels.length > 0 ? cleanEditTaskTypeChannels : defaultTypes),
+                  'Custom'
+                ]
+            : isSalesDepartment
+              ? [
+                  ...cleanEditTaskTypeChannels,
+                  'Custom'
+                ]
+            : [
+                ...(cleanEditTaskTypeChannels.length > 0 ? cleanEditTaskTypeChannels : socialMediaTypes),
+                'Custom'
+              ]
+        ));
+
+        const isCustomMode = editIsCustomTaskType || (!!editTaskType && !editTaskTypeOptions.includes(editTaskType) && editTaskType !== 'Custom');
+        const selectedTaskType = isCustomMode ? 'Custom' : (editTaskType || editTaskTypeOptions[0] || 'General Task');
+
+        return (
+          <Dialog open={!!editingTask} onOpenChange={(open) => { if (!open) setEditingTask(null); }}>
+            <DialogContent 
+              className="!max-w-4xl sm:!max-w-4xl w-[95vw] md:!w-[920px] !max-h-[90vh] max-h-[90vh] flex flex-col p-6 rounded-3xl !bg-white/70 backdrop-blur-2xl border-2 border-white/60 shadow-[0_20px_60px_rgba(0,0,0,0.18),0_0_24px_rgba(255,255,255,0.7)] text-gray-800 overflow-hidden"
+              style={{ maxWidth: '920px', width: '95vw' }}
+            >
+              <DialogHeader>
+                <DialogTitle className="text-xl font-bold text-gray-800 flex items-center gap-2">
+                  <Pencil className="h-5 w-5 text-[#CC9630]" /> Edit Task
+                </DialogTitle>
+              </DialogHeader>
+
+              <div className="flex-1 overflow-y-auto pr-1 sm:pr-2 mt-3 space-y-4">
+                <div className="relative rounded-2xl border border-white/60 bg-white/40 backdrop-blur-md p-5 md:p-6 shadow-[0_8px_30px_rgb(0,0,0,0.04)] hover:shadow-md transition-all space-y-4">
+                  {/* Card Top Header */}
+                  <div className="flex items-center justify-between pb-3 border-b border-white/60">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex items-center justify-center w-7 h-7 rounded-xl bg-[#CC9630] text-white font-black text-xs shadow-xs">
+                        <Pencil className="h-3.5 w-3.5" />
+                      </span>
+                      <div>
+                        <h4 className="text-sm font-bold text-gray-900 leading-snug">
+                          {editTaskName.trim() ? editTaskName : 'Edit Task'}
+                        </h4>
+                        <span className="text-[11px] text-gray-500 font-medium">
+                          {editModuleObj?.name || departmentName} • {editTaskType || 'Task Details'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Row 1: Task Type, For / Brand, Task Name */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {/* Task Type */}
+                    <div>
+                      <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center justify-between">
+                        <span>Task Type <span className="text-red-500">*</span></span>
+                        {isCustomMode && (
+                          <button 
+                            type="button" 
+                            onClick={() => {
+                              setEditIsCustomTaskType(false);
+                              setEditTaskType(editTaskTypeOptions[0]);
+                            }}
+                            className="text-[10px] text-[#CC9630] hover:underline font-bold"
+                          >
+                            Select from list
+                          </button>
+                        )}
+                      </label>
+                      {isCustomMode ? (
+                        <Input 
+                          type="text" 
+                          autoFocus
+                          placeholder="Type custom task type..." 
+                          value={editTaskType === 'Custom' ? '' : editTaskType}
+                          onChange={(e) => setEditTaskType(e.target.value)}
+                          className="h-10 bg-white/60 hover:bg-white/80 focus:bg-white/95 text-xs font-semibold text-gray-800 border-gray-300/70 focus:ring-amber-500 rounded-xl transition-all"
+                        />
+                      ) : (
+                        <Select 
+                          value={selectedTaskType} 
+                          onValueChange={(val) => {
+                            if (val === 'Custom') {
+                              setEditIsCustomTaskType(true);
+                              setEditTaskType('');
+                            } else {
+                              setEditTaskType(val);
+                            }
+                          }}
+                        >
+                          <SelectTrigger className="h-10 w-full bg-white/60 hover:bg-white/80 text-xs font-semibold text-gray-800 border-gray-300/70 rounded-xl transition-all">
+                            <SelectValue placeholder="Select Task Type">
+                              {selectedTaskType}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent align="start" className="bg-white border shadow-xl max-h-72 min-w-[220px] z-50 p-1">
+                            {editTaskTypeOptions.map((type: string) => (
+                              <SelectItem key={type} value={type} className={`text-xs whitespace-nowrap cursor-pointer py-1.5 pr-8 pl-2 ${type === 'Custom' ? 'font-bold text-[#CC9630] border-t mt-1 pt-2' : ''}`}>
+                                {type === 'Custom' ? '✏️ Custom (Type own)' : type}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                    </div>
+
+                    {/* For / Brand */}
+                    {isSEODepartment ? (
+                      <div>
+                        <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                          For / Brand <span className="text-red-500">*</span>
+                        </label>
+                        <Select 
+                          value={editBrandOrClient || editForOptions[0] || 'Vastu Shikhar'}
+                          onValueChange={(val) => setEditBrandOrClient(val)}
+                        >
+                          <SelectTrigger className="h-10 w-full bg-white/60 hover:bg-white/80 text-xs font-semibold text-[#A47148] border-gray-300/70 rounded-xl transition-all">
+                            <SelectValue placeholder="Select For">
+                              {editBrandOrClient || editForOptions[0] || 'Vastu Shikhar'}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent align="start" className="bg-white border shadow-xl max-h-72 min-w-[180px] z-50 p-1">
+                            {editForOptions.map((opt: string) => (
+                              <SelectItem key={opt} value={opt} className="text-xs whitespace-nowrap cursor-pointer py-1.5 pr-8 pl-2 font-medium">
+                                {opt}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    ) : (!isSocialMediaDepartment && !isSalesDepartment && editBrandNameOptions.length > 0) ? (
+                      <div>
+                        <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                          Brand Name <span className="text-red-500">*</span>
+                        </label>
+                        <Select 
+                          value={editBrandOrClient || editBrandNameOptions[0]} 
+                          onValueChange={(val) => setEditBrandOrClient(val)}
+                        >
+                          <SelectTrigger className="h-10 bg-white/60 hover:bg-white/80 text-xs font-semibold text-[#A47148] border-gray-300/70 rounded-xl transition-all">
+                            <SelectValue placeholder="Select Brand">
+                              {editBrandOrClient || editBrandNameOptions[0]}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent className="bg-white border shadow-md">
+                            {editBrandNameOptions.map((name: string) => (
+                              <SelectItem key={name} value={name}>{name}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                          {isSEODepartment ? 'For Client' : 'Brand Name'}
+                        </label>
+                        <Input 
+                          value={editBrandOrClient} 
+                          onChange={(e) => setEditBrandOrClient(e.target.value)}
+                          placeholder={isSEODepartment ? "Client name..." : "Brand name..."}
+                          className="h-10 bg-white/60 hover:bg-white/80 text-xs font-semibold text-[#A47148] border-gray-300/70 rounded-xl transition-all"
+                        />
+                      </div>
+                    )}
+
+                    {/* Task Name */}
+                    <div>
+                      <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                        Task Name <span className="text-red-500">*</span>
+                      </label>
+                      <Input 
+                        type="text" 
+                        placeholder="Enter task name..." 
+                        value={editTaskName}
+                        onChange={(e) => setEditTaskName(e.target.value)}
+                        className="h-10 bg-white/60 hover:bg-white/80 focus:bg-white/95 text-xs font-semibold text-gray-800 border-gray-300/70 focus:ring-amber-500 rounded-xl transition-all"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  {/* Row 2: Assigned To, Assign By, Target */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {/* Assigned To */}
+                    <div>
+                      <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                        Assigned To <span className="text-red-500">*</span>
+                      </label>
+                      {(() => {
+                        const editDayStr = editDueDate ? editDueDate.split('T')[0] : format(new Date(), 'yyyy-MM-dd');
+                        const availableMembers = allAssignableMembers.filter((m: any) => getAttendance(m.id, editDayStr) !== 'AB');
+                        const isSelectedAbsent = editAssignedToId && getAttendance(editAssignedToId, editDayStr) === 'AB';
+                        const selectedMember = allAssignableMembers.find((m: any) => m.id === editAssignedToId);
+
+                        return (
+                          <Select 
+                            value={isSelectedAbsent ? '' : (editAssignedToId || '')} 
+                            onValueChange={(val) => setEditAssignedToId(val || '')}
+                          >
+                            <SelectTrigger className={`h-10 bg-white/60 hover:bg-white/80 text-xs rounded-xl transition-all ${isSelectedAbsent ? 'border-red-400 text-red-600 ring-1 ring-red-400' : 'border-gray-300/70'}`}>
+                              <SelectValue placeholder="Select Team Member">
+                                {isSelectedAbsent 
+                                  ? `${selectedMember?.name || 'Member'} (Absent on this date)`
+                                  : (selectedMember?.name || 'Select Team Member')
+                                }
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent className="bg-white border shadow-md">
+                              {availableMembers.length === 0 ? (
+                                <div className="p-2 text-xs text-red-500 text-center font-medium">All members are marked absent on this date</div>
+                              ) : (
+                                availableMembers.map((m: any) => (
+                                  <SelectItem key={m.id} value={m.id}>
+                                    {m.name} {m.id === currentUserId ? '(Myself)' : ''}
+                                  </SelectItem>
+                                ))
+                              )}
+                            </SelectContent>
+                          </Select>
+                        );
+                      })()}
+                    </div>
+
+                    {/* Assign By */}
+                    <div>
+                      <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                        Assign By
+                      </label>
+                      <Input 
+                        type="text" 
+                        placeholder="Assign By" 
+                        value={editAssignBy}
+                        onChange={(e) => setEditAssignBy(e.target.value)}
+                        className="h-10 bg-white/60 hover:bg-white/80 focus:bg-white/95 text-xs text-amber-800 font-semibold border-gray-300/70 rounded-xl transition-all"
+                      />
+                    </div>
+
+                    {/* Target */}
+                    <div>
+                      <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                        Numeric Target
+                      </label>
+                      <Input 
+                        type="number" 
+                        min="0"
+                        placeholder="0" 
+                        value={editTarget !== undefined ? editTarget : 0}
+                        onChange={(e) => setEditTarget(e.target.value === '' ? '' : Math.max(0, parseInt(e.target.value, 10) || 0))}
+                        className="h-10 bg-white/60 hover:bg-white/80 focus:bg-white/95 text-xs font-bold text-gray-800 border-gray-300/70 rounded-xl transition-all"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Row 3: Timeline / Frequency, Start Date & Time, Due Date & Time */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {/* Task Timeline / Frequency */}
+                    <div>
+                      <label className="text-xs font-bold text-gray-700 block mb-1.5">
+                        Task Timeline / Frequency
+                      </label>
+                      <Popover>
+                        <PopoverTrigger className="inline-flex items-center justify-between gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold bg-white/60 hover:bg-white/80 border-gray-300/70 text-gray-800 shadow-xs transition-all w-full h-10">
+                          <div className="flex items-center gap-2 truncate">
+                            {editTimelineType === 'DAILY' && <span className="text-emerald-700 font-bold">📅 Daily Basis</span>}
+                            {editTimelineType === 'WEEKLY' && (
+                              <span className="text-blue-700 font-bold truncate">
+                                🗓️ Weekly ({editWeekDays?.length === 7 ? 'All Days' : (editWeekDays?.map(d => d.slice(0, 3)).join(', ') || 'Select Days')})
+                              </span>
+                            )}
+                            {editTimelineType === 'MONTHLY' && (
+                              <span className="text-purple-700 font-bold truncate">
+                                🗓️ Monthly (Day {editMonthStartDay || editMonthDay || 1}{(editMonthEndDay && editMonthEndDay !== (editMonthStartDay || editMonthDay || 1)) ? ` - ${editMonthEndDay}` : ''})
+                              </span>
+                            )}
+                            {editTimelineType === 'CUSTOM' && (
+                              <span className="text-amber-800 font-bold truncate">
+                                📌 Custom (One-time)
+                              </span>
+                            )}
+                          </div>
+                          <ChevronDown className="h-4 w-4 text-gray-400 shrink-0" />
+                        </PopoverTrigger>
+                        <PopoverContent className="w-[340px] p-3.5 bg-white border border-gray-200 shadow-xl rounded-2xl z-50 text-left" align="center">
+                          <div className="space-y-3">
+                            <div>
+                              <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider block mb-1.5">Recurrence Timeline</span>
+                              <div className="grid grid-cols-4 gap-1 bg-gray-100 p-1 rounded-xl">
+                                {(['DAILY', 'WEEKLY', 'MONTHLY', 'CUSTOM'] as const).map(type => (
+                                  <button
+                                    key={type}
+                                    type="button"
+                                    onClick={() => {
+                                      setEditTimelineType(type);
+                                      if (type === 'DAILY' || type === 'WEEKLY' || type === 'MONTHLY') {
+                                        const editDayStr = format(new Date(), 'yyyy-MM-dd');
+                                        setEditStartDate(`${editDayStr}T10:00`);
+                                        setEditDueDate('');
+                                      } else {
+                                        const editDayStr = globalTargetDate || format(new Date(), 'yyyy-MM-dd');
+                                        if (!editStartDate) setEditStartDate(`${editDayStr}T10:00`);
+                                        if (!editDueDate) setEditDueDate(`${editDayStr}T19:00`);
+                                      }
+                                    }}
+                                    className={`py-1.5 text-xs font-bold rounded-lg transition-all ${
+                                      editTimelineType === type 
+                                        ? 'bg-white text-[#CC9630] shadow-xs' 
+                                        : 'text-gray-600 hover:text-gray-900'
+                                    }`}
+                                  >
+                                    {type === 'DAILY' ? 'Daily' : type === 'WEEKLY' ? 'Weekly' : 'Monthly'}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            {editTimelineType === 'DAILY' && (
+                              <p className="text-[11px] text-amber-900 bg-amber-50/90 p-2.5 rounded-xl border border-amber-200/80 leading-relaxed font-medium">
+                                🔄 Daily task starts today and automatically re-assigns every workday (Mon–Sat, excluding Sundays) during office hours (10:00 AM – 07:00 PM) until deleted.
+                              </p>
+                            )}
+
+                            {editTimelineType === 'CUSTOM' && (
+                              <p className="text-[11px] text-amber-900 bg-amber-50/90 p-2.5 rounded-xl border border-amber-200/80 leading-relaxed font-medium">
+                                📌 <strong>Custom Task:</strong> Single one-time task with open Start Date & Due Date. This task will not automatically re-assign.
+                              </p>
+                            )}
+
+                            {editTimelineType === 'WEEKLY' && (
+                              <div>
+                                <div className="flex items-center justify-between mb-1.5">
+                                  <span className="text-xs font-bold text-gray-700">Select Working Days:</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const allDays = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+                                      setEditWeekDays(editWeekDays.length === 7 ? ['MON', 'TUE', 'WED'] : allDays);
+                                    }}
+                                    className="text-[10px] font-bold text-[#CC9630] hover:underline"
+                                  >
+                                    {editWeekDays?.length === 7 ? 'Reset' : 'Select All'}
+                                  </button>
+                                </div>
+                                <div className="grid grid-cols-7 gap-1">
+                                  {[
+                                    { label: 'Mon', full: 'MON' },
+                                    { label: 'Tue', full: 'TUE' },
+                                    { label: 'Wed', full: 'WED' },
+                                    { label: 'Thu', full: 'THU' },
+                                    { label: 'Fri', full: 'FRI' },
+                                    { label: 'Sat', full: 'SAT' },
+                                    { label: 'Sun', full: 'SUN' },
+                                  ].map(d => {
+                                    const isSelected = editWeekDays.includes(d.full);
+                                    return (
+                                      <button
+                                        key={d.full}
+                                        type="button"
+                                        onClick={() => {
+                                          setEditWeekDays(isSelected ? editWeekDays.filter(x => x !== d.full) : [...editWeekDays, d.full]);
+                                        }}
+                                        className={`py-1 rounded-md text-xs font-bold transition-all ${
+                                          isSelected
+                                            ? 'bg-[#CC9630] text-white shadow-xs'
+                                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                        }`}
+                                      >
+                                        {d.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+
+                            {editTimelineType === 'MONTHLY' && (
+                              <div>
+                                <label className="text-xs font-semibold text-gray-700 block mb-1.5">
+                                  Recurring Days of Month (1 - 31):
+                                </label>
+                                <div className="grid grid-cols-2 gap-2">
+                                  <div>
+                                    <span className="text-[10px] text-gray-500 font-semibold block mb-1">From Day:</span>
+                                    <Input
+                                      type="number"
+                                      min="1"
+                                      max="31"
+                                      value={editMonthStartDay || editMonthDay || 1}
+                                      onChange={(e) => {
+                                        const val = Math.min(31, Math.max(1, parseInt(e.target.value, 10) || 1));
+                                        setEditMonthStartDay(val);
+                                        if (!editMonthEndDay || editMonthEndDay < val) {
+                                          setEditMonthEndDay(val);
+                                        }
+                                      }}
+                                      className="h-8 text-xs font-mono font-bold text-center rounded-lg bg-gray-50 focus:bg-white"
+                                    />
+                                  </div>
+                                  <div>
+                                    <span className="text-[10px] text-gray-500 font-semibold block mb-1">To Day:</span>
+                                    <Input
+                                      type="number"
+                                      min="1"
+                                      max="31"
+                                      value={editMonthEndDay || editMonthStartDay || editMonthDay || 1}
+                                      onChange={(e) => {
+                                        const val = Math.min(31, Math.max(1, parseInt(e.target.value, 10) || 1));
+                                        setEditMonthEndDay(val);
+                                      }}
+                                      className="h-8 text-xs font-mono font-bold text-center rounded-lg bg-gray-50 focus:bg-white"
+                                    />
+                                  </div>
+                                </div>
+                                <p className="text-[11px] text-purple-900 bg-purple-50/90 p-2.5 rounded-xl border border-purple-200/80 leading-relaxed font-medium mt-2">
+                                  🗓️ Task will auto-assign and run from Day {editMonthStartDay || editMonthDay || 1} to Day {editMonthEndDay || editMonthStartDay || editMonthDay || 1} of every month during office hours (10:00 AM – 07:00 PM).
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        </PopoverContent>
+                      </Popover>
+                    </div>
+
+                    {/* Start Date & Time */}
+                    <div>
+                      <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center justify-between">
+                        <span>{(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') ? 'Start Time (Office Hours)' : 'Start Date & Time'} <span className="text-red-500">*</span></span>
+                        {(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') && (
+                          <span className="text-[10px] text-amber-800 font-bold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-300/50">
+                            ⏰ 10:00 AM
+                          </span>
+                        )}
+                      </label>
+                      {(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') ? (
+                        <div className="h-10 px-3.5 bg-amber-500/5 border border-amber-300/60 rounded-xl flex items-center justify-between text-xs font-bold text-amber-900 select-none shadow-xs">
+                          <span>10:00 AM (Office Start)</span>
+                          <span className="text-[10px] bg-amber-200/70 text-amber-800 font-extrabold px-2 py-0.5 rounded-full">
+                            {editTimelineType === 'DAILY' ? 'Auto Daily' : editTimelineType === 'WEEKLY' ? 'Auto Weekly' : 'Auto Monthly'}
+                          </span>
+                        </div>
+                      ) : (
+                        <Input 
+                          type="datetime-local" 
+                          value={editStartDate}
+                          onChange={(e) => setEditStartDate(e.target.value)}
+                          className="h-10 text-xs font-mono transition-all rounded-xl bg-white/60 hover:bg-white/80 focus:bg-white/95 text-gray-800 border-gray-300/70 focus:ring-amber-500"
+                          required
+                        />
+                      )}
+                    </div>
+
+                    {/* Due Date & Time */}
+                    <div>
+                      <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center justify-between">
+                        <span>{(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') ? 'Due Time (Office Hours)' : 'Due Date & Time'} <span className="text-red-500">*</span></span>
+                        {(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') && (
+                          <span className="text-[10px] text-amber-800 font-bold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-300/50">
+                            ⏰ 07:00 PM
+                          </span>
+                        )}
+                      </label>
+                      {(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') ? (
+                        <div className="h-10 px-3.5 bg-amber-500/5 border border-amber-300/60 rounded-xl flex items-center justify-between text-xs font-bold text-amber-900 select-none shadow-xs">
+                          <span>07:00 PM (Office End)</span>
+                          <span className="text-[10px] bg-amber-200/70 text-amber-800 font-extrabold px-2 py-0.5 rounded-full">
+                            {editTimelineType === 'DAILY' ? 'Auto Daily' : editTimelineType === 'WEEKLY' ? 'Auto Weekly' : 'Auto Monthly'}
+                          </span>
+                        </div>
+                      ) : (
+                        <Input 
+                          type="datetime-local" 
+                          value={editDueDate}
+                          onChange={(e) => {
+                            const nextVal = adjustDueDateTime(e.target.value, editDueDate);
+                            setEditDueDate(nextVal);
+                            if (editAssignedToId) {
+                              const newDayStr = nextVal ? nextVal.split('T')[0] : format(new Date(), 'yyyy-MM-dd');
+                              if (getAttendance(editAssignedToId, newDayStr) === 'AB') {
+                                const memberName = allAssignableMembers.find((m: any) => m.id === editAssignedToId)?.name || 'Member';
+                                alert(`${memberName} is marked Absent on ${newDayStr}. Please reassign to another member.`);
+                                setEditAssignedToId('');
+                              }
+                            }
+                          }}
+                          className="h-10 bg-white/60 hover:bg-white/80 focus:bg-white/95 text-xs font-mono border-gray-300/70 focus:ring-amber-500 rounded-xl transition-all"
+                          required
+                        />
+                      )}
+                    </div>
+                  </div>
+
+                  {editTimelineType === 'DAILY' && (
+                    <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50/50 border border-amber-200/80 text-amber-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
+                      <span className="text-base">✨</span>
+                      <span>
+                        <strong className="font-bold text-amber-950">Daily Recurring Task:</strong> Starting today, this task auto-assigns every workday (Mon–Sat, excluding Sundays) for office hours (10:00 AM – 07:00 PM) until deleted. Neither start date nor due date required.
+                      </span>
+                    </div>
+                  )}
+
+                  {editTimelineType === 'WEEKLY' && (
+                    <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-50 to-indigo-50/50 border border-blue-200/80 text-blue-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
+                      <span className="text-base">🗓️</span>
+                      <span>
+                        <strong className="font-bold text-blue-950">Weekly Recurring Task:</strong> Auto-assigns every week on selected working days ({editWeekDays && editWeekDays.length > 0 ? (editWeekDays.length === 7 ? 'All Days' : editWeekDays.map(d => d.slice(0, 3)).join(', ')) : 'Select Days'}) for office hours (10:00 AM – 07:00 PM) until deleted. Neither start date nor due date required.
+                      </span>
+                    </div>
+                  )}
+
+                  {editTimelineType === 'MONTHLY' && (
+                    <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-purple-50 to-pink-50/50 border border-purple-200/80 text-purple-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
+                      <span className="text-base">🗓️</span>
+                      <span>
+                        <strong className="font-bold text-purple-950">Monthly Recurring Task:</strong> Auto-assigns every month between Day {editMonthStartDay || editMonthDay || 1} and Day {editMonthEndDay || editMonthStartDay || editMonthDay || 1} for office hours (10:00 AM – 07:00 PM) until deleted. Neither start date nor due date required.
+                      </span>
+                    </div>
+                  )}
+
+                  {editTimelineType === 'CUSTOM' && (
+                    <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50/50 border border-amber-200/80 text-amber-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
+                      <span className="text-base">📌</span>
+                      <span>
+                        <strong className="font-bold text-amber-950">Custom Task:</strong> Single one-time task running between your selected Start Date & Due Date. This task does not automatically re-assign.
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Key Points / Checklist (Before Task Description) */}
+                  <div className="pt-1">
+                    <TaskKeyPointsEditor
+                      items={editKeyPoints}
+                      onChange={setEditKeyPoints}
+                      assignees={allAssignableMembers}
+                    />
+                  </div>
+
+                  {/* Row 4: Task Description & Guidelines (Optional) */}
+                  <div>
+                    <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center justify-between">
+                      <span>Task Description & Guidelines (Optional)</span>
+                      <span className="text-[11px] font-normal text-gray-400">Scope, reference links or instructions</span>
+                    </label>
+                    <textarea 
+                      rows={3}
+                      placeholder="Enter task description, reference URLs, deliverables, guidelines or specific instructions for the team member..."
+                      value={editDescription}
+                      onChange={(e) => setEditDescription(e.target.value)}
+                      className="w-full text-xs p-3.5 rounded-xl border border-gray-300/70 focus:outline-none focus:ring-2 focus:ring-[#CC9630]/30 focus:border-[#CC9630] bg-white/60 hover:bg-white/70 focus:bg-white/95 transition-all text-gray-800 placeholder:text-gray-400 resize-y min-h-[75px]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <DialogFooter className="mt-4 flex justify-end gap-2 border-t pt-4">
+                <Button 
+                  variant="outline" 
+                  onClick={() => setEditingTask(null)}
+                  disabled={isSavingEdit}
+                  className="rounded-xl px-4 text-xs font-semibold bg-white/60 hover:bg-white/80 border-gray-300/70 shadow-xs"
+                >
+                  Cancel
+                </Button>
+                <Button 
+                  onClick={handleSaveEditedTask}
+                  disabled={isSavingEdit || !editTaskName.trim() || !editAssignedToId || !editStartDate.trim() || !editDueDate.trim() || (!!editAssignedToId && getAttendance(editAssignedToId, editDueDate.split('T')[0]) === 'AB')}
+                  className="bg-[#CC9630] hover:bg-[#B3832A] text-white font-semibold rounded-xl px-5 text-xs shadow-xs"
+                >
+                  {isSavingEdit ? 'Saving Changes...' : 'Save Changes'}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        );
+      })()}
+
+      {/* Delete Task Confirmation Dialog */}
+      {taskToDelete && (() => {
+        const details = parseTaskTitleDetails(taskToDelete);
+        const assignedUser = taskToDelete.assignedTo || allAssignableMembers.find((m: any) => m.id === taskToDelete.assignedToId);
+        const isOverdue = taskToDelete.dueDate && new Date(taskToDelete.dueDate) < new Date() && taskToDelete.status !== 'COMPLETED' && taskToDelete.status !== 'VERIFIED';
+        const isRecurring = taskToDelete.frequency === 'DAILY' || taskToDelete.frequency === 'WEEKLY' || taskToDelete.frequency === 'MONTHLY' || details.timelineType === 'DAILY' || details.timelineType === 'WEEKLY' || details.timelineType === 'MONTHLY';
+
+        return (
+          <Dialog open={!!taskToDelete} onOpenChange={(open) => { if (!open && !isDeletingTask) setTaskToDelete(null); }}>
+            <DialogContent className="max-w-md w-[95vw] p-6 rounded-3xl bg-white text-gray-800 shadow-2xl border border-gray-100">
+              <DialogHeader className="space-y-3">
+                <div className="w-12 h-12 rounded-2xl bg-red-50 border border-red-200 flex items-center justify-center text-red-600 shadow-xs">
+                  <Trash2 className="h-6 w-6" />
+                </div>
+                <div>
+                  <DialogTitle className="text-xl font-bold text-gray-900">
+                    {isRecurring ? 'Delete Recurring Task' : 'Are you sure you want to delete this task?'}
+                  </DialogTitle>
+                  <p className="text-sm text-gray-500 mt-1">
+                    {isRecurring 
+                      ? 'Choose when to delete or stop this recurring task. Past performance history before this date will remain safely preserved.'
+                      : 'This action cannot be undone. The task and all associated details will be permanently removed.'
+                    }
+                  </p>
+                </div>
+              </DialogHeader>
+
+              {/* Task Details Summary */}
+              <div className="mt-4 rounded-2xl bg-gray-50/90 border border-gray-200/80 p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-gray-200/60 pb-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-gray-500">Task Details</span>
+                  <span className={`inline-flex px-2 py-0.5 text-[11px] font-bold rounded-full ${
+                    isOverdue 
+                      ? 'bg-rose-100 text-rose-700 border border-rose-300'
+                      : taskToDelete.status === 'COMPLETED' || taskToDelete.status === 'VERIFIED'
+                        ? 'bg-green-100 text-green-700 border border-green-200'
+                        : taskToDelete.status === 'IN_PROGRESS'
+                          ? 'bg-blue-100 text-blue-700 border border-blue-200'
+                          : 'bg-amber-100 text-amber-700 border border-amber-200'
+                  }`}>
+                    {isOverdue ? '⚠️ DUE (OVERDUE)' : taskToDelete.status || 'PENDING'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <span className="text-gray-400 font-medium block mb-0.5">Task Name</span>
+                    <span className="font-bold text-gray-900 block truncate" title={details.taskName}>
+                      {details.taskName || taskToDelete.title}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-gray-400 font-medium block mb-0.5">Task Type</span>
+                    <span className="font-semibold text-gray-800 block truncate">
+                      {details.taskType || 'Task'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-gray-400 font-medium block mb-0.5">Assigned To</span>
+                    <div className="flex items-center gap-1.5 mt-0.5">
+                      <div className="w-5 h-5 rounded-full bg-amber-100 text-[#A47148] text-[10px] font-bold flex items-center justify-center shrink-0">
+                        {assignedUser?.name?.substring(0, 2).toUpperCase() || 'U'}
+                      </div>
+                      <span className="font-medium text-gray-900 truncate">{assignedUser?.name || 'Unassigned'}</span>
+                    </div>
+                  </div>
+                  <div>
+                    <span className="text-gray-400 font-medium block mb-0.5">Assigned By</span>
+                    <span className="font-medium text-gray-800 block truncate">
+                      {details.assignBy || 'Self'}
+                    </span>
+                  </div>
+                  {details.target > 0 && (
+                    <div>
+                      <span className="text-gray-400 font-medium block mb-0.5">Target</span>
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                        {details.target}
+                      </span>
+                    </div>
+                  )}
+                  <div className={details.target > 0 ? '' : 'col-span-2'}>
+                    <span className="text-gray-400 font-medium block mb-0.5">Due Date & Time</span>
+                    <span className="font-mono text-[11px] font-semibold text-gray-700 block">
+                      {taskToDelete.dueDate ? format(new Date(taskToDelete.dueDate), 'dd MMM yyyy, hh:mm a') : 'No Due Date'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* If recurring task: Option to choose effective date to stop recurring, preserving past */}
+              {isRecurring && (
+                <div className="space-y-2 pt-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-gray-700 block">
+                    Choose Effective Date for Deletion / Stop:
+                  </span>
+
+                  <label 
+                    className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer text-xs transition-all ${
+                      deleteStopMode === 'today'
+                        ? 'border-red-500 bg-red-50/50 font-medium'
+                        : 'border-gray-200 hover:border-gray-300 bg-white'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="deleteStopMode"
+                      checked={deleteStopMode === 'today'}
+                      onChange={() => setDeleteStopMode('today')}
+                      className="mt-0.5 text-red-600 focus:ring-red-500"
+                    />
+                    <div>
+                      <span className="font-bold text-gray-900 block">Delete from Today ({format(new Date(), 'dd MMM yyyy')})</span>
+                      <span className="text-[11px] text-gray-500 block">Stops task immediately. Past days before today remain preserved.</span>
+                    </div>
+                  </label>
+
+                  <label 
+                    className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer text-xs transition-all ${
+                      deleteStopMode === 'tomorrow'
+                        ? 'border-red-500 bg-red-50/50 font-medium'
+                        : 'border-gray-200 hover:border-gray-300 bg-white'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="deleteStopMode"
+                      checked={deleteStopMode === 'tomorrow'}
+                      onChange={() => setDeleteStopMode('tomorrow')}
+                      className="mt-0.5 text-red-600 focus:ring-red-500"
+                    />
+                    <div>
+                      <span className="font-bold text-gray-900 block">Delete from Tomorrow ({format(addDays(new Date(), 1), 'dd MMM yyyy')})</span>
+                      <span className="text-[11px] text-gray-500 block">Today remains active; recurrence stops starting tomorrow.</span>
+                    </div>
+                  </label>
+
+                  <label 
+                    className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer text-xs transition-all ${
+                      deleteStopMode === 'custom'
+                        ? 'border-red-500 bg-red-50/50 font-medium'
+                        : 'border-gray-200 hover:border-gray-300 bg-white'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="deleteStopMode"
+                      checked={deleteStopMode === 'custom'}
+                      onChange={() => setDeleteStopMode('custom')}
+                      className="mt-0.5 text-red-600 focus:ring-red-500"
+                    />
+                    <div className="flex-1">
+                      <span className="font-bold text-gray-900 block">Delete from Custom Date</span>
+                      <span className="text-[11px] text-gray-500 block mb-1.5">Stops recurrence on the chosen date onwards.</span>
+                      {deleteStopMode === 'custom' && (
+                        <input
+                          type="date"
+                          min={format(new Date(), 'yyyy-MM-dd')}
+                          value={deleteCustomDate}
+                          onChange={(e) => setDeleteCustomDate(e.target.value)}
+                          className="h-8 text-xs rounded-lg border border-gray-300 px-2 bg-white"
+                        />
+                      )}
+                    </div>
+                  </label>
+                </div>
+              )}
+
+              <DialogFooter className="mt-6 flex flex-row items-center justify-end gap-2 border-t pt-4">
+                <Button 
+                  type="button"
+                  variant="outline" 
+                  onClick={() => setTaskToDelete(null)}
+                  disabled={isDeletingTask}
+                  className="px-4 font-semibold text-gray-700 hover:bg-gray-100"
+                >
+                  No, Cancel
+                </Button>
+                <Button 
+                  type="button"
+                  onClick={handleConfirmDeleteTask}
+                  disabled={isDeletingTask}
+                  className="bg-red-600 hover:bg-red-700 text-white font-semibold px-4 shadow-sm flex items-center gap-1.5"
+                >
+                  {isDeletingTask ? (
+                    'Deleting...'
+                  ) : (
+                    <>
+                      <Trash2 className="h-4 w-4" />
+                      Yes, Delete
+                    </>
+                  )}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        );
+      })()}
+
+      {/* Task Change History Dialog */}
+      <TaskHistoryDialog
+        task={historyTask}
+        open={!!historyTask}
+        onOpenChange={(open) => !open && setHistoryTask(null)}
+      />
+    </div>
+  );
+}

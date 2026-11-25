@@ -1,0 +1,366 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { prisma } from '@/lib/db/prisma';
+import { getSession, getCachedUser } from '@/lib/auth/jwt';
+import { format, getDaysInMonth } from 'date-fns';
+import { PointDeduction } from '@prisma/client';
+
+export const dynamic = 'force-dynamic';
+
+// GET /api/points?userId=...&all=true&month=YYYY-MM
+export async function GET(req: NextRequest) {
+  try {
+    const session = await getSession();
+    if (!session) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const { searchParams } = new URL(req.url);
+    const targetUserId = searchParams.get('userId') || session.userId;
+    const fetchAll = searchParams.get('all') === 'true';
+    const currentMonth = searchParams.get('month') || format(new Date(), 'yyyy-MM');
+
+    // Parse month to calculate days and daily quota (100 / totalDays)
+    const [yearStr, monthNumStr] = currentMonth.split('-');
+    const sampleDate = new Date(Number(yearStr), Number(monthNumStr) - 1, 1);
+    const totalDays = getDaysInMonth(sampleDate);
+    const dailyQuota = Number((100 / totalDays).toFixed(2));
+
+    // If manager requests all records for team view
+    if (fetchAll) {
+      const isManagerOrAdmin = ['ADMIN', 'CEO', 'SUPER_ADMIN', 'DEPARTMENT_MANAGER', 'TL'].includes(session.role);
+      if (!isManagerOrAdmin) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
+
+      const records = await prisma.pointDeduction.findMany({
+        where: { month: currentMonth },
+        orderBy: { createdAt: 'desc' }
+      });
+
+      const pendingCount = records.filter(r => r.status === 'PENDING').length;
+
+      return NextResponse.json({ 
+        success: true, 
+        month: currentMonth,
+        totalDays,
+        dailyQuota,
+        pendingCount,
+        records 
+      });
+    }
+
+    // Single user points inquiry
+    const records = await prisma.pointDeduction.findMany({
+      where: {
+        userId: targetUserId,
+        month: currentMonth
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+
+    // Only APPROVED deductions reduce employee score; PENDING are awaiting Super Admin verification
+    const approvedRecords = records.filter(r => r.status === 'APPROVED');
+    const pendingRecords = records.filter(r => r.status === 'PENDING');
+    const totalDeducted = Number(approvedRecords.reduce((sum, r) => sum + r.pointsDeducted, 0).toFixed(2));
+    const pendingDeduction = Number(pendingRecords.reduce((sum, r) => sum + r.pointsDeducted, 0).toFixed(2));
+    const currentPoints = Math.max(0, Number((100 - totalDeducted).toFixed(2)));
+
+    // Generate daily breakdown for calendar view
+    const dailyBreakdown: Record<string, {
+      date: string;
+      dayNumber: number;
+      allocated: number;
+      deducted: number;
+      pending: number;
+      net: number;
+      records: PointDeduction[];
+    }> = {};
+
+    for (let day = 1; day <= totalDays; day++) {
+      const dateKey = `${currentMonth}-${String(day).padStart(2, '0')}`;
+      const dayRecords = records.filter(r => r.date.startsWith(dateKey));
+      const dayApprovedRecs = dayRecords.filter(r => r.status === 'APPROVED');
+      const dayPendingRecs = dayRecords.filter(r => r.status === 'PENDING');
+      const dayDeducted = Number(dayApprovedRecs.reduce((sum, r) => sum + r.pointsDeducted, 0).toFixed(2));
+      const dayPending = Number(dayPendingRecs.reduce((sum, r) => sum + r.pointsDeducted, 0).toFixed(2));
+      const net = Math.max(0, Number((dailyQuota - dayDeducted).toFixed(2)));
+
+      dailyBreakdown[dateKey] = {
+        date: dateKey,
+        dayNumber: day,
+        allocated: dailyQuota,
+        deducted: dayDeducted,
+        pending: dayPending,
+        net,
+        records: dayRecords
+      };
+    }
+
+    return NextResponse.json({
+      success: true,
+      userId: targetUserId,
+      month: currentMonth,
+      totalDays,
+      dailyQuota,
+      currentPoints,
+      totalDeducted,
+      pendingDeduction,
+      dailyBreakdown,
+      records
+    });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Server error';
+    console.error('Error fetching points:', error);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+// POST /api/points (Record a point deduction with daily limit enforcement)
+export async function POST(req: NextRequest) {
+  try {
+    const session = await getSession();
+    if (!session) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const body = await req.json();
+    const { userId, pointsDeducted, reason, date, parameterId, parameterName } = body;
+
+    if (!userId || pointsDeducted === undefined || !reason) {
+      return NextResponse.json({ error: 'Missing required deduction fields' }, { status: 400 });
+    }
+
+    const numPoints = Number(Number(pointsDeducted).toFixed(2));
+    if (isNaN(numPoints) || numPoints < 1 || numPoints > 5) {
+      return NextResponse.json({ error: 'Points deducted must be between 1 and 5 points' }, { status: 400 });
+    }
+
+    const cleanReason = String(reason).trim();
+    if (!cleanReason || cleanReason.length < 3) {
+      return NextResponse.json({ error: 'A valid reason is mandatory for point deduction' }, { status: 400 });
+    }
+
+    // Target date formatting (YYYY-MM-DD)
+    const targetDate = date ? (date.includes('T') ? date.split('T')[0] : date.split(' ')[0]) : format(new Date(), 'yyyy-MM-dd');
+    const targetMonth = targetDate.substring(0, 7);
+
+    // Verify target user and authorization
+    const targetUser = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        name: true,
+        managerId: true,
+        manager: { select: { id: true, name: true } },
+        role: { select: { name: true } }
+      }
+    });
+
+    if (!targetUser) {
+      return NextResponse.json({ error: 'Target user not found' }, { status: 404 });
+    }
+
+    const isGlobalAdmin = ['ADMIN', 'CEO', 'SUPER_ADMIN'].includes(session.role);
+    const isAssignedReportingManager = Boolean(targetUser.managerId && targetUser.managerId === session.userId);
+
+    // Strict rule: Only assigned reporting manager (or global Admin/CEO) can deduct points
+    if (!isGlobalAdmin && !isAssignedReportingManager) {
+      return NextResponse.json({ 
+        error: `Permission Denied: Only ${targetUser.name}'s assigned Reporting Manager (${targetUser.manager?.name || 'Assigned Manager'}) can deduct their points.` 
+      }, { status: 403 });
+    }
+
+    const dateStr = `${targetDate} ${format(new Date(), 'HH:mm')}`;
+    const managerUser = await getCachedUser(session.userId);
+    const managerName = managerUser?.name || 'Manager';
+
+    const isSuperAdminRole = ['SUPER_ADMIN', 'CEO'].includes(session.role);
+    const initialStatus = isSuperAdminRole ? 'APPROVED' : 'PENDING';
+
+    const deduction = await prisma.pointDeduction.create({
+      data: {
+        userId: targetUser.id,
+        recordedById: session.userId,
+        recordedByName: managerName,
+        parameterId: parameterId ? Number(parameterId) : 1,
+        parameterName: parameterName ? String(parameterName) : 'Point Deduction',
+        pointsDeducted: numPoints,
+        reason: cleanReason,
+        date: dateStr,
+        month: targetMonth,
+        status: initialStatus,
+        verifiedById: isSuperAdminRole ? session.userId : null,
+        verifiedByName: isSuperAdminRole ? managerName : null,
+        verifiedAt: isSuperAdminRole ? new Date() : null
+      }
+    });
+
+    // Notify Super Admin / System Admin when deduction is pending verification
+    if (initialStatus === 'PENDING') {
+      try {
+        const adminUsers = await prisma.user.findMany({
+          where: {
+            status: 'ACTIVE',
+            OR: [
+              { role: { name: { in: ['SUPER_ADMIN', 'ADMIN', 'CEO'] } } },
+              { name: { contains: 'Admin', mode: 'insensitive' } }
+            ]
+          },
+          select: { id: true, name: true }
+        });
+
+        if (adminUsers.length > 0) {
+          await prisma.notification.createMany({
+            data: adminUsers.map(admin => ({
+              userId: admin.id,
+              senderId: session.userId,
+              senderName: managerName,
+              recipientName: admin.name,
+              title: `Point Deduction Approval Required: ${targetUser.name}`,
+              message: `${managerName} has submitted a point deduction of -${numPoints} pts for ${targetUser.name} (Reason: ${cleanReason}). Super Admin verification required.`,
+              isRead: false
+            }))
+          });
+        }
+      } catch (notifErr) {
+        console.error('Error creating deduction notification for admins:', notifErr);
+      }
+    }
+
+    return NextResponse.json({ 
+      success: true, 
+      deduction,
+      status: initialStatus,
+      isPending: initialStatus === 'PENDING',
+      message: initialStatus === 'PENDING' 
+        ? 'Deduction record submitted successfully. It will be deducted after verification by Super Admin.' 
+        : 'Deduction recorded and approved.'
+    });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Server error';
+    console.error('Error recording deduction:', error);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+// PATCH /api/points (Super Admin Verify / Approve or Deny a point deduction)
+export async function PATCH(req: NextRequest) {
+  try {
+    const session = await getSession();
+    if (!session) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const isSuperAdmin = ['SUPER_ADMIN', 'CEO', 'ADMIN'].includes(session.role);
+    if (!isSuperAdmin) {
+      return NextResponse.json({ 
+        error: 'Permission Denied: Only Super Admin can verify, approve or deny point deductions.' 
+      }, { status: 403 });
+    }
+
+    const body = await req.json();
+    const { id, action, rejectionReason } = body;
+
+    if (!id || !['APPROVE', 'REJECT'].includes(action)) {
+      return NextResponse.json({ error: 'Invalid verification parameters' }, { status: 400 });
+    }
+
+    const existing = await prisma.pointDeduction.findUnique({
+      where: { id }
+    });
+
+    if (!existing) {
+      return NextResponse.json({ error: 'Deduction record not found' }, { status: 404 });
+    }
+
+    const adminUser = await getCachedUser(session.userId);
+    const adminName = adminUser?.name || 'Super Admin';
+    const newStatus = action === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+
+    const updated = await prisma.pointDeduction.update({
+      where: { id },
+      data: {
+        status: newStatus,
+        verifiedById: session.userId,
+        verifiedByName: adminName,
+        verifiedAt: new Date(),
+        rejectionReason: action === 'REJECT' ? (rejectionReason || 'Denied by Super Admin') : null
+      }
+    });
+
+    // Send notification back to recording manager
+    try {
+      if (existing.recordedById && existing.recordedById !== session.userId) {
+        const isApprove = action === 'APPROVE';
+        await prisma.notification.create({
+          data: {
+            userId: existing.recordedById,
+            senderId: session.userId,
+            senderName: adminName,
+            title: isApprove ? `Deduction Approved: ${existing.parameterName}` : `Deduction Denied: ${existing.parameterName}`,
+            message: isApprove
+              ? `Super Admin ${adminName} has approved your point deduction of -${existing.pointsDeducted} pts for employee.`
+              : `Super Admin ${adminName} has denied your point deduction of -${existing.pointsDeducted} pts. No points were cut.`,
+            isRead: false
+          }
+        });
+      }
+    } catch (notifErr) {
+      console.error('Error notifying manager about verification:', notifErr);
+    }
+
+    return NextResponse.json({ 
+      success: true, 
+      deduction: updated,
+      message: action === 'APPROVE' 
+        ? 'Point deduction verified and approved. Points are now deducted.' 
+        : 'Point deduction denied. Points will not be deducted.'
+    });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Server error';
+    console.error('Error verifying deduction:', error);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+// DELETE /api/points?id=... (Remove a deduction)
+export async function DELETE(req: NextRequest) {
+  try {
+    const session = await getSession();
+    if (!session) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const { searchParams } = new URL(req.url);
+    const deductionId = searchParams.get('id');
+
+    if (!deductionId) {
+      return NextResponse.json({ error: 'Missing deduction id' }, { status: 400 });
+    }
+
+    const existing = await prisma.pointDeduction.findUnique({
+      where: { id: deductionId }
+    });
+
+    if (!existing) {
+      return NextResponse.json({ error: 'Deduction record not found' }, { status: 404 });
+    }
+
+    const isGlobalAdmin = ['ADMIN', 'CEO', 'SUPER_ADMIN'].includes(session.role);
+    const isAuthor = existing.recordedById === session.userId;
+
+    if (!isGlobalAdmin && !isAuthor) {
+      return NextResponse.json({ error: 'Permission Denied: Only the manager who recorded this deduction can remove it.' }, { status: 403 });
+    }
+
+    await prisma.pointDeduction.delete({
+      where: { id: deductionId }
+    });
+
+    return NextResponse.json({ success: true });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Server error';
+    console.error('Error deleting deduction:', error);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

@@ -1,0 +1,189 @@
+import { NextResponse } from 'next/server';
+import { prisma } from '@/lib/db/prisma';
+import { getSession } from '@/lib/auth/jwt';
+import { recordTaskHistory } from '@/lib/task-history';
+import { 
+  parseChecklistFromDesc, 
+  encodeChecklistIntoDesc, 
+  TaskChecklistItem 
+} from '@/components/TaskChecklistSection';
+
+export async function GET(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const session = await getSession();
+    if (!session) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const { id: taskId } = await params;
+    const task = await prisma.task.findUnique({
+      where: { id: taskId },
+      select: { id: true, description: true }
+    });
+
+    if (!task) {
+      return NextResponse.json({ error: 'Task not found' }, { status: 404 });
+    }
+
+    const checklist = parseChecklistFromDesc(task.description || '');
+    return NextResponse.json({ checklist });
+  } catch (error: any) {
+    console.error('Error fetching task checklist:', error);
+    return NextResponse.json({ error: 'Failed to fetch checklist' }, { status: 500 });
+  }
+}
+
+export async function POST(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const session = await getSession();
+    if (!session) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const { id: taskId } = await params;
+    const task = await prisma.task.findUnique({
+      where: { id: taskId },
+      include: {
+        assignedTo: true,
+        department: true
+      }
+    });
+
+    if (!task) {
+      return NextResponse.json({ error: 'Task not found' }, { status: 404 });
+    }
+
+    const currentUser = await prisma.user.findUnique({
+      where: { id: session.userId },
+      select: { id: true, name: true, role: { select: { name: true } } }
+    });
+    const currentUserName = currentUser?.name || 'User';
+    const currentUserRole = currentUser?.role?.name || session.role;
+
+    const body = await request.json();
+    const { action = 'TOGGLE', itemId, items, text, assignedToId, assignedToName } = body;
+
+    const currentChecklist = parseChecklistFromDesc(task.description || '');
+
+    if (action === 'TOGGLE') {
+      if (!itemId) {
+        return NextResponse.json({ error: 'itemId is required' }, { status: 400 });
+      }
+
+      const targetItem = currentChecklist.find(it => it.id === itemId);
+      if (!targetItem) {
+        return NextResponse.json({ error: 'Checklist item not found' }, { status: 404 });
+      }
+
+      const nextCompleted = !targetItem.completed;
+      const updatedChecklist = currentChecklist.map(it => {
+        if (it.id !== itemId) return it;
+        return {
+          ...it,
+          completed: nextCompleted,
+          completedByName: nextCompleted ? currentUserName : undefined,
+          completedById: nextCompleted ? session.userId : undefined,
+          completedAt: nextCompleted ? new Date().toISOString() : undefined
+        };
+      });
+
+      const newDesc = encodeChecklistIntoDesc(task.description || '', updatedChecklist);
+
+      const updatedTask = await prisma.task.update({
+        where: { id: taskId },
+        data: { description: newDesc },
+        include: {
+          assignedTo: true,
+          createdBy: true
+        }
+      });
+
+      // Record task history
+      await recordTaskHistory({
+        taskId,
+        taskTitle: task.title,
+        departmentId: task.departmentId,
+        userId: session.userId,
+        userName: currentUserName,
+        userRole: currentUserRole,
+        action: 'TASK_EDITED',
+        fieldName: 'checklist',
+        details: nextCompleted
+          ? `Key Point completed by ${currentUserName}: "${targetItem.text}"`
+          : `Key Point unmarked by ${currentUserName}: "${targetItem.text}"`
+      });
+
+      return NextResponse.json({
+        success: true,
+        checklist: updatedChecklist,
+        task: updatedTask
+      });
+    }
+
+    if (action === 'SET_ALL') {
+      if (!Array.isArray(items)) {
+        return NextResponse.json({ error: 'items array is required' }, { status: 400 });
+      }
+
+      const newDesc = encodeChecklistIntoDesc(task.description || '', items);
+      const updatedTask = await prisma.task.update({
+        where: { id: taskId },
+        data: { description: newDesc },
+        include: {
+          assignedTo: true,
+          createdBy: true
+        }
+      });
+
+      return NextResponse.json({
+        success: true,
+        checklist: items,
+        task: updatedTask
+      });
+    }
+
+    if (action === 'ADD') {
+      if (!text || !text.trim()) {
+        return NextResponse.json({ error: 'Text is required' }, { status: 400 });
+      }
+
+      const newItem: TaskChecklistItem = {
+        id: `kp-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+        text: text.trim(),
+        completed: false,
+        assignedToId,
+        assignedToName
+      };
+
+      const updatedChecklist = [...currentChecklist, newItem];
+      const newDesc = encodeChecklistIntoDesc(task.description || '', updatedChecklist);
+
+      const updatedTask = await prisma.task.update({
+        where: { id: taskId },
+        data: { description: newDesc },
+        include: {
+          assignedTo: true,
+          createdBy: true
+        }
+      });
+
+      return NextResponse.json({
+        success: true,
+        checklist: updatedChecklist,
+        task: updatedTask
+      });
+    }
+
+    return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
+  } catch (error: any) {
+    console.error('Error updating task checklist:', error);
+    return NextResponse.json({ error: 'Failed to update checklist' }, { status: 500 });
+  }
+}
+

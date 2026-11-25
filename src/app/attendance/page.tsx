@@ -1,0 +1,140 @@
+import { cookies } from 'next/headers';
+import { verifyToken, getCachedUser } from '@/lib/auth/jwt';
+import { prisma } from '@/lib/db/prisma';
+import { getActiveUsers, invalidateUsersCache } from '@/lib/db/cache';
+import AttendanceClient, { TeamMember, AttendanceRecord } from './AttendanceClient';
+import { format } from 'date-fns';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
+export default async function AttendancePage() {
+  const cookieStore = await cookies();
+  const token = cookieStore.get('auth_token')?.value;
+  const payload = token ? verifyToken(token) : null;
+
+  if (!payload) {
+    return (
+      <div className="p-8 text-center text-red-600 font-semibold">
+        Please log in to view attendance.
+      </div>
+    );
+  }
+
+  const currentUser = await getCachedUser(payload.userId);
+
+  if (!currentUser) {
+    return (
+      <div className="p-8 text-center text-red-600 font-semibold">
+        User account not found.
+      </div>
+    );
+  }
+
+  const roleName = currentUser.role?.name || '';
+  const isManagerOrAdmin = ['ADMIN', 'CEO', 'DATA_ANALYST', 'DEPARTMENT_MANAGER', 'TL'].includes(roleName);
+  const hasGlobalAccess = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(roleName);
+  const currentMonthStr = format(new Date(), 'yyyy-MM');
+
+  let accessibleUsers: TeamMember[] = [];
+  let initialAttendances: AttendanceRecord[] = [];
+  let activeDepartments: { id: string; name: string; parentId?: string | null }[] = [];
+  let initialHolidays: { id: string; date: string; name: string; type: string; description: string | null }[] = [];
+
+  try {
+    const [allActiveUsers, attendances, depts, holidays] = await Promise.all([
+      getActiveUsers(),
+      prisma.attendance.findMany({
+        where: {
+          date: { startsWith: currentMonthStr }
+        },
+        include: {
+          user: { select: { id: true, name: true } }
+        }
+      }),
+      prisma.department.findMany({
+        where: { isActive: true },
+        select: { id: true, name: true, parentId: true },
+        orderBy: { name: 'asc' }
+      }),
+      (prisma as any).holiday?.findMany
+        ? prisma.holiday.findMany({
+            select: { id: true, date: true, name: true, type: true, description: true },
+            orderBy: { date: 'asc' }
+          })
+        : Promise.resolve([])
+    ]);
+
+    initialHolidays = holidays;
+
+    if (hasGlobalAccess) {
+      accessibleUsers = allActiveUsers;
+      activeDepartments = depts.filter(d => !d.parentId);
+    } else if (isManagerOrAdmin && currentUser.departmentId) {
+      // Resolve the department family:
+      // If current department has a parent, the parent is the root (e.g. Social Media for Posting/Editing/Graphics)
+      const rootDeptId = currentUser.department?.parentId || currentUser.departmentId;
+
+      const familyDeptIds = new Set<string>();
+      if (rootDeptId) familyDeptIds.add(rootDeptId);
+      if (currentUser.departmentId) familyDeptIds.add(currentUser.departmentId);
+
+      for (const d of depts) {
+        if (d.id === rootDeptId || d.parentId === rootDeptId) {
+          familyDeptIds.add(d.id);
+        }
+      }
+
+      accessibleUsers = allActiveUsers.filter(u => 
+        (u.departmentId && familyDeptIds.has(u.departmentId)) ||
+        (u.department?.parentId && familyDeptIds.has(u.department.parentId)) ||
+        u.id === currentUser.id
+      );
+
+      // Provide the family sub-departments for filtering
+      activeDepartments = depts.filter(d => familyDeptIds.has(d.id));
+    } else {
+      accessibleUsers = [
+        {
+          id: currentUser.id,
+          name: currentUser.name,
+          email: currentUser.email,
+          avatarUrl: currentUser.avatarUrl,
+          role: { name: currentUser.role?.name || '' },
+          department: currentUser.department ? { id: currentUser.department.id, name: currentUser.department.name } : null
+        }
+      ];
+    }
+
+    const filteredRaw = !hasGlobalAccess
+      ? attendances.filter(a => new Set(accessibleUsers.map(u => u.id)).has(a.userId))
+      : attendances;
+
+    initialAttendances = filteredRaw.map(a => ({
+      ...a,
+      status: (['PRESENT', 'HALF_DAY', 'ABSENT'].includes(a.status) ? a.status : 'PRESENT') as 'PRESENT' | 'HALF_DAY' | 'ABSENT'
+    }));
+  } catch (e) {
+    console.error('Error querying attendances:', e);
+  }
+
+  return (
+    <AttendanceClient 
+      currentUser={{
+        id: currentUser.id,
+        name: currentUser.name,
+        email: currentUser.email,
+        role: roleName,
+        department: (currentUser.department as any)?.parent?.name || currentUser.department?.name || 'General',
+        avatarUrl: currentUser.avatarUrl
+      }}
+      isManagerOrAdmin={isManagerOrAdmin}
+      hasGlobalAccess={hasGlobalAccess}
+      departments={activeDepartments}
+      teamMembers={accessibleUsers}
+      initialAttendances={initialAttendances}
+      initialHolidays={initialHolidays}
+      initialMonth={currentMonthStr}
+    />
+  );
+}

@@ -1,0 +1,398 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model User {
+  id             String       @id @default(uuid())
+  name           String
+  email          String       @unique
+  phone          String?
+  passwordHash   String
+  status         String       @default("ACTIVE") // UserStatus enum
+  joiningDate    DateTime     @default(now())
+  
+  departmentId   String?
+  department     Department?  @relation(fields: [departmentId], references: [id])
+  
+  managerId      String?
+  manager        User?        @relation("UserManager", fields: [managerId], references: [id])
+  teamMembers    User[]       @relation("UserManager")
+
+  roleId         String
+  role           Role         @relation(fields: [roleId], references: [id])
+  
+  avatarUrl      String?
+  
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  dailyReports   DailyReport[]
+  tasks          Task[]       @relation("TaskAssignee")
+  tasksCreated   Task[]       @relation("TaskCreator")
+  taskComments   TaskComment[]
+  chatMessages   ChatMessage[]
+  attendances    Attendance[]
+
+  @@index([departmentId])
+  @@index([roleId])
+}
+
+// Removed enum UserStatus
+
+model Role {
+  id          String       @id @default(uuid())
+  name        String       @unique
+  permissions Permission[] @relation("RolePermissions")
+  users       User[]
+}
+
+model Permission {
+  id          String   @id @default(uuid())
+  action      String   @unique // e.g., "CREATE_REPORT", "VERIFY_REPORT"
+  roles       Role[]   @relation("RolePermissions")
+}
+
+model Department {
+  id          String   @id @default(uuid())
+  name        String
+  isActive    Boolean  @default(true)
+  
+  parentId    String?
+  parent      Department?  @relation("SubDepartments", fields: [parentId], references: [id])
+  subDepartments Department[] @relation("SubDepartments")
+
+  users       User[]
+  modules     Module[]
+  reports     DailyReport[]
+  tasks       Task[]       @relation("DepartmentTasks")
+}
+
+model Module {
+  id           String        @id @default(uuid())
+  name         String
+  departmentId String
+  department   Department    @relation(fields: [departmentId], references: [id])
+  isActive     Boolean       @default(true)
+  
+  fields       ModuleField[]
+  entries      ReportEntry[]
+  channels     Channel[]
+}
+
+model Channel {
+  id           String      @id @default(uuid())
+  name         String
+  platform     String?
+  description  String?
+  moduleId     String
+  module       Module      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  departmentId String?
+  isActive     Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+}
+
+model ModuleField {
+  id           String   @id @default(uuid())
+  moduleId     String
+  module       Module   @relation(fields: [moduleId], references: [id])
+  name         String   // e.g., "Work Completed", "Target", "Achieved"
+  type         String   // FieldType enum
+  isRequired   Boolean  @default(true)
+}
+
+// Removed enum FieldType
+
+model DailyReport {
+  id           String        @id @default(uuid())
+  reportDate   DateTime
+  departmentId String
+  department   Department    @relation(fields: [departmentId], references: [id])
+  
+  userId       String
+  user         User          @relation(fields: [userId], references: [id])
+  
+  status       String  @default("DRAFT")
+  
+  entries      ReportEntry[]
+  documents    ReportDocument[]
+  versions     ReportVersion[]
+  corrections  ReportCorrection[]
+  
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@index([userId])
+  @@index([departmentId])
+  @@index([reportDate])
+  @@index([departmentId, createdAt(sort: Desc)])
+  @@index([userId, reportDate(sort: Desc)])
+}
+
+// Removed enum ReportStatus
+
+model ReportEntry {
+  id           String       @id @default(uuid())
+  reportId     String
+  report       DailyReport  @relation(fields: [reportId], references: [id])
+  
+  moduleId     String
+  module       Module       @relation(fields: [moduleId], references: [id])
+  
+  fieldValues  String       // Stores stringified JSON array/object of field values
+}
+
+model ReportDocument {
+  id           String       @id @default(uuid())
+  reportId     String
+  report       DailyReport  @relation(fields: [reportId], references: [id])
+  fileName     String
+  fileType     String
+  fileUrl      String       // Local path for now
+  createdAt    DateTime     @default(now())
+}
+
+model ReportVersion {
+  id           String       @id @default(uuid())
+  reportId     String
+  report       DailyReport  @relation(fields: [reportId], references: [id])
+  
+  versionNum   Int
+  changedBy    String       // User ID who changed it
+  changeReason String?
+  status       String
+  dataSnapshot String         // Full snapshot of entries at this version (Stringified JSON)
+  
+  createdAt    DateTime     @default(now())
+}
+
+model ReportCorrection {
+  id               String       @id @default(uuid())
+  reportId         String
+  report           DailyReport  @relation(fields: [reportId], references: [id])
+  
+  requestedBy      String       // Data Analyst ID
+  reason           String       // Standardized reason
+  comment          String?
+  
+  resolved         Boolean      @default(false)
+  
+  createdAt        DateTime     @default(now())
+}
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  userId       String?
+  action       String
+  recordId     String?
+  departmentId String?
+  oldValue     String?
+  newValue     String?
+  ipAddress    String?
+  createdAt    DateTime @default(now())
+}
+
+model Notification {
+  id            String   @id @default(uuid())
+  userId        String
+  senderId      String?
+  senderName    String?
+  recipientName String?
+  toList        String?
+  ccList        String?
+  isCc          Boolean  @default(false)
+  batchId       String?
+  threadId      String?
+  parentId      String?
+  title         String
+  message       String
+  fileUrl       String?
+  fileName      String?
+  fileType      String?     // "image" or "document"
+  fileSize      Int?
+  isRead        Boolean  @default(false)
+  isStarred     Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  @@index([userId])
+  @@index([senderId])
+  @@index([batchId])
+  @@index([threadId])
+  @@index([userId, isRead, createdAt(sort: Desc)])
+}
+
+model Task {
+  id              String       @id @default(uuid())
+  title           String
+  description     String
+  priority        String       @default("MEDIUM")
+  status          String       @default("ASSIGNED")
+  frequency       String       @default("ONE_TIME") // ONE_TIME, DAILY, WEEKLY, MONTHLY
+  
+  startDate       DateTime?
+  dueDate         DateTime?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  timeSpent       Int          @default(0) // time spent in seconds
+  completionRemark String?
+  
+  departmentId    String
+  department      Department   @relation("DepartmentTasks", fields: [departmentId], references: [id])
+  
+  assignedToId    String?
+  assignedTo      User?        @relation("TaskAssignee", fields: [assignedToId], references: [id])
+  
+  createdById     String?
+  createdBy       User?        @relation("TaskCreator", fields: [createdById], references: [id])
+  
+  isPinned        Boolean      @default(false)
+  isSystem        Boolean      @default(false)
+  
+  comments        TaskComment[]
+  
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@index([assignedToId])
+  @@index([departmentId])
+  @@index([status])
+  @@index([createdAt])
+  @@index([assignedToId, createdAt(sort: Desc)])
+  @@index([departmentId, createdAt(sort: Desc)])
+  @@index([frequency, status, updatedAt])
+}
+
+model TaskComment {
+  id        String   @id @default(uuid())
+  content   String
+  
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  
+  createdAt DateTime @default(now())
+}
+
+model TaskHistory {
+  id           String   @id @default(uuid())
+  taskId       String
+  taskTitle    String?
+  departmentId String?
+  userId       String?
+  userName     String?
+  userRole     String?
+  action       String   // e.g. 'DUE_DATE_CHANGED', 'ASSIGNEE_CHANGED', 'TARGET_CHANGED', 'STATUS_CHANGED', 'TASK_EDITED', 'TASK_CREATED', 'TASK_DELETED'
+  fieldName    String?  // e.g. 'dueDate', 'assignedTo', 'target', 'status', 'description', 'title'
+  oldValue     String?
+  newValue     String?
+  details      String?  // Formatted human readable summary
+  createdAt    DateTime @default(now())
+
+  @@index([taskId])
+  @@index([departmentId])
+  @@index([userId])
+  @@index([createdAt])
+}
+
+model ChatMessage {
+  id           String      @id @default(uuid())
+  group        String      // "team" or "management"
+  departmentId String?     // ID of the department this chat is for
+  
+  senderId     String
+  sender       User        @relation(fields: [senderId], references: [id])
+  
+  text         String
+  fileUrl      String?
+  fileName     String?
+  fileType     String?     // "image" or "document"
+  fileSize     Int?
+  
+  createdAt    DateTime    @default(now())
+  isRead       Boolean     @default(false)
+
+  @@index([group])
+  @@index([departmentId])
+  @@index([createdAt])
+  @@index([isRead])
+  @@index([group, createdAt(sort: Desc)])
+}
+
+model Attendance {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date       String   // "YYYY-MM-DD"
+  status            String    // "PRESENT", "HALF_DAY", "ABSENT"
+  checkInTime       DateTime?
+  checkOutTime      DateTime?
+  currentBreakType  String?
+  currentBreakStart DateTime?
+  breaks            Json?     @default("[]")
+  markedById        String?   // ID of user who marked it
+  note              String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@unique([userId, date])
+  @@index([userId])
+  @@index([date])
+}
+
+model DailyQuote {
+  id          String   @id @default(uuid())
+  text        String
+  author      String?  @default("Mango Tree Technology")
+  isActive    Boolean  @default(true)
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isActive])
+}
+
+model PointDeduction {
+  id              String    @id @default(uuid())
+  userId          String
+  recordedById    String
+  recordedByName  String
+  parameterId     Int
+  parameterName   String
+  pointsDeducted  Float
+  reason          String
+  date            String
+  month           String   // e.g. "2026-11"
+  status          String    @default("PENDING") // "PENDING" | "APPROVED" | "REJECTED"
+  verifiedById    String?
+  verifiedByName  String?
+  verifiedAt      DateTime?
+  rejectionReason String?
+  createdAt       DateTime  @default(now())
+
+  @@index([userId])
+  @@index([month])
+  @@index([status])
+  @@index([userId, month, createdAt(sort: Desc)])
+  @@index([status, createdAt(sort: Desc)])
+}
+
+model Holiday {
+  id          String   @id @default(uuid())
+  date        String   @unique // "YYYY-MM-DD" e.g. "2026-11-15"
+  name        String   // Holiday name, e.g. "Diwali"
+  type        String   @default("HOLIDAY") // "HOLIDAY" | "OPTIONAL_HOLIDAY"
+  description String?
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([date])
+  @@index([type])
+}

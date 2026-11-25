@@ -1,0 +1,315 @@
+import { NextResponse } from 'next/server';
+import { prisma } from '@/lib/db/prisma';
+import { getSession } from '@/lib/auth/jwt';
+import { format } from 'date-fns';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
+export async function GET(request: Request) {
+  try {
+    const session = await getSession();
+    if (!session) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const { searchParams } = new URL(request.url);
+    const month = searchParams.get('month'); // e.g. "2026-10"
+    const userId = searchParams.get('userId');
+    const date = searchParams.get('date'); // e.g. "2026-10-13"
+
+    const where: any = {};
+
+    if (date) {
+      where.date = date;
+    } else if (month) {
+      where.date = { startsWith: month };
+    } else {
+      // Default to current month if no filter passed, preventing heavy unbounded full table scans
+      where.date = { startsWith: format(new Date(), 'yyyy-MM') };
+    }
+
+    // Role-based visibility
+    const isManagerOrAdmin = ['ADMIN', 'CEO', 'DATA_ANALYST', 'SUPER_ADMIN', 'DEPARTMENT_MANAGER', 'TL'].includes(session.role);
+    
+    if (userId) {
+      if (!isManagerOrAdmin && userId !== session.userId) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
+      where.userId = userId;
+    } else if (!isManagerOrAdmin) {
+      // Regular team member can only query their own
+      where.userId = session.userId;
+    }
+
+    const findRecords = async () => {
+      return prisma.attendance.findMany({
+        where,
+        include: {
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              role: { select: { name: true } },
+              department: { select: { id: true, name: true } }
+            }
+          }
+        },
+        orderBy: { date: 'asc' }
+      });
+    };
+
+    let records;
+    try {
+      records = await findRecords();
+    } catch (dbErr: any) {
+      if (dbErr?.code === 'P1001' || dbErr?.message?.includes("Can't reach database server")) {
+        // Transient pooler connection blip, retry once after a short delay
+        await new Promise(r => setTimeout(r, 400));
+        records = await findRecords();
+      } else {
+        throw dbErr;
+      }
+    }
+
+    return NextResponse.json(
+      { attendances: records },
+      { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate' } }
+    );
+  } catch (error: any) {
+    console.error('Error fetching attendance:', error);
+    return NextResponse.json({ error: 'Failed to fetch attendance' }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const session = await getSession();
+    if (!session) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const body = await request.json();
+    const { 
+      userId, 
+      date, 
+      status: requestedStatus, 
+      note, 
+      checkInTime, 
+      checkOutTime, 
+      currentBreakType, 
+      currentBreakStart, 
+      breaks,
+      action 
+    } = body;
+
+    if (!userId || !date) {
+      return NextResponse.json({ error: 'userId and date are required' }, { status: 400 });
+    }
+
+    // Find existing record
+    const existing = await prisma.attendance.findUnique({
+      where: { userId_date: { userId, date } }
+    });
+
+    const status = requestedStatus || existing?.status || (action === 'CHECK_IN' || checkInTime ? 'PRESENT' : 'ABSENT');
+
+    if (!['PRESENT', 'HALF_DAY', 'ABSENT'].includes(status)) {
+      return NextResponse.json({ error: 'Invalid status. Must be PRESENT, HALF_DAY, or ABSENT' }, { status: 400 });
+    }
+
+    // Get today's local date string (YYYY-MM-DD)
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
+
+    // Permissions
+    const isManagerOrAdmin = ['ADMIN', 'CEO', 'DATA_ANALYST', 'SUPER_ADMIN', 'DEPARTMENT_MANAGER', 'TL'].includes(session.role);
+
+    // RULE 1: Past dates can only be regularized/marked by Managers & Admin
+    if (date < todayStr && !isManagerOrAdmin) {
+      return NextResponse.json({ 
+        error: 'Past attendance cannot be edited by team members. Only managers and admin can regularize past dates.' 
+      }, { status: 400 });
+    }
+
+    // RULE 2: Future dates can only be marked as ABSENT (Leave) or HALF_DAY (Half Day Leave)
+    if (date > todayStr && status === 'PRESENT') {
+      return NextResponse.json({ 
+        error: 'Cannot mark Present for future dates. You can only apply/mark Absent (Leave) or Half Day.' 
+      }, { status: 400 });
+    }
+
+    // RULE 3: Team member can only mark for themselves. Managers / Admin can mark for anyone.
+    if (!isManagerOrAdmin && userId !== session.userId) {
+      return NextResponse.json({ 
+        error: 'You can only mark your own attendance.' 
+      }, { status: 403 });
+    }
+
+    const updateData: any = {
+      status,
+      markedById: session.userId,
+      note: note !== undefined ? (note || null) : existing?.note || null
+    };
+
+    const createData: any = {
+      userId,
+      date,
+      status,
+      markedById: session.userId,
+      note: note || null
+    };
+
+    const isPast = date < todayStr;
+    const defaultPastIn = new Date(`${date}T04:30:00.000Z`); // 10:00 AM IST
+    const defaultPastOut = new Date(`${date}T13:40:00.000Z`); // 07:10 PM IST
+    const defaultHalfDayOut = new Date(`${date}T08:30:00.000Z`); // 02:00 PM IST
+    const defaultPastBreaks = [
+      {
+        type: 'Lunch Break',
+        startTime: new Date(`${date}T08:00:00.000Z`).getTime(),
+        endTime: new Date(`${date}T08:45:00.000Z`).getTime(),
+        durationSeconds: 2700
+      }
+    ];
+
+    if (action === 'CHECK_OUT') {
+      let cTime: Date;
+      if (checkInTime) {
+        cTime = new Date(checkInTime);
+        createData.checkInTime = cTime;
+        updateData.checkInTime = cTime;
+      } else if (existing?.checkInTime) {
+        cTime = new Date(existing.checkInTime);
+      } else {
+        cTime = existing?.createdAt ? new Date(existing.createdAt) : new Date();
+        createData.checkInTime = cTime;
+        updateData.checkInTime = cTime;
+      }
+
+      const coTime = checkOutTime ? new Date(checkOutTime) : new Date();
+      createData.checkOutTime = coTime;
+      updateData.checkOutTime = coTime;
+      createData.currentBreakType = null;
+      updateData.currentBreakType = null;
+      createData.currentBreakStart = null;
+      updateData.currentBreakStart = null;
+
+      // Calculate working time: (checkOut - checkIn) minus all completed breaks
+      const allBreaks = breaks !== undefined ? breaks : (Array.isArray(existing?.breaks) ? existing.breaks : []);
+      const totalBreaksSec = Array.isArray(allBreaks)
+        ? allBreaks.reduce((acc: number, b: any) => acc + (Number(b.durationSeconds) || 0), 0)
+        : 0;
+
+      const workingSec = Math.max(0, Math.floor((coTime.getTime() - cTime.getTime()) / 1000) - totalBreaksSec);
+      
+      // 7 hours = 7 * 3600 = 25200 seconds
+      const finalStatus = workingSec >= 7 * 3600 ? 'PRESENT' : 'HALF_DAY';
+      createData.status = finalStatus;
+      updateData.status = finalStatus;
+    } else if (action === 'CHECK_IN') {
+      const cTime = checkInTime ? new Date(checkInTime) : new Date();
+      createData.checkInTime = cTime;
+      updateData.checkInTime = cTime;
+      createData.status = 'PRESENT';
+      updateData.status = 'PRESENT';
+      createData.checkOutTime = null;
+      updateData.checkOutTime = null; // Clear checkOutTime on re-check-in
+      createData.currentBreakType = null;
+      updateData.currentBreakType = null;
+      createData.currentBreakStart = null;
+      updateData.currentBreakStart = null;
+    } else if (action === 'START_BREAK' || action === 'END_BREAK') {
+      createData.status = 'PRESENT';
+      updateData.status = 'PRESENT';
+      if (checkInTime && !existing?.checkInTime) {
+        const cTime = new Date(checkInTime);
+        createData.checkInTime = cTime;
+        updateData.checkInTime = cTime;
+      }
+    } else if (requestedStatus === 'ABSENT' && !action) {
+      // Explicitly marked absent by manager/admin or user
+      createData.status = 'ABSENT';
+      updateData.status = 'ABSENT';
+      updateData.checkInTime = null;
+      updateData.checkOutTime = null;
+      updateData.currentBreakType = null;
+      updateData.currentBreakStart = null;
+      updateData.breaks = [];
+    } else if (status === 'PRESENT' && !existing?.checkInTime && !checkInTime) {
+      const inTime = isPast ? defaultPastIn : new Date();
+      createData.checkInTime = inTime;
+      updateData.checkInTime = inTime;
+      if (isPast && !existing?.checkOutTime && checkOutTime === undefined) {
+        createData.checkOutTime = defaultPastOut;
+        updateData.checkOutTime = defaultPastOut;
+        if (!existing?.breaks || (Array.isArray(existing.breaks) && existing.breaks.length === 0)) {
+          createData.breaks = defaultPastBreaks;
+          updateData.breaks = defaultPastBreaks;
+        }
+      }
+    } else if (status === 'HALF_DAY' && !existing?.checkInTime && !checkInTime) {
+      const inTime = isPast ? defaultPastIn : new Date();
+      createData.checkInTime = inTime;
+      updateData.checkInTime = inTime;
+      if (isPast && !existing?.checkOutTime && checkOutTime === undefined) {
+        createData.checkOutTime = defaultHalfDayOut;
+        updateData.checkOutTime = defaultHalfDayOut;
+      }
+    } else {
+      // Direct updates (e.g. from table or bulk sync where action is not specified)
+      if (checkInTime !== undefined) {
+        const cTime = checkInTime ? new Date(checkInTime) : null;
+        createData.checkInTime = cTime;
+        updateData.checkInTime = cTime;
+      }
+      if (checkOutTime !== undefined) {
+        const coTime = checkOutTime ? new Date(checkOutTime) : null;
+        createData.checkOutTime = coTime;
+        updateData.checkOutTime = coTime;
+      }
+    }
+
+    if (currentBreakType !== undefined) {
+      createData.currentBreakType = currentBreakType;
+      updateData.currentBreakType = currentBreakType;
+    }
+
+    if (currentBreakStart !== undefined) {
+      const cbTime = currentBreakStart ? new Date(currentBreakStart) : null;
+      createData.currentBreakStart = cbTime;
+      updateData.currentBreakStart = cbTime;
+    }
+
+    if (breaks !== undefined) {
+      createData.breaks = breaks;
+      updateData.breaks = breaks;
+    }
+
+    // Upsert attendance record
+    const attendance = await prisma.attendance.upsert({
+      where: {
+        userId_date: {
+          userId,
+          date
+        }
+      },
+      create: createData,
+      update: updateData,
+      include: {
+        user: {
+          select: { id: true, name: true, avatarUrl: true }
+        }
+      }
+    });
+
+    return NextResponse.json({ 
+      success: true, 
+      attendance,
+      message: 'Attendance recorded successfully' 
+    });
+  } catch (error: any) {
+    console.error('Error saving attendance:', error);
+    return NextResponse.json({ error: 'Failed to record attendance' }, { status: 500 });
+  }
+}

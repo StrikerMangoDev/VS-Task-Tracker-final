@@ -1,0 +1,1159 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-brand-primary: var(--theme-primary);
+  --color-brand-hover: var(--theme-primary-hover);
+  --color-brand-sidebar: var(--theme-sidebar);
+  --color-brand-sidebar-hover: var(--theme-sidebar-hover);
+
+  --color-primary-main: #4A3B32;
+  --color-primary-light: #5A4B42;
+  --color-primary-dark: #3A2B22;
+  
+  --color-accent-main: #D4AF37;
+  --color-accent-light: #E5C048;
+  --color-accent-dark: #C39E26;
+  
+  --color-bg-main: #F9F6F0;
+  --color-bg-card: #FFFFFF;
+  
+  --color-text-main: #2A2B2E;
+  --color-text-muted: #737373;
+  
+  --color-status-verified: #22C55E;
+  --color-status-pending: #F59E0B;
+  --color-status-correction: #EF4444;
+  --color-status-review: #3B82F6;
+  --color-status-draft: #9CA3AF;
+
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  :root {
+    --theme-primary: #A47148;
+    --theme-primary-hover: #8B5E3C;
+    --theme-sidebar: #463529;
+    --theme-sidebar-hover: #5A4B42;
+    
+    --color-white: #FCFBF8;
+    --color-gray-50: #F3EFE6;
+    --color-gray-100: #EBE3D8;
+  }
+
+  html.theme-glassi .bg-glass-mesh,
+  body.theme-glassi .bg-glass-mesh,
+  .theme-glassi .bg-glass-mesh {
+    background: linear-gradient(135deg, #E6D8C0 30%, #4C3FB8 50%, #E6D8C0 70%);
+    background-attachment: fixed;
+  }
+
+  /* ========================================================
+     THEME: SIMPLE (Clean / Flat Minimalist Design)
+     Inside layer base to ensure proper cascade precedence
+     ======================================================== */
+  .theme-simple,
+  .theme-simple body,
+  html.theme-simple,
+  html.theme-simple body {
+    background-color: #F5F3ED !important;
+    background: #F5F3ED !important;
+    color: #1F2937 !important;
+  }
+
+  .theme-simple .bg-glass-mesh,
+  html.theme-simple .bg-glass-mesh,
+  body.theme-simple .bg-glass-mesh {
+    background-color: #F5F3ED !important;
+    background-image: none !important;
+    background: #F5F3ED !important;
+  }
+
+  /* Sidebar in Simple theme - soft warm off-white */
+  .theme-simple .sidebar-bg,
+  html.theme-simple .sidebar-bg {
+    background-color: #FAF9F6 !important;
+    background-image: none !important;
+    background: #FAF9F6 !important;
+    border-right: 1px solid #E8E5DF !important;
+    box-shadow: none !important;
+  }
+
+  .theme-simple .sidebar-bg::before,
+  html.theme-simple .sidebar-bg::before {
+    display: none !important;
+  }
+
+  .theme-simple .sidebar-btn {
+    background: transparent !important;
+    border: 1px solid transparent !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    color: #4B5563 !important;
+    border-radius: 12px !important;
+  }
+
+  .theme-simple .sidebar-btn:hover {
+    background: #EFECE4 !important;
+    color: #111827 !important;
+  }
+
+  .theme-simple .sidebar-btn-active {
+    background: #FFF1EE !important;
+    border: 1px solid #FFE4DE !important;
+    border-left: 4px solid #DE5B49 !important;
+    box-shadow: 0 1px 2px rgba(222, 91, 73, 0.08) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    color: #DE5B49 !important;
+    font-weight: 700 !important;
+  }
+
+  .theme-simple .sidebar-btn-active svg,
+  .theme-simple .sidebar-btn-active span {
+    color: #DE5B49 !important;
+  }
+
+  /* Header in Simple theme - matching warm off-white */
+  .theme-simple .glass-header,
+  html.theme-simple .glass-header {
+    background-color: #FAF9F6 !important;
+    background-image: none !important;
+    background: #FAF9F6 !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border-bottom: 1px solid #E8E5DF !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03) !important;
+    color: #111827 !important;
+  }
+
+  /* All Cards in Simple theme - crisp white on warm off-white background with subtle warm border */
+  .theme-simple .glass-card,
+  .theme-simple .glass-card.bg-transparent,
+  .theme-simple .bg-transparent.glass-card,
+  .theme-simple .glass-card-static,
+  .theme-simple .glass-card-95,
+  .theme-simple .glass-card-transparent,
+  .theme-simple .glass-board,
+  .theme-simple .glass-panel-gray {
+    background-color: #FFFFFF !important;
+    background-image: none !important;
+    background: #FFFFFF !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border: 1px solid #E8E5DF !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03), 0 2px 6px rgba(0, 0, 0, 0.01) !important;
+    border-radius: 16px !important;
+  }
+
+  .theme-simple .glass-card-transparent:hover {
+    background-color: #FFFFFF !important;
+    background: #FFFFFF !important;
+    border: 1px solid #D6D2C8 !important;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05) !important;
+    transform: translateY(-1px) !important;
+  }
+
+  /* Inputs in Simple theme */
+  .theme-simple .glass-input {
+    background: #FFFFFF !important;
+    border: 1px solid #E0DDD5 !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    color: #111827 !important;
+  }
+
+  .theme-simple .glass-input:focus-visible {
+    border-color: #DE5B49 !important;
+    box-shadow: 0 0 0 2px rgba(222, 91, 73, 0.15) !important;
+  }
+
+  /* Rows and pills */
+  .theme-simple .glass-row {
+    background: #FFFFFF !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border: 1px solid #F0ECE4 !important;
+    box-shadow: none !important;
+  }
+
+  .theme-simple .glass-pill {
+    background: #FAF9F6 !important;
+    border: 1px solid #E8E5DF !important;
+    box-shadow: none !important;
+  }
+
+  /* Table Headers in Simple theme */
+  .theme-simple thead,
+  html.theme-simple thead,
+  .theme-simple thead tr,
+  html.theme-simple thead tr {
+    background-color: #FAF9F6 !important;
+    border-color: #E8E5DF !important;
+  }
+
+  .theme-simple thead th,
+  html.theme-simple thead th {
+    background-color: #FAF9F6 !important;
+    border-color: #E8E5DF !important;
+    color: #6B7280 !important;
+  }
+
+  /* Buttons in Simple theme */
+  .theme-simple .btn-gold {
+    background: #DE5B49 !important;
+    border: 1px solid #DE5B49 !important;
+    box-shadow: 0 2px 6px rgba(222, 91, 73, 0.25) !important;
+    color: #FFFFFF !important;
+    text-shadow: none !important;
+  }
+
+  .theme-simple .btn-gold:hover {
+    background: #C84A35 !important;
+  }
+
+  .theme-simple [class*="bg-[#CC9630]"],
+  .theme-simple .bg-\[\#CC9630\] {
+    background-color: #DE5B49 !important;
+    color: #FFFFFF !important;
+  }
+
+  .theme-simple [class*="hover:bg-[#B3832A]"]:hover,
+  .theme-simple .hover\:bg-\[\#B3832A\]:hover {
+    background-color: #C84A35 !important;
+  }
+
+  .theme-simple [class*="text-[#CC9630]"],
+  .theme-simple .text-\[\#CC9630\] {
+    color: #DE5B49 !important;
+  }
+
+  .theme-simple [class*="border-[#CC9630]"],
+  .theme-simple .border-\[\#CC9630\] {
+    border-color: #DE5B49 !important;
+  }
+
+  .theme-simple [class*="text-[#D4AF37]"],
+  .theme-simple .text-\[\#D4AF37\] {
+    color: #DE5B49 !important;
+  }
+
+  .theme-simple [class*="bg-[#A47148]"],
+  .theme-simple .bg-\[\#A47148\] {
+    background-color: #DE5B49 !important;
+    color: #FFFFFF !important;
+  }
+
+  /* ========================================================
+     THEME: LUXURY (Executive Modern Frosted Glass Aesthetic)
+     Inside layer base to ensure proper cascade precedence
+     ======================================================== */
+  .theme-luxury,
+  .theme-luxury body,
+  html.theme-luxury,
+  html.theme-luxury body {
+    background: url('/login-luxury-bg.jpg') center center / cover no-repeat fixed !important;
+    color: #111827 !important;
+  }
+
+  .theme-luxury .bg-glass-mesh,
+  html.theme-luxury .bg-glass-mesh,
+  body.theme-luxury .bg-glass-mesh {
+    background: url('/login-luxury-bg.jpg') center center / cover no-repeat fixed !important;
+  }
+
+  /* Sidebar in Luxury theme - floating frosted glass with 70% transparency */
+  .theme-luxury .sidebar-bg,
+  html.theme-luxury .sidebar-bg {
+    background: rgba(255, 255, 255, 0.30) !important;
+    backdrop-filter: blur(24px) !important;
+    -webkit-backdrop-filter: blur(24px) !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.55) !important;
+    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.1) !important;
+  }
+
+  .theme-luxury .sidebar-bg::before,
+  html.theme-luxury .sidebar-bg::before {
+    display: none !important;
+  }
+
+  .theme-luxury .sidebar-btn {
+    background: transparent !important;
+    border: 1px solid transparent !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    color: #1F2937 !important;
+    border-radius: 12px !important;
+  }
+
+  .theme-luxury .sidebar-btn:hover {
+    background: rgba(255, 255, 255, 0.45) !important;
+    color: #000000 !important;
+  }
+
+  .theme-luxury .sidebar-btn-active {
+    background: rgba(253, 241, 220, 0.85) !important;
+    border: 1px solid rgba(246, 214, 149, 0.9) !important;
+    box-shadow: 0 2px 8px rgba(225, 166, 52, 0.2) !important;
+    backdrop-filter: blur(8px) !important;
+    -webkit-backdrop-filter: blur(8px) !important;
+    color: #8C5D08 !important;
+    font-weight: 700 !important;
+    border-radius: 12px !important;
+  }
+
+  .theme-luxury .sidebar-btn-active svg,
+  .theme-luxury .sidebar-btn-active span {
+    color: #8C5D08 !important;
+  }
+
+  /* Header in Luxury theme - floating frosted glass pill/card with 70% transparency */
+  .theme-luxury .glass-header,
+  html.theme-luxury .glass-header {
+    background: rgba(255, 255, 255, 0.30) !important;
+    backdrop-filter: blur(20px) !important;
+    -webkit-backdrop-filter: blur(20px) !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.55) !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08) !important;
+    border-radius: 20px !important;
+    color: #111827 !important;
+  }
+
+  /* All Cards in Luxury theme - 70% transparency frosted glass with crisp white sheen */
+  .theme-luxury .glass-card,
+  .theme-luxury .glass-card.bg-transparent,
+  .theme-luxury .bg-transparent.glass-card,
+  .theme-luxury .glass-card-static,
+  .theme-luxury .glass-card-95,
+  .theme-luxury .glass-card-transparent,
+  .theme-luxury .glass-board,
+  .theme-luxury .glass-panel-gray {
+    background: rgba(255, 255, 255, 0.30) !important;
+    backdrop-filter: blur(20px) !important;
+    -webkit-backdrop-filter: blur(20px) !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.55) !important;
+    box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08), 0 8px 10px -6px rgba(0, 0, 0, 0.04), inset 0 1px 1px rgba(255, 255, 255, 0.6) !important;
+    border-radius: 20px !important;
+    color: #000000 !important;
+  }
+
+  /* Crisp Black Text in Luxury theme for maximum legibility on frosted glass */
+  .theme-luxury h1,
+  .theme-luxury h2,
+  .theme-luxury h3,
+  .theme-luxury h4,
+  .theme-luxury h5,
+  .theme-luxury h6 {
+    color: #000000 !important;
+  }
+
+  .theme-luxury label,
+  .theme-luxury .text-muted-foreground,
+  .theme-luxury .text-gray-400,
+  .theme-luxury .text-gray-500,
+  .theme-luxury .text-gray-600,
+  .theme-luxury .text-gray-700,
+  .theme-luxury .text-gray-800,
+  .theme-luxury .text-gray-900,
+  .theme-luxury .text-slate-400,
+  .theme-luxury .text-slate-500,
+  .theme-luxury .text-slate-600,
+  .theme-luxury .text-slate-700,
+  .theme-luxury .text-slate-800,
+  .theme-luxury .text-slate-900,
+  .theme-luxury .text-\[\#737373\],
+  .theme-luxury .text-\[\#2A2B2E\],
+  .theme-luxury .text-\[\#4A4A68\] {
+    color: #000000 !important;
+  }
+
+  /* Form controls text in Luxury */
+  .theme-luxury input,
+  .theme-luxury textarea,
+  .theme-luxury select,
+  .theme-luxury .glass-input {
+    color: #000000 !important;
+    font-weight: 600 !important;
+  }
+
+  .theme-luxury input::placeholder,
+  .theme-luxury textarea::placeholder {
+    color: #4B5563 !important;
+  }
+
+  /* Sidebar items in Luxury */
+  .theme-luxury .sidebar-btn {
+    color: #000000 !important;
+    font-weight: 700 !important;
+  }
+
+  .theme-luxury .sidebar-btn svg {
+    color: #000000 !important;
+  }
+
+  .theme-luxury .sidebar-btn span {
+    color: #000000 !important;
+    font-weight: 700 !important;
+  }
+
+  .theme-luxury .glass-card-transparent:hover {
+    background: rgba(255, 255, 255, 0.45) !important;
+    border-color: rgba(255, 255, 255, 0.75) !important;
+    box-shadow: 0 14px 28px -4px rgba(0, 0, 0, 0.12) !important;
+  }
+
+  /* Inputs in Luxury theme - 70% transparency */
+  .theme-luxury .glass-input {
+    background: rgba(255, 255, 255, 0.30) !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.55) !important;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04), inset 0 1px 2px rgba(255, 255, 255, 0.5) !important;
+    backdrop-filter: blur(12px) !important;
+    -webkit-backdrop-filter: blur(12px) !important;
+    color: #111827 !important;
+    border-radius: 14px !important;
+  }
+
+  .theme-luxury .glass-input:focus-visible {
+    border-color: #D4AF37 !important;
+    box-shadow: 0 0 0 2px rgba(212, 175, 55, 0.25) !important;
+    background: rgba(255, 255, 255, 0.50) !important;
+  }
+
+  /* Rows and pills */
+  .theme-luxury .glass-row {
+    background: rgba(255, 255, 255, 0.30) !important;
+    backdrop-filter: blur(12px) !important;
+    -webkit-backdrop-filter: blur(12px) !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.50) !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04) !important;
+    border-radius: 16px !important;
+  }
+
+  .theme-luxury .glass-pill {
+    background: rgba(255, 255, 255, 0.35) !important;
+    border: 1px solid rgba(255, 255, 255, 0.55) !important;
+    backdrop-filter: blur(8px) !important;
+    -webkit-backdrop-filter: blur(8px) !important;
+  }
+
+  /* Table Headers in Luxury theme */
+  .theme-luxury thead,
+  html.theme-luxury thead,
+  .theme-luxury thead tr,
+  html.theme-luxury thead tr {
+    background-color: rgba(255, 255, 255, 0.5) !important;
+    border-color: rgba(255, 255, 255, 0.7) !important;
+  }
+
+  .theme-luxury thead th,
+  html.theme-luxury thead th {
+    background-color: rgba(255, 255, 255, 0.5) !important;
+    border-color: rgba(255, 255, 255, 0.7) !important;
+    color: #4B5563 !important;
+  }
+
+  /* Buttons in Luxury theme */
+  .theme-luxury .btn-gold {
+    background: linear-gradient(135deg, #DEAA3E 0%, #C8902A 100%) !important;
+    border: 1px solid #E5BA5A !important;
+    box-shadow: 0 4px 12px rgba(200, 144, 42, 0.25) !important;
+    color: #FFFFFF !important;
+  }
+
+  .theme-luxury .btn-gold:hover {
+    background: linear-gradient(135deg, #C8902A 0%, #B07A18 100%) !important;
+  }
+
+  .glass-card {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0.25) 100%) !important;
+    backdrop-filter: blur(16px) !important;
+    -webkit-backdrop-filter: blur(16px) !important;
+    border: 1.5px solid rgba(255, 245, 230, 0.6) !important; /* Cream starting border */
+    box-shadow: 
+      0 12px 30px 0 rgba(76, 63, 184, 0.12),
+      inset 0 0 6px 2px rgba(255, 255, 255, 0.6), /* Small white shade right after */
+      inset 0 -2px 5px rgba(0, 0, 0, 0.04) !important;
+  }
+
+  .glass-card-95 {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.02) 100%) !important;
+    backdrop-filter: blur(16px) !important;
+    -webkit-backdrop-filter: blur(16px) !important;
+    border: 1.5px solid rgba(255, 245, 230, 0.9) !important;
+    box-shadow: 
+      0 12px 30px 0 rgba(76, 63, 184, 0.15),
+      inset 0 0 6px 2px rgba(255, 255, 255, 0.8),
+      inset 0 -2px 5px rgba(0, 0, 0, 0.05) !important;
+  }
+
+  .glass-input {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.05) 100%) !important;
+    backdrop-filter: blur(8px) !important;
+    -webkit-backdrop-filter: blur(8px) !important;
+    border: 1.5px solid rgba(255, 245, 230, 0.9) !important;
+    box-shadow: 
+      0 4px 15px 0 rgba(76, 63, 184, 0.05),
+      inset 0 0 6px 1px rgba(255, 255, 255, 0.9),
+      inset 0 -1px 3px rgba(0, 0, 0, 0.05) !important;
+    transition: all 0.2s ease !important;
+  }
+  
+  .glass-input:focus-visible {
+    outline: none !important;
+    border-color: #D4AF37 !important;
+    box-shadow: 
+      0 0 0 2px rgba(212, 175, 55, 0.2),
+      inset 0 0 6px 1px rgba(255, 255, 255, 0.9) !important;
+  }
+
+  .glass-row {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.05) 100%) !important;
+    backdrop-filter: blur(8px) !important;
+    -webkit-backdrop-filter: blur(8px) !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.7) !important;
+    box-shadow: 
+      0 4px 15px 0 rgba(76, 63, 184, 0.05),
+      inset 0 0 8px 2px rgba(255, 255, 255, 0.8),
+      inset 0 -1px 3px rgba(0, 0, 0, 0.05) !important;
+    border-radius: 16px !important;
+  }
+
+  .glass-pill {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.05) 100%);
+    border: 1.5px solid rgba(255, 255, 255, 0.9) !important;
+    box-shadow: 
+      inset 0 0 6px 1px rgba(255, 255, 255, 0.9),
+      inset 0 -1px 3px rgba(0, 0, 0, 0.05);
+    border-radius: 9999px !important;
+  }
+
+  .glass-card-transparent {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0.1) 100%) !important;
+    backdrop-filter: blur(16px) !important;
+    -webkit-backdrop-filter: blur(16px) !important;
+    border: 1.5px solid rgba(255, 245, 230, 0.9) !important; /* Cream starting border */
+    box-shadow: 
+      0 12px 30px 0 rgba(76, 63, 184, 0.1),
+      inset 0 0 5px 1.5px rgba(255, 255, 255, 0.9), /* Small white shade right after */
+      inset 0 -2px 5px rgba(0, 0, 0, 0.05) !important;
+    transition: all 0.3s ease !important;
+  }
+
+  .glass-card-static {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.02) 100%) !important;
+    backdrop-filter: blur(16px) !important;
+    -webkit-backdrop-filter: blur(16px) !important;
+    border: 1.5px solid rgba(255, 245, 230, 0.9) !important;
+    box-shadow: 
+      0 12px 30px 0 rgba(76, 63, 184, 0.1),
+      inset 0 0 5px 1.5px rgba(255, 255, 255, 0.9),
+      inset 0 -2px 5px rgba(0, 0, 0, 0.05) !important;
+  }
+
+  .glass-card-transparent:hover {
+    background: linear-gradient(135deg, rgba(253, 248, 245, 0.95) 0%, rgba(253, 248, 245, 0.85) 100%) !important;
+    border: 1.5px solid rgba(255, 255, 255, 1) !important;
+    box-shadow: 
+      0 16px 40px 0 rgba(76, 63, 184, 0.2),
+      inset 0 0 8px 3px rgba(255, 255, 255, 1),
+      inset 0 -2px 5px rgba(0, 0, 0, 0.05) !important;
+    transform: translateY(-2px);
+  }
+
+  .glass-board {
+    /* 60% transparency (0.4 alpha) of a dark off-white / beige */
+    background: linear-gradient(135deg, rgba(235, 225, 215, 0.5) 0%, rgba(220, 210, 200, 0.4) 100%) !important;
+    backdrop-filter: blur(24px) !important;
+    -webkit-backdrop-filter: blur(24px) !important;
+    border: 1.5px solid rgba(255, 248, 235, 0.9) !important;
+    box-shadow: 
+      0 16px 40px 0 rgba(76, 63, 184, 0.1),
+      inset 0 0 10px 3px rgba(255, 255, 255, 0.6),
+      inset 0 -2px 5px rgba(0, 0, 0, 0.05) !important;
+  }
+
+  .glass-panel-gray {
+    background: linear-gradient(135deg, rgba(225, 225, 230, 0.5) 0%, rgba(205, 205, 215, 0.5) 100%) !important;
+    backdrop-filter: blur(24px) !important;
+    -webkit-backdrop-filter: blur(24px) !important;
+    border: 1.5px solid rgba(245, 245, 250, 0.9) !important;
+    box-shadow: 
+      0 12px 30px 0 rgba(76, 63, 184, 0.08),
+      inset 0 0 8px 2px rgba(255, 255, 255, 0.7),
+      inset 0 -2px 5px rgba(0, 0, 0, 0.05) !important;
+  }
+
+  .glass-header {
+    background: rgba(255, 255, 255, 0.4) !important;
+    backdrop-filter: blur(24px) !important;
+    -webkit-backdrop-filter: blur(24px) !important;
+    border-bottom: 2px solid rgba(255, 248, 235, 0.9) !important;
+    box-shadow: 
+      0 4px 30px 0 rgba(76, 63, 184, 0.05),
+      inset 0 -8px 12px -4px rgba(255, 255, 255, 0.8) !important;
+  }
+
+  .sidebar-bg {
+    background: linear-gradient(135deg, #E2DDF8 0%, #D8CFF1 20%, #EAE4FA 50%, #D2C8EF 80%, #DCD2F3 100%);
+    position: relative;
+    overflow: hidden;
+  }
+  
+  .sidebar-bg::before {
+    content: '';
+    position: absolute;
+    top: -50%;
+    left: -50%;
+    width: 200%;
+    height: 200%;
+    background: linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,0.3) 50%, rgba(255,255,255,0) 100%);
+    transform: rotate(35deg);
+    pointer-events: none;
+  }
+
+  .sidebar-btn {
+    background: rgba(255, 255, 255, 0.4);
+    border: 1px solid rgba(255, 248, 235, 0.8);
+    box-shadow: 
+      0 4px 10px rgba(0, 0, 0, 0.05),
+      inset 0 0 8px 2px rgba(255, 255, 255, 0.6),
+      inset 0 -2px 4px rgba(0, 0, 0, 0.03);
+    border-radius: 12px;
+    color: #4A4A68;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    transition: all 0.3s ease;
+  }
+
+  .sidebar-btn:hover {
+    background: rgba(255, 255, 255, 0.5);
+    border-color: rgba(255, 248, 235, 1);
+    box-shadow: 
+      0 6px 15px rgba(0, 0, 0, 0.08),
+      inset 0 0 10px 3px rgba(255, 255, 255, 0.8),
+      inset 0 -2px 4px rgba(0, 0, 0, 0.03);
+  }
+
+  .sidebar-btn-active {
+    background: rgba(255, 255, 255, 0.6);
+    border: 1px solid rgba(255, 248, 235, 1);
+    border-left: 6px solid #D4AF37;
+    box-shadow: 
+      0 8px 20px rgba(76, 63, 184, 0.1),
+      inset 0 0 12px 3px rgba(255, 255, 255, 0.9),
+      inset 0 -2px 5px rgba(0, 0, 0, 0.05);
+    border-radius: 12px;
+    color: #000;
+    font-weight: 700;
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+
+  .team-btn-active {
+    background: linear-gradient(180deg, #E6AF45 0%, #CC9630 40%, #B38122 100%) !important;
+    border-radius: 16px !important;
+    box-shadow: 
+      0 8px 20px 0 rgba(204, 150, 48, 0.4),
+      inset 0 4px 6px rgba(255, 255, 255, 0.6),
+      inset 0 -4px 8px rgba(0, 0, 0, 0.3) !important;
+    border: 1px solid rgba(255, 215, 0, 0.4) !important;
+    color: #FFF !important;
+    font-weight: 700;
+  }
+
+  .btn-gold {
+    background: linear-gradient(180deg, #E6AF45 0%, #CC9630 40%, #B38122 100%) !important;
+    color: white !important;
+    border: 1px solid rgba(255, 215, 0, 0.4) !important;
+    box-shadow: 
+      0 4px 10px 0 rgba(204, 150, 48, 0.4),
+      inset 0 2px 4px rgba(255, 255, 255, 0.5),
+      inset 0 -2px 4px rgba(0, 0, 0, 0.2) !important;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.2) !important;
+    transition: all 0.3s ease;
+  }
+  .btn-gold:hover {
+    background: linear-gradient(180deg, #E8B652 0%, #D6A035 40%, #B88524 100%) !important;
+  }
+
+  .pill-btn {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, rgba(245, 240, 235, 0.8) 100%);
+    border-radius: 16px !important;
+    box-shadow: 
+      0 4px 10px rgba(0, 0, 0, 0.04),
+      inset 0 4px 8px rgba(255, 255, 255, 1),
+      inset 0 -4px 8px rgba(210, 200, 190, 0.3) !important;
+    border: 1px solid rgba(255, 255, 255, 0.8) !important;
+    backdrop-filter: blur(10px);
+    transition: all 0.3s ease;
+  }
+
+  .pill-btn:hover {
+    transform: translateY(-2px);
+    box-shadow: 
+      0 6px 15px rgba(0, 0, 0, 0.06),
+      inset 0 4px 8px rgba(255, 255, 255, 1),
+      inset 0 -4px 8px rgba(210, 200, 190, 0.3) !important;
+  }
+
+  .column-shade {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .shade-todo {
+    background-image: linear-gradient(to bottom left, 
+      transparent 25%, 
+      rgba(242, 160, 162, 0.4) 50%, 
+      transparent 75%
+    ) !important;
+    border: 1px solid rgba(255, 255, 255, 0.8) !important;
+    box-shadow: 
+      0 12px 24px rgba(242, 160, 162, 0.1),
+      inset 0 0 20px rgba(255, 255, 255, 0.5) !important;
+  }
+
+  .shade-in-progress {
+    background-image: linear-gradient(to bottom left, 
+      transparent 25%, 
+      rgba(76, 63, 184, 0.25) 50%, 
+      transparent 75%
+    ) !important;
+    border: 1px solid rgba(255, 255, 255, 0.8) !important;
+    box-shadow: 
+      0 12px 24px rgba(76, 63, 184, 0.1),
+      inset 0 0 20px rgba(255, 255, 255, 0.5) !important;
+  }
+
+  .shade-completed {
+    background-image: linear-gradient(to bottom left, 
+      transparent 25%, 
+      rgba(45, 255, 45, 0.2) 50%, 
+      transparent 75%
+    ) !important;
+    border: 1px solid rgba(255, 255, 255, 0.8) !important;
+    box-shadow: 
+      0 12px 24px rgba(45, 255, 45, 0.1),
+      inset 0 0 20px rgba(255, 255, 255, 0.5) !important;
+  }
+  
+  .theme-ocean {
+    --theme-primary: #0284c7;
+    --theme-primary-hover: #0369a1;
+    --theme-sidebar: #0f172a;
+    --theme-sidebar-hover: #1e293b;
+  }
+
+  .theme-emerald {
+    --theme-primary: #059669;
+    --theme-primary-hover: #047857;
+    --theme-sidebar: #064e3b;
+    --theme-sidebar-hover: #065f46;
+  }
+
+  .theme-midnight {
+    --theme-primary: #7c3aed;
+    --theme-primary-hover: #6d28d9;
+    --theme-sidebar: #09090b;
+    --theme-sidebar-hover: #18181b;
+  }
+
+  .theme-rose {
+    --theme-primary: #e11d48;
+    --theme-primary-hover: #be123c;
+    --theme-sidebar: #4c0519;
+    --theme-sidebar-hover: #881337;
+  }
+
+  * {
+    border-color: #E5E7EB;
+  }
+  body {
+    background-color: var(--color-bg-main);
+    color: var(--color-text-main);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  .dark body {
+    background-color: #0f172a;
+    color: #f8fafc;
+  }
+}
+
+@layer utilities {
+  .shadow-soft {
+    box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.05);
+  }
+}
+
+@layer base {
+}
+
+@layer base {
+  .dark {
+    --color-white: #251e1a;
+    --color-gray-50: #1a1614;
+    --color-gray-100: #251e1a;
+    --color-gray-200: #3a2f29;
+    --color-gray-300: #55463d;
+    --color-gray-400: #7b6659;
+    --color-gray-500: #9e8779;
+    --color-gray-600: #c1aca0;
+    --color-gray-700: #d6c6bc;
+    --color-gray-800: #e8ded8;
+    --color-gray-900: #f4efeb;
+    
+    --color-slate-900: #E7C978;
+    --color-slate-800: #E7C978;
+    --color-slate-700: #E7C978;
+    --color-slate-600: #E7C978;
+    --color-slate-500: #E7C978;
+    --color-slate-400: #E7C978;
+    --color-slate-300: #E7C978;
+    --color-slate-200: #2C2518;
+    --color-slate-100: #2C2518;
+    --color-slate-50: #211B11;
+
+    --color-blue-50: #111C2E;
+    --color-blue-100: #1C2D4A;
+    --color-blue-200: #1C2D4A;
+    --color-blue-300: #60A5FA;
+    --color-blue-400: #60A5FA;
+    --color-blue-500: #60A5FA;
+    --color-blue-600: #60A5FA;
+    --color-blue-700: #60A5FA;
+    --color-blue-800: #60A5FA;
+    --color-blue-900: #60A5FA;
+
+    --color-green-50: #10231C;
+    --color-green-100: #1A3A2F;
+    --color-green-200: #1A3A2F;
+    --color-green-300: #6FCF97;
+    --color-green-400: #6FCF97;
+    --color-green-500: #6FCF97;
+    --color-green-600: #6FCF97;
+    --color-green-700: #6FCF97;
+    --color-green-800: #6FCF97;
+    --color-green-900: #6FCF97;
+
+    --color-red-50: #24050d;
+    --color-red-100: #420a18;
+    --color-red-200: #73132c;
+    --color-red-600: #f43f5e;
+    --color-red-700: #fb7185;
+
+    --color-amber-50: #261605;
+    --color-amber-100: #422609;
+    --color-amber-200: #693c0e;
+    --color-amber-600: #f59e0b;
+    --color-amber-700: #fbbf24;
+
+    --color-purple-50: #1a0a29;
+    --color-purple-100: #2c1247;
+    --color-purple-200: #461d70;
+    --color-purple-600: #8b5cf6;
+    --color-purple-700: #a78bfa;
+
+    --color-text-main: #f4efeb;
+    --color-bg-main: #1a1614;
+    --color-bg-card: #251e1a;
+  }
+  .dark body {
+    background-color: #1a1614;
+    color: #f4efeb;
+  }
+}
+
+/* ========================================================
+   THEME: SIMPLE (Warm Off-White Minimalist Clean Design)
+   Highest cascade precedence - placed at absolute end of file
+   ======================================================== */
+html.theme-simple,
+html.theme-simple body,
+body.theme-simple,
+.theme-simple {
+  background-color: #F5F3ED !important;
+  background-image: none !important;
+  background: #F5F3ED !important;
+  color: #111827 !important;
+}
+
+html.theme-simple .bg-glass-mesh,
+body.theme-simple .bg-glass-mesh,
+.theme-simple .bg-glass-mesh {
+  background-color: #F5F3ED !important;
+  background-image: none !important;
+  background: #F5F3ED !important;
+}
+
+/* Sidebar in Simple theme */
+html.theme-simple .sidebar-bg,
+body.theme-simple .sidebar-bg,
+.theme-simple .sidebar-bg {
+  background-color: #FAF9F6 !important;
+  background-image: none !important;
+  background: #FAF9F6 !important;
+  border-right: 1px solid #E8E5DF !important;
+  box-shadow: none !important;
+}
+
+html.theme-simple .sidebar-bg::before,
+body.theme-simple .sidebar-bg::before,
+.theme-simple .sidebar-bg::before {
+  display: none !important;
+}
+
+/* Header in Simple theme */
+html.theme-simple .glass-header,
+body.theme-simple .glass-header,
+.theme-simple .glass-header {
+  background-color: #FAF9F6 !important;
+  background-image: none !important;
+  background: #FAF9F6 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-bottom: 1px solid #E8E5DF !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03) !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+  color: #111827 !important;
+}
+
+/* Solid Crisp White Cards in Simple theme */
+html.theme-simple .glass-card,
+body.theme-simple .glass-card,
+.theme-simple .glass-card,
+html.theme-simple .glass-card-static,
+body.theme-simple .glass-card-static,
+.theme-simple .glass-card-static,
+html.theme-simple .glass-card-95,
+body.theme-simple .glass-card-95,
+.theme-simple .glass-card-95,
+html.theme-simple .glass-card-transparent,
+body.theme-simple .glass-card-transparent,
+.theme-simple .glass-card-transparent,
+html.theme-simple .glass-board,
+body.theme-simple .glass-board,
+.theme-simple .glass-board,
+html.theme-simple .glass-panel-gray,
+body.theme-simple .glass-panel-gray,
+.theme-simple .glass-panel-gray {
+  background-color: #FFFFFF !important;
+  background-image: none !important;
+  background: #FFFFFF !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid #E8E5DF !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03), 0 2px 6px rgba(0, 0, 0, 0.015) !important;
+  border-radius: 16px !important;
+}
+
+html.theme-simple .glass-card-transparent:hover,
+body.theme-simple .glass-card-transparent:hover,
+.theme-simple .glass-card-transparent:hover {
+  background-color: #FFFFFF !important;
+  background: #FFFFFF !important;
+  border-color: #D6D2C9 !important;
+}
+
+/* Inputs in Simple theme */
+html.theme-simple .glass-input,
+body.theme-simple .glass-input,
+.theme-simple .glass-input {
+  background-color: #FFFFFF !important;
+  background: #FFFFFF !important;
+  border: 1px solid #E0DDD5 !important;
+  color: #111827 !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03) !important;
+}
+
+/* Table rows in Simple theme */
+html.theme-simple .glass-row,
+body.theme-simple .glass-row,
+.theme-simple .glass-row {
+  background-color: #FFFFFF !important;
+  background: #FFFFFF !important;
+  border-bottom: 1px solid #F0ECE4 !important;
+}
+
+/* Buttons in Simple theme */
+html.theme-simple .btn-gold,
+body.theme-simple .btn-gold,
+.theme-simple .btn-gold {
+  background-color: #DE5B49 !important;
+  background-image: none !important;
+  background: #DE5B49 !important;
+  color: #FFFFFF !important;
+  border: 1px solid #DE5B49 !important;
+}
+
+html.theme-simple .btn-gold:hover,
+body.theme-simple .btn-gold:hover,
+.theme-simple .btn-gold:hover {
+  background-color: #C84A35 !important;
+  background: #C84A35 !important;
+}
+
+/* 3D Hanging Mango Pendulum Swing Animation */
+@keyframes mangoPendulum {
+  0% {
+    transform: rotate(-9deg);
+  }
+  100% {
+    transform: rotate(9deg);
+  }
+}
+
+.animate-mango-swing {
+  transform-origin: 50% 0%;
+  animation: mangoPendulum 1.3s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.animate-mango-swing:hover {
+  animation-duration: 0.8s;
+}
+
+/* ========================================================
+   THEME: LUXURY (Executive Modern Office + 70% Transparent Glass)
+   Absolute cascade precedence - crisp solid black text
+   ======================================================== */
+html.theme-luxury,
+html.theme-luxury body,
+body.theme-luxury,
+.theme-luxury {
+  color: #000000 !important;
+}
+
+/* 70% Transparent Frosted Glass for Cards in Luxury */
+html.theme-luxury .glass-card,
+body.theme-luxury .glass-card,
+.theme-luxury .glass-card,
+html.theme-luxury .glass-card-static,
+body.theme-luxury .glass-card-static,
+.theme-luxury .glass-card-static,
+html.theme-luxury .glass-card-95,
+body.theme-luxury .glass-card-95,
+.theme-luxury .glass-card-95,
+html.theme-luxury .glass-card-transparent,
+body.theme-luxury .glass-card-transparent,
+.theme-luxury .glass-card-transparent,
+html.theme-luxury .glass-board,
+body.theme-luxury .glass-board,
+.theme-luxury .glass-board,
+html.theme-luxury .glass-panel-gray,
+body.theme-luxury .glass-panel-gray,
+.theme-luxury .glass-panel-gray {
+  background: rgba(255, 255, 255, 0.30) !important;
+  backdrop-filter: blur(20px) !important;
+  -webkit-backdrop-filter: blur(20px) !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.60) !important;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08), inset 0 1px 1px rgba(255, 255, 255, 0.6) !important;
+  border-radius: 20px !important;
+  color: #000000 !important;
+}
+
+/* Sidebar in Luxury - 70% Transparent */
+html.theme-luxury .sidebar-bg,
+body.theme-luxury .sidebar-bg,
+.theme-luxury .sidebar-bg {
+  background: rgba(255, 255, 255, 0.30) !important;
+  backdrop-filter: blur(24px) !important;
+  -webkit-backdrop-filter: blur(24px) !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.60) !important;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.08), inset 0 1px 1px rgba(255, 255, 255, 0.7) !important;
+}
+
+/* Header in Luxury - 70% Transparent */
+html.theme-luxury .glass-header,
+body.theme-luxury .glass-header,
+.theme-luxury .glass-header {
+  background: rgba(255, 255, 255, 0.30) !important;
+  backdrop-filter: blur(20px) !important;
+  -webkit-backdrop-filter: blur(20px) !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.60) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08) !important;
+  border-radius: 20px !important;
+  color: #000000 !important;
+}
+
+/* Inputs in Luxury - 70% Transparent */
+html.theme-luxury .glass-input,
+body.theme-luxury .glass-input,
+.theme-luxury .glass-input {
+  background: rgba(255, 255, 255, 0.30) !important;
+  backdrop-filter: blur(12px) !important;
+  -webkit-backdrop-filter: blur(12px) !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.60) !important;
+  color: #000000 !important;
+  -webkit-text-fill-color: #000000 !important;
+}
+
+/* Solid Deep Black Text for Headings, Labels, Paragraphs, and Spans in Luxury */
+.theme-luxury h1,
+.theme-luxury h2,
+.theme-luxury h3,
+.theme-luxury h4,
+.theme-luxury h5,
+.theme-luxury h6,
+.theme-luxury label,
+.theme-luxury .text-muted-foreground,
+.theme-luxury .text-gray-400,
+.theme-luxury .text-gray-500,
+.theme-luxury .text-gray-600,
+.theme-luxury .text-gray-700,
+.theme-luxury .text-gray-800,
+.theme-luxury .text-gray-900,
+.theme-luxury .text-slate-400,
+.theme-luxury .text-slate-500,
+.theme-luxury .text-slate-600,
+.theme-luxury .text-slate-700,
+.theme-luxury .text-slate-800,
+.theme-luxury .text-slate-900,
+.theme-luxury .text-\[\#737373\],
+.theme-luxury .text-\[\#2A2B2E\],
+.theme-luxury .text-\[\#4A4A68\] {
+  color: #000000 !important;
+}
+
+/* Disabled and Enabled Input / Textarea text in Luxury */
+.theme-luxury input,
+.theme-luxury textarea,
+.theme-luxury select,
+.theme-luxury input:disabled,
+.theme-luxury textarea:disabled,
+.theme-luxury select:disabled {
+  color: #000000 !important;
+  -webkit-text-fill-color: #000000 !important;
+  opacity: 1 !important;
+}
+
+.theme-luxury input::placeholder,
+.theme-luxury textarea::placeholder {
+  color: #4B5563 !important;
+  -webkit-text-fill-color: #4B5563 !important;
+}
+
+/* Table headers and cells in Luxury */
+.theme-luxury thead th,
+.theme-luxury tbody td {
+  color: #000000 !important;
+}
+
+/* Sidebar items in Luxury */
+.theme-luxury .sidebar-btn {
+  color: #000000 !important;
+  font-weight: 700 !important;
+}
+
+.theme-luxury .sidebar-btn svg {
+  color: #000000 !important;
+}
+
+.theme-luxury .sidebar-btn span {
+  color: #000000 !important;
+  font-weight: 700 !important;
+}

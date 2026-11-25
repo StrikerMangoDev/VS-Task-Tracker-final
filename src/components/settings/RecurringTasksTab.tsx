@@ -1,0 +1,778 @@
+'use client';
+
+import React, { useState, useEffect, useMemo } from 'react';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { format, addDays } from 'date-fns';
+import { 
+  Repeat, 
+  Search, 
+  Trash2, 
+  Pencil, 
+  Calendar, 
+  Clock, 
+  Target, 
+  Building2, 
+  CheckCircle2, 
+  XCircle,
+  RefreshCw,
+  Info
+} from 'lucide-react';
+
+interface RecurringTask {
+  id: string;
+  title: string;
+  taskType: string;
+  taskName: string;
+  assignBy: string;
+  target: number;
+  frequency: 'DAILY' | 'WEEKLY' | 'MONTHLY' | string;
+  weekDays?: string[];
+  monthStartDay?: number;
+  monthEndDay?: number;
+  priority: string;
+  status: string;
+  startDate: string;
+  dueDate: string | null;
+  createdAt: string;
+  isStopped: boolean;
+  stoppedFrom: string | null;
+  assignedTo?: {
+    id: string;
+    name: string;
+    email: string;
+    avatarUrl?: string;
+  };
+  createdBy?: {
+    id: string;
+    name: string;
+    email: string;
+  };
+  department?: {
+    id: string;
+    name: string;
+  };
+  description?: string;
+}
+
+interface RecurringTasksTabProps {
+  currentUser: any;
+  departments: any[];
+  users: any[];
+  hasGlobalAccess: boolean;
+}
+
+export default function RecurringTasksTab({ currentUser, departments = [], users = [], hasGlobalAccess }: RecurringTasksTabProps) {
+  const [tasks, setTasks] = useState<RecurringTask[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [frequencyFilter, setFrequencyFilter] = useState<'ALL' | 'DAILY' | 'WEEKLY' | 'MONTHLY'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'STOPPED'>('ALL');
+  const [selectedDeptId, setSelectedDeptId] = useState<string>('ALL');
+
+  // Edit Modal State
+  const [editingTask, setEditingTask] = useState<RecurringTask | null>(null);
+  const [editForm, setEditForm] = useState({
+    title: '',
+    taskName: '',
+    target: 0,
+    priority: 'HIGH',
+    assignedToId: '',
+    notes: ''
+  });
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  // Delete / Stop Modal State
+  const [stoppingTask, setStoppingTask] = useState<RecurringTask | null>(null);
+  const [stopMode, setStopMode] = useState<'today' | 'tomorrow' | 'custom' | 'all'>('tomorrow');
+  const [customStopDate, setCustomStopDate] = useState<string>(format(addDays(new Date(), 2), 'yyyy-MM-dd'));
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const todayStr = format(new Date(), 'yyyy-MM-dd');
+  const tomorrowStr = format(addDays(new Date(), 1), 'yyyy-MM-dd');
+
+  const fetchRecurringTasks = async () => {
+    setLoading(true);
+    try {
+      const url = selectedDeptId && selectedDeptId !== 'ALL'
+        ? `/api/tasks/recurring?departmentId=${selectedDeptId}`
+        : '/api/tasks/recurring';
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('Failed to fetch recurring tasks');
+      const data = await res.json();
+      setTasks(data.tasks || []);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchRecurringTasks();
+  }, [selectedDeptId]);
+
+  // Filtered Tasks
+  const filteredTasks = useMemo(() => {
+    return tasks.filter((t) => {
+      // Frequency Filter
+      if (frequencyFilter !== 'ALL' && t.frequency !== frequencyFilter) {
+        return false;
+      }
+      // Status Filter
+      if (statusFilter === 'ACTIVE' && t.isStopped) {
+        return false;
+      }
+      if (statusFilter === 'STOPPED' && !t.isStopped) {
+        return false;
+      }
+      // Search
+      if (searchTerm.trim()) {
+        const q = searchTerm.toLowerCase();
+        const matchTitle = t.title.toLowerCase().includes(q);
+        const matchName = (t.taskName || '').toLowerCase().includes(q);
+        const matchType = (t.taskType || '').toLowerCase().includes(q);
+        const matchAssignee = (t.assignedTo?.name || '').toLowerCase().includes(q);
+        const matchDept = (t.department?.name || '').toLowerCase().includes(q);
+        if (!matchTitle && !matchName && !matchType && !matchAssignee && !matchDept) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [tasks, frequencyFilter, statusFilter, searchTerm]);
+
+  // Open Edit Modal
+  const handleOpenEdit = (task: RecurringTask) => {
+    setEditingTask(task);
+    setEditForm({
+      title: task.title,
+      taskName: task.taskName,
+      target: task.target || 0,
+      priority: task.priority || 'HIGH',
+      assignedToId: task.assignedTo?.id || '',
+      notes: ''
+    });
+  };
+
+  // Submit Edit
+  const handleSaveEdit = async () => {
+    if (!editingTask) return;
+    setIsSavingEdit(true);
+    try {
+      // Update target in description
+      let updatedDesc = editingTask.description || '';
+      if (editForm.target !== undefined) {
+        if (/TARGET:\d+/.test(updatedDesc)) {
+          updatedDesc = updatedDesc.replace(/TARGET:\d+/, `TARGET:${editForm.target}`);
+        } else {
+          updatedDesc = `${updatedDesc} | TARGET:${editForm.target}`;
+        }
+      }
+
+      const body: any = {
+        title: editForm.title || editingTask.title,
+        priority: editForm.priority,
+        description: updatedDesc
+      };
+
+      if (editForm.assignedToId && editForm.assignedToId !== editingTask.assignedTo?.id) {
+        body.assignedToId = editForm.assignedToId;
+      }
+
+      const res = await fetch(`/api/tasks/${editingTask.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to update task');
+      }
+
+      setEditingTask(null);
+      await fetchRecurringTasks();
+    } catch (err: any) {
+      alert(err.message || 'Error updating task');
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  // Open Delete / Stop Modal
+  const handleOpenDelete = (task: RecurringTask) => {
+    setStoppingTask(task);
+    setStopMode('tomorrow');
+    setCustomStopDate(format(addDays(new Date(), 2), 'yyyy-MM-dd'));
+  };
+
+  // Submit Delete / Stop
+  const handleConfirmDelete = async () => {
+    if (!stoppingTask) return;
+    setIsDeleting(true);
+    try {
+      const res = await fetch(`/api/tasks/${stoppingTask.id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stopFrom: stopMode,
+          customDate: stopMode === 'custom' ? customStopDate : undefined
+        })
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to delete task');
+      }
+
+      setStoppingTask(null);
+      await fetchRecurringTasks();
+    } catch (err: any) {
+      alert(err.message || 'Error deleting task');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Top Header Card */}
+      <Card className="border border-white/60 bg-white/70 backdrop-blur-xl shadow-xs rounded-2xl overflow-hidden">
+        <CardHeader className="pb-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-amber-500/10 text-amber-700 border border-amber-500/20 shadow-2xs">
+                  <Repeat className="h-5 w-5" />
+                </div>
+                <div>
+                  <CardTitle className="text-xl font-bold text-gray-900 tracking-tight flex items-center gap-2">
+                    Recurring Tasks Management
+                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                      Daily • Weekly • Monthly
+                    </span>
+                  </CardTitle>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    View, edit, or safely stop recurring task assignments across your department.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={fetchRecurringTasks}
+                disabled={loading}
+                className="h-9 px-3 rounded-xl border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-xs font-semibold gap-1.5 shadow-2xs"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                Refresh
+              </Button>
+            </div>
+          </div>
+
+          {/* Filter Bar */}
+          <div className="mt-4 pt-4 border-t border-gray-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {/* Search */}
+            <div className="relative">
+              <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
+              <Input
+                placeholder="Search task or assignee..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="pl-9 h-9 text-xs rounded-xl border-gray-200 bg-white focus-visible:ring-amber-500/20"
+              />
+            </div>
+
+            {/* Frequency Filter */}
+            <Select value={frequencyFilter} onValueChange={(val: any) => setFrequencyFilter(val)}>
+              <SelectTrigger className="h-9 text-xs rounded-xl border-gray-200 bg-white">
+                <SelectValue placeholder="All Frequencies" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">All Frequencies</SelectItem>
+                <SelectItem value="DAILY">Daily Tasks</SelectItem>
+                <SelectItem value="WEEKLY">Weekly Tasks</SelectItem>
+                <SelectItem value="MONTHLY">Monthly Tasks</SelectItem>
+              </SelectContent>
+            </Select>
+
+            {/* Status Filter */}
+            <Select value={statusFilter} onValueChange={(val: any) => setStatusFilter(val)}>
+              <SelectTrigger className="h-9 text-xs rounded-xl border-gray-200 bg-white">
+                <SelectValue placeholder="All Status" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">All Status</SelectItem>
+                <SelectItem value="ACTIVE">Active Recurrence</SelectItem>
+                <SelectItem value="STOPPED">Stopped Recurrence</SelectItem>
+              </SelectContent>
+            </Select>
+
+            {/* Department Filter (for Global/Admin) */}
+            {hasGlobalAccess && (
+              <Select value={selectedDeptId} onValueChange={(val) => setSelectedDeptId(val || 'ALL')}>
+                <SelectTrigger className="h-9 text-xs rounded-xl border-gray-200 bg-white">
+                  <SelectValue placeholder="All Departments" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">All Departments</SelectItem>
+                  {departments.map((d) => (
+                    <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </div>
+        </CardHeader>
+
+        {/* Content Table */}
+        <CardContent className="p-0">
+          {loading ? (
+            <div className="py-16 text-center text-sm text-gray-500 flex flex-col items-center justify-center gap-2">
+              <RefreshCw className="h-6 w-6 animate-spin text-amber-600" />
+              <span>Loading recurring tasks...</span>
+            </div>
+          ) : filteredTasks.length === 0 ? (
+            <div className="py-16 text-center text-sm text-gray-500 flex flex-col items-center justify-center gap-2">
+              <Repeat className="h-10 w-10 text-gray-300 stroke-1" />
+              <span className="font-semibold text-gray-700">No recurring tasks found</span>
+              <span className="text-xs text-gray-400 max-w-sm">
+                No active or stopped daily, weekly, or monthly tasks match the current search filters.
+              </span>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-gray-50/75 border-y border-gray-100 text-gray-500 font-semibold uppercase tracking-wider text-[10px]">
+                  <tr>
+                    <th className="py-3 px-4">Task Details</th>
+                    <th className="py-3 px-4">Frequency</th>
+                    <th className="py-3 px-4">Assigned To</th>
+                    <th className="py-3 px-4">Target</th>
+                    <th className="py-3 px-4">Department</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 bg-white/40">
+                  {filteredTasks.map((task) => {
+                    const isDaily = task.frequency === 'DAILY';
+                    const isWeekly = task.frequency === 'WEEKLY';
+                    const isMonthly = task.frequency === 'MONTHLY';
+
+                    return (
+                      <tr key={task.id} className="hover:bg-amber-50/30 transition-colors">
+                        {/* Task Details */}
+                        <td className="py-3.5 px-4">
+                          <div className="flex flex-col">
+                            <span className="font-bold text-gray-900 text-sm">
+                              {task.taskName || task.title}
+                            </span>
+                            <div className="flex items-center gap-2 mt-0.5 text-gray-500 text-[11px]">
+                              <span className="font-medium text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200/60">
+                                {task.taskType}
+                              </span>
+                              <span>•</span>
+                              <span>By: {task.assignBy}</span>
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* Frequency Badge */}
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          {isDaily && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              <Repeat className="h-3 w-3" /> Daily
+                            </span>
+                          )}
+                          {isWeekly && (
+                            <div className="flex flex-col gap-0.5">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 w-fit">
+                                <Calendar className="h-3 w-3" /> Weekly
+                              </span>
+                              {task.weekDays && task.weekDays.length > 0 && (
+                                <span className="text-[10px] text-gray-400 font-medium">
+                                  {task.weekDays.join(', ')}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {isMonthly && (
+                            <div className="flex flex-col gap-0.5">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200 w-fit">
+                                <Clock className="h-3 w-3" /> Monthly
+                              </span>
+                              <span className="text-[10px] text-gray-400 font-medium">
+                                Day {task.monthStartDay}{task.monthEndDay && task.monthEndDay !== task.monthStartDay ? ` - ${task.monthEndDay}` : ''}
+                              </span>
+                            </div>
+                          )}
+                        </td>
+
+                        {/* Assigned To */}
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            <div className="w-6 h-6 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold flex items-center justify-center shrink-0 border border-amber-200">
+                              {task.assignedTo?.name ? task.assignedTo.name.slice(0, 2).toUpperCase() : 'U'}
+                            </div>
+                            <div>
+                              <span className="font-semibold text-gray-900 block">
+                                {task.assignedTo?.name || 'Unassigned'}
+                              </span>
+                              <span className="text-[10px] text-gray-400 block truncate max-w-[140px]">
+                                {task.assignedTo?.email || ''}
+                              </span>
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* Target */}
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          {task.target > 0 ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-bold bg-blue-50 text-blue-700 text-xs border border-blue-200">
+                              <Target className="h-3 w-3" /> {task.target}
+                            </span>
+                          ) : (
+                            <span className="text-gray-400 text-xs">—</span>
+                          )}
+                        </td>
+
+                        {/* Department */}
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-gray-100 text-gray-700 font-medium text-[11px]">
+                            <Building2 className="h-3 w-3 text-gray-400" />
+                            {task.department?.name || 'General'}
+                          </span>
+                        </td>
+
+                        {/* Status */}
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          {task.isStopped ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200" title={`Stopped recurrence from ${task.stoppedFrom || 'past'}`}>
+                              <XCircle className="h-3 w-3" /> Stopped {task.stoppedFrom ? `(${task.stoppedFrom})` : ''}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              <CheckCircle2 className="h-3 w-3" /> Active
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Actions */}
+                        <td className="py-3.5 px-4 whitespace-nowrap text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleOpenEdit(task)}
+                              className="h-8 w-8 p-0 rounded-lg border-gray-200 text-gray-600 hover:text-amber-700 hover:bg-amber-50"
+                              title="Edit Recurring Task"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleOpenDelete(task)}
+                              className="h-8 w-8 p-0 rounded-lg border-rose-200 text-rose-600 hover:text-white hover:bg-rose-600 transition-colors"
+                              title="Delete / Stop Recurring Task"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* 1. Edit Recurring Task Modal */}
+      {editingTask && (
+        <Dialog open={!!editingTask} onOpenChange={(open) => { if (!open && !isSavingEdit) setEditingTask(null); }}>
+          <DialogContent className="max-w-md w-[95vw] p-6 rounded-3xl bg-white shadow-2xl border border-gray-100 text-gray-800">
+            <DialogHeader className="space-y-1">
+              <DialogTitle className="text-xl font-bold text-gray-900 flex items-center gap-2">
+                <Pencil className="h-5 w-5 text-amber-600" />
+                Edit Recurring Task
+              </DialogTitle>
+              <p className="text-xs text-gray-500">
+                Update details for this recurring {editingTask.frequency.toLowerCase()} task template.
+              </p>
+            </DialogHeader>
+
+            <div className="space-y-4 my-4 text-xs">
+              {/* Task Title */}
+              <div className="space-y-1.5">
+                <Label htmlFor="task-title" className="text-gray-700 font-semibold">Task Title / Name</Label>
+                <Input
+                  id="task-title"
+                  value={editForm.title}
+                  onChange={(e) => setEditForm(prev => ({ ...prev, title: e.target.value }))}
+                  className="h-9 text-xs rounded-xl border-gray-200"
+                />
+              </div>
+
+              {/* Target & Priority */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="task-target" className="text-gray-700 font-semibold">Daily/Periodic Target</Label>
+                  <Input
+                    id="task-target"
+                    type="number"
+                    min="0"
+                    value={editForm.target}
+                    onChange={(e) => setEditForm(prev => ({ ...prev, target: parseInt(e.target.value, 10) || 0 }))}
+                    className="h-9 text-xs rounded-xl border-gray-200"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="task-priority" className="text-gray-700 font-semibold">Priority</Label>
+                  <Select 
+                    value={editForm.priority} 
+                    onValueChange={(val) => setEditForm(prev => ({ ...prev, priority: val || 'HIGH' }))}
+                  >
+                    <SelectTrigger id="task-priority" className="h-9 text-xs rounded-xl border-gray-200">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="LOW">Low</SelectItem>
+                      <SelectItem value="MEDIUM">Medium</SelectItem>
+                      <SelectItem value="HIGH">High</SelectItem>
+                      <SelectItem value="URGENT">Urgent</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {/* Assignee */}
+              <div className="space-y-1.5">
+                <Label htmlFor="task-assignee" className="text-gray-700 font-semibold">Assigned Member</Label>
+                <Select
+                  value={editForm.assignedToId}
+                  onValueChange={(val) => setEditForm(prev => ({ ...prev, assignedToId: val || '' }))}
+                >
+                  <SelectTrigger id="task-assignee" className="h-9 text-xs rounded-xl border-gray-200">
+                    <SelectValue placeholder="Select team member" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-56">
+                    {users
+                      .filter((u: any) => !editingTask.department?.id || u.departmentId === editingTask.department?.id || hasGlobalAccess)
+                      .map((u: any) => (
+                        <SelectItem key={u.id} value={u.id}>
+                          {u.name} ({u.role?.name || 'Member'})
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="p-3 bg-amber-50/70 border border-amber-200/80 rounded-xl text-[11px] text-amber-800 flex items-start gap-2">
+                <Info className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+                <span>
+                  Edits apply to future task assignments. Completed past records will preserve their historic completion data.
+                </span>
+              </div>
+            </div>
+
+            <DialogFooter className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setEditingTask(null)}
+                disabled={isSavingEdit}
+                className="h-9 px-4 rounded-xl text-xs font-semibold"
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                onClick={handleSaveEdit}
+                disabled={isSavingEdit}
+                className="h-9 px-4 rounded-xl text-xs font-semibold bg-[#2A2B2E] hover:bg-black text-white"
+              >
+                {isSavingEdit ? 'Saving...' : 'Save Changes'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* 2. Delete / Stop Recurring Task Confirmation Dialog (IN ENGLISH AS REQUESTED) */}
+      {stoppingTask && (
+        <Dialog open={!!stoppingTask} onOpenChange={(open) => { if (!open && !isDeleting) setStoppingTask(null); }}>
+          <DialogContent className="max-w-lg w-[95vw] p-6 rounded-3xl bg-white shadow-2xl border border-gray-100 text-gray-800">
+            <DialogHeader className="space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600 shadow-2xs">
+                <Trash2 className="h-6 w-6" />
+              </div>
+              <div>
+                <DialogTitle className="text-xl font-bold text-gray-900">
+                  Delete Recurring Task
+                </DialogTitle>
+                <p className="text-xs text-gray-500 mt-1">
+                  Choose from which date you want to delete or stop this recurring task. Past performance history before this date will remain safely preserved in reports and attendance.
+                </p>
+              </div>
+            </DialogHeader>
+
+            {/* Task Summary */}
+            <div className="my-3 p-3.5 rounded-2xl bg-gray-50 border border-gray-200 text-xs space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-gray-900 text-sm">{stoppingTask.taskName || stoppingTask.title}</span>
+                <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold border border-amber-200">
+                  {stoppingTask.frequency}
+                </span>
+              </div>
+              <div className="flex items-center gap-4 text-gray-500 text-[11px]">
+                <span>Assigned to: <strong className="text-gray-700">{stoppingTask.assignedTo?.name || 'Unassigned'}</strong></span>
+                <span>•</span>
+                <span>Type: <strong className="text-gray-700">{stoppingTask.taskType}</strong></span>
+              </div>
+            </div>
+
+            {/* Date Options */}
+            <div className="space-y-2.5 my-4">
+              <span className="text-xs font-bold uppercase tracking-wider text-gray-700 block mb-1">
+                Select Effective Date for Deletion / Stop:
+              </span>
+
+              {/* Option 1: Stop from Today */}
+              <label 
+                className={`flex items-start gap-3 p-3 rounded-2xl border cursor-pointer transition-all ${
+                  stopMode === 'today'
+                    ? 'border-rose-500 bg-rose-50/40 shadow-xs'
+                    : 'border-gray-200 hover:border-gray-300 bg-white'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="stopMode"
+                  value="today"
+                  checked={stopMode === 'today'}
+                  onChange={() => setStopMode('today')}
+                  className="mt-1 text-rose-600 focus:ring-rose-500"
+                />
+                <div>
+                  <span className="font-bold text-gray-900 text-xs block">
+                    Delete from Today ({format(new Date(), 'dd MMM yyyy')})
+                  </span>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    The task will stop immediately starting today. Past days (before today) will remain safely preserved in attendance and reports.
+                  </p>
+                </div>
+              </label>
+
+              {/* Option 2: Stop from Tomorrow */}
+              <label 
+                className={`flex items-start gap-3 p-3 rounded-2xl border cursor-pointer transition-all ${
+                  stopMode === 'tomorrow'
+                    ? 'border-rose-500 bg-rose-50/40 shadow-xs'
+                    : 'border-gray-200 hover:border-gray-300 bg-white'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="stopMode"
+                  value="tomorrow"
+                  checked={stopMode === 'tomorrow'}
+                  onChange={() => setStopMode('tomorrow')}
+                  className="mt-1 text-rose-600 focus:ring-rose-500"
+                />
+                <div>
+                  <span className="font-bold text-gray-900 text-xs block">
+                    Delete from Tomorrow ({format(addDays(new Date(), 1), 'dd MMM yyyy')})
+                  </span>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Today&apos;s task remains active. The recurrence will stop starting tomorrow morning.
+                  </p>
+                </div>
+              </label>
+
+              {/* Option 3: Stop from Custom Date */}
+              <label 
+                className={`flex items-start gap-3 p-3 rounded-2xl border cursor-pointer transition-all ${
+                  stopMode === 'custom'
+                    ? 'border-rose-500 bg-rose-50/40 shadow-xs'
+                    : 'border-gray-200 hover:border-gray-300 bg-white'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="stopMode"
+                  value="custom"
+                  checked={stopMode === 'custom'}
+                  onChange={() => setStopMode('custom')}
+                  className="mt-1 text-rose-600 focus:ring-rose-500"
+                />
+                <div className="flex-1">
+                  <span className="font-bold text-gray-900 text-xs block">
+                    Delete from Custom Date
+                  </span>
+                  <p className="text-[11px] text-gray-500 mt-0.5 mb-2">
+                    Active until this date; stops repeating from the selected date onwards.
+                  </p>
+
+                  {stopMode === 'custom' && (
+                    <Input
+                      type="date"
+                      min={todayStr}
+                      value={customStopDate}
+                      onChange={(e) => setCustomStopDate(e.target.value)}
+                      className="h-8 text-xs rounded-xl border-gray-300 bg-white w-full max-w-[200px]"
+                    />
+                  )}
+                </div>
+              </label>
+            </div>
+
+            {/* Permanent Delete Option Accordion / Check */}
+            <div className="pt-2 border-t border-gray-100">
+              <label className="flex items-center gap-2 cursor-pointer text-gray-500 hover:text-gray-700 text-[11px]">
+                <input
+                  type="checkbox"
+                  checked={stopMode === 'all'}
+                  onChange={(e) => setStopMode(e.target.checked ? 'all' : 'tomorrow')}
+                  className="rounded text-red-600"
+                />
+                <span>Permanently delete entire task template and all past records (not recommended)</span>
+              </label>
+            </div>
+
+            <DialogFooter className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setStoppingTask(null)}
+                disabled={isDeleting}
+                className="h-9 px-4 rounded-xl text-xs font-semibold text-gray-700"
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                onClick={handleConfirmDelete}
+                disabled={isDeleting}
+                className="h-9 px-5 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white shadow-xs"
+              >
+                {isDeleting ? 'Processing...' : stopMode === 'all' ? 'Delete Permanently' : 'Confirm Deletion'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </div>
+  );
+}

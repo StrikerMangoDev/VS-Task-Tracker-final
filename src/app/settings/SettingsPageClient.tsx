@@ -1,0 +1,830 @@
+'use client';
+
+import { useState, useRef } from 'react';
+import { useRouter } from 'next/navigation';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { format } from 'date-fns';
+import { 
+  User as UserIcon, Lock, Camera, ChevronRight, Building, Users, CalendarDays, ShieldCheck, Settings, Upload, Trash2, Palette, Sparkles,
+  Eye, EyeOff, CheckCircle2, AlertCircle, Loader2
+} from 'lucide-react';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { changeMyPassword } from './actions';
+import DepartmentsClient from '../admin/departments/DepartmentsClient';
+import UsersClient from './UsersClient';
+import ChannelSettings from './ChannelSettings';
+import BrandSettings from './BrandSettings';
+import ForSettings from './ForSettings';
+import ThemeSettings from '@/components/settings/ThemeSettings';
+import TaskHistoryTab from '@/components/settings/TaskHistoryTab';
+import DailyQuotesSettings from '@/components/settings/DailyQuotesSettings';
+import RecurringTasksTab from '@/components/settings/RecurringTasksTab';
+import { useTheme } from '@/lib/theme';
+
+export default function SettingsPageClient({ user, modules, initialDepartments, availableManagers, initialUsers, roles, hasGlobalAccess }: any) {
+  const router = useRouter();
+  const { theme } = useTheme();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(user?.avatarUrl || null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState('Profile');
+
+  // Change Password Modal & Form State
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+  const [oldPassword, setOldPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showOldPassword, setShowOldPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [passwordLoading, setPasswordLoading] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError(null);
+    setPasswordSuccess(null);
+
+    if (!oldPassword.trim()) {
+      setPasswordError('Please enter your current password.');
+      return;
+    }
+    if (!newPassword.trim()) {
+      setPasswordError('Please enter your new password.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setPasswordError('New password must be at least 6 characters long.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('New password and confirm password do not match.');
+      return;
+    }
+    if (oldPassword === newPassword) {
+      setPasswordError('New password cannot be the same as your old password.');
+      return;
+    }
+
+    setPasswordLoading(true);
+    try {
+      const res = await changeMyPassword({
+        oldPassword,
+        newPassword,
+        confirmPassword,
+      });
+
+      if (!res.success) {
+        setPasswordError(res.error || 'Failed to change password');
+      } else {
+        setPasswordSuccess(res.message || 'Password changed successfully!');
+        setOldPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        setTimeout(() => {
+          setIsPasswordModalOpen(false);
+          setPasswordSuccess(null);
+        }, 1600);
+      }
+    } catch (err: any) {
+      setPasswordError(err.message || 'An unexpected error occurred.');
+    } finally {
+      setPasswordLoading(false);
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const originalFile = e.target.files?.[0];
+    if (!originalFile) return;
+
+    if (originalFile.size > 50 * 1024 * 1024) {
+      alert('File size exceeds 50MB limit.');
+      return;
+    }
+
+    setIsUploading(true);
+    try {
+      // Smart client-side resize and center crop to 500x500px
+      // Ensures high quality, ultra-fast upload (<100ms) and avoids Vercel's 4.5MB serverless payload limit
+      let uploadFile: File = originalFile;
+      if (originalFile.type.startsWith('image/')) {
+        try {
+          uploadFile = await new Promise<File>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = (event) => {
+              const img = new Image();
+              img.onload = () => {
+                try {
+                  const minDim = Math.min(img.width, img.height);
+                  const startX = (img.width - minDim) / 2;
+                  const startY = (img.height - minDim) / 2;
+                  const targetDim = Math.min(minDim, 500);
+
+                  const canvas = document.createElement('canvas');
+                  canvas.width = targetDim;
+                  canvas.height = targetDim;
+                  const ctx = canvas.getContext('2d');
+                  if (!ctx) {
+                    resolve(originalFile);
+                    return;
+                  }
+
+                  ctx.drawImage(img, startX, startY, minDim, minDim, 0, 0, targetDim, targetDim);
+
+                  canvas.toBlob(
+                    (blob) => {
+                      if (blob) {
+                        const file = new File([blob], originalFile.name.replace(/\.[^.]+$/, '.jpg'), {
+                          type: 'image/jpeg',
+                        });
+                        resolve(file);
+                      } else {
+                        resolve(originalFile);
+                      }
+                    },
+                    'image/jpeg',
+                    0.88
+                  );
+                } catch {
+                  resolve(originalFile);
+                }
+              };
+              img.onerror = () => resolve(originalFile);
+              img.src = event.target?.result as string;
+            };
+            reader.onerror = () => resolve(originalFile);
+            reader.readAsDataURL(originalFile);
+          });
+        } catch {
+          uploadFile = originalFile;
+        }
+      }
+
+      const formData = new FormData();
+      formData.append('file', uploadFile);
+
+      const res = await fetch('/api/user/avatar', {
+        method: 'POST',
+        body: formData,
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to upload avatar');
+
+      setAvatarUrl(data.avatarUrl);
+      setPopoverOpen(false);
+      router.refresh();
+    } catch (err: any) {
+      console.error(err);
+      alert(err.message || 'Error uploading image');
+    } finally {
+      setIsUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    setIsUploading(true);
+    try {
+      const res = await fetch('/api/user/avatar', {
+        method: 'DELETE',
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to remove avatar');
+
+      setAvatarUrl(null);
+      setPopoverOpen(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      router.refresh();
+    } catch (err: any) {
+      console.error(err);
+      alert(err.message || 'Error removing image');
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const userRoleName = (user?.role?.name || '').toUpperCase();
+  const userDeptName = (user?.department?.name || '').toLowerCase();
+
+  const isSuperAdminOrGlobal = ['SUPER_ADMIN', 'ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'].includes(userRoleName);
+  const isSocialMediaManager = (userRoleName === 'DEPARTMENT_MANAGER' || userRoleName === 'MANAGER') && userDeptName.includes('social');
+  const isSEODepartment = userDeptName.includes('seo');
+  const canAccessSocialMediaTabs = isSuperAdminOrGlobal || isSocialMediaManager;
+
+  const isManagerOrAdmin = ['DEPARTMENT_MANAGER', 'MANAGER', 'TL', 'ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'DATA_ANALYST'].includes(userRoleName);
+
+  const baseTabs = ['Profile', 'Theme', 'Department View', 'Users'];
+  if (isManagerOrAdmin) {
+    baseTabs.push('Tasks');
+  }
+  baseTabs.push('History');
+  const socialMediaTabs = ['Social Channel', 'Ad Creative', 'Brand', 'Podcast'];
+
+  const availableTabs = [...baseTabs];
+  if (isSuperAdminOrGlobal) {
+    availableTabs.push('Daily Quotes');
+  }
+  if (isSEODepartment) {
+    availableTabs.push('For');
+  } else if (canAccessSocialMediaTabs) {
+    availableTabs.push(...socialMediaTabs);
+  }
+
+  return (
+    <div className="space-y-6 max-w-[1400px] mx-auto pb-12">
+      {/* Header */}
+      <div>
+        <div className="flex items-center text-sm mb-2 text-black font-semibold">
+          <span className="text-[#A47148] font-bold">Home</span>
+          <span className="mx-2 text-black">&gt;</span>
+          <span className="text-black font-bold">Settings</span>
+        </div>
+        <h2 className="text-2xl font-black tracking-tight text-black">Settings</h2>
+        <p className="text-black font-bold text-sm">Manage your profile, notification preferences and department view settings.</p>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex bg-white/40 backdrop-blur-xl border border-white/60 rounded-xl p-1.5 w-fit mb-6 overflow-x-auto shadow-sm">
+        {availableTabs.map(tab => (
+          <button 
+            key={tab}
+            onClick={() => setActiveTab(tab)}
+            className={`px-5 py-2 text-sm rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === tab 
+                ? 'bg-white text-black shadow-md font-black' 
+                : 'text-black hover:text-black font-bold hover:bg-white/60'
+            }`}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-12 gap-6">
+        {/* Profile Tab Content */}
+        {activeTab === 'Profile' && (
+          <>
+            {/* Left Column (8/12) */}
+            <div className="col-span-12 lg:col-span-8 space-y-6">
+              
+              {/* Profile Information */}
+          <Card className="glass-card-static border-0 rounded-2xl overflow-hidden">
+            <CardHeader className="border-b border-white/20 bg-transparent pb-4">
+              <CardTitle className="text-lg flex items-center gap-2 text-black font-extrabold">
+                <UserIcon className="h-5 w-5 text-[#A47148]" /> Profile Information
+              </CardTitle>
+              <p className="text-xs text-black font-bold">Update your personal information and profile details.</p>
+            </CardHeader>
+            <CardContent className="p-6">
+              <div className="flex flex-col md:flex-row gap-8">
+                {/* Avatar Section */}
+                <div className="flex flex-col items-center gap-3">
+                  <input 
+                    type="file" 
+                    ref={fileInputRef} 
+                    onChange={handleFileUpload} 
+                    accept="image/jpeg,image/png,image/webp,image/gif" 
+                    className="hidden" 
+                  />
+
+                  <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
+                    <PopoverTrigger 
+                      render={
+                        <button type="button" className="relative group cursor-pointer w-32 h-32 rounded-full glass-card border-4 border-white shadow-md flex items-center justify-center overflow-hidden transition-all hover:shadow-lg">
+                          {avatarUrl ? (
+                            <img src={avatarUrl} alt={user?.name || 'Avatar'} className="w-full h-full object-cover" />
+                          ) : (
+                            <span className="text-4xl text-black font-black">{user?.name?.substring(0,2).toUpperCase()}</span>
+                          )}
+                          {isUploading && (
+                            <div className="absolute inset-0 bg-black/40 flex items-center justify-center backdrop-blur-xs">
+                              <span className="text-white text-xs font-semibold animate-pulse">Uploading...</span>
+                            </div>
+                          )}
+                          <div className="absolute bottom-2 right-2 bg-white rounded-full p-2 shadow-md border hover:bg-gray-100 transition-transform group-hover:scale-110">
+                            <Camera className="h-4 w-4 text-black" />
+                          </div>
+                        </button>
+                      }
+                    />
+                    <PopoverContent className="w-52 p-2 bg-white/95 backdrop-blur-md shadow-xl border rounded-xl" align="center">
+                      <div className="space-y-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPopoverOpen(false);
+                            fileInputRef.current?.click();
+                          }}
+                          disabled={isUploading}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-black font-bold hover:bg-amber-50 hover:text-[#A47148] rounded-lg transition-colors text-left cursor-pointer"
+                        >
+                          <Upload className="h-4 w-4 text-[#A47148]" />
+                          <span>Add New Picture</span>
+                        </button>
+
+                        {avatarUrl && (
+                          <button
+                            type="button"
+                            onClick={handleRemoveAvatar}
+                            disabled={isUploading}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-red-600 hover:bg-red-50 rounded-lg transition-colors font-bold text-left cursor-pointer"
+                          >
+                            <Trash2 className="h-4 w-4 text-red-500" />
+                            <span>Remove Picture</span>
+                          </button>
+                        )}
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+
+                  <div className="flex items-center gap-2 mt-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isUploading}
+                      className="h-8 text-xs bg-white/60 border-black/20 text-black font-bold hover:bg-white hover:text-black cursor-pointer"
+                    >
+                      <Upload className="h-3.5 w-3.5 mr-1 text-[#A47148]" />
+                      {avatarUrl ? 'Change Pic' : 'Add Pic'}
+                    </Button>
+                    {avatarUrl && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleRemoveAvatar}
+                        disabled={isUploading}
+                        className="h-8 text-xs text-red-600 font-bold hover:text-red-700 hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 mr-1" />
+                        Remove
+                      </Button>
+                    )}
+                  </div>
+
+                  <div className="text-center">
+                    <p className="text-[10px] text-black font-semibold">Recommended: 400 x 400 px</p>
+                    <p className="text-[10px] text-black font-semibold">(JPG, PNG - Max 50MB)</p>
+                  </div>
+                </div>
+
+                {/* Form Fields */}
+                <div className="flex-1 grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label className="text-xs font-bold text-black">Full Name <span className="text-red-500">*</span></Label>
+                    <Input defaultValue={user?.name} className="h-9 glass-input text-black font-bold focus-visible:ring-[#D4AF37]" />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-xs font-bold text-black">Email <span className="text-red-500">*</span></Label>
+                    <Input defaultValue={user?.email} className="h-9 glass-input text-black font-bold focus-visible:ring-[#D4AF37] disabled:opacity-100 disabled:text-black disabled:bg-white/40" disabled />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-xs font-bold text-black">Phone Number</Label>
+                    <Input defaultValue="+91 98765 43211" className="h-9 glass-input text-black font-bold focus-visible:ring-[#D4AF37]" />
+                  </div>
+                  <div className="col-span-2 grid grid-cols-3 gap-4">
+                    <div className="space-y-2">
+                      <Label className="text-xs font-bold text-black">Department</Label>
+                      <Input defaultValue={user?.department?.name || 'N/A'} className="h-9 glass-input text-black font-bold disabled:opacity-100 disabled:text-black disabled:bg-white/40" disabled />
+                    </div>
+                    <div className="space-y-2">
+                      <Label className="text-xs font-bold text-black">Role</Label>
+                      <Input defaultValue={user?.role?.name?.replace('_', ' ')} className="h-9 glass-input text-black font-bold disabled:opacity-100 disabled:text-black disabled:bg-white/40" disabled />
+                    </div>
+                    <div className="space-y-2">
+                      <Label className="text-xs font-bold text-black">Reporting To</Label>
+                      <Input defaultValue="CEO" className="h-9 glass-input text-black font-bold disabled:opacity-100 disabled:text-black disabled:bg-white/40" disabled />
+                    </div>
+                  </div>
+                  <div className="col-span-2 space-y-2">
+                    <Label className="text-xs font-bold text-black">Bio / About</Label>
+                    <Textarea 
+                      defaultValue={`${user?.department?.name || ''} Manager responsible for overall team reporting and performance.`} 
+                      className="resize-none glass-input text-black font-bold focus-visible:ring-[#D4AF37]" 
+                      rows={2} 
+                    />
+                  </div>
+                  <div className="col-span-2 flex items-center justify-between mt-2 pt-2 border-t border-black/10">
+                    <Button 
+                      type="button"
+                      variant="outline"
+                      onClick={() => setIsPasswordModalOpen(true)}
+                      className="bg-white/60 border-black/20 text-black font-bold hover:bg-white hover:text-[#A47148] cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Lock className="h-4 w-4 text-[#A47148]" />
+                      <span>Change Password</span>
+                    </Button>
+                    <Button className="bg-[#A47148] hover:bg-[#8B5E3C] text-white font-bold cursor-pointer">Save Changes</Button>
+                  </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Change Password */}
+        </div>
+
+            {/* Right Column (4/12) */}
+            <div className="col-span-12 lg:col-span-4 space-y-6">
+              
+              {/* Account Summary */}
+              <Card className="glass-card-static border-0 rounded-2xl overflow-hidden">
+                <CardHeader className="border-b border-white/20 bg-transparent pb-4">
+                  <CardTitle className="text-lg flex items-center gap-2 text-black font-extrabold">
+                    <UserIcon className="h-5 w-5 text-[#A47148]" /> Account Summary
+                  </CardTitle>
+                  <p className="text-xs text-black font-bold">Your role and department details.</p>
+                </CardHeader>
+                <CardContent className="p-0">
+                  <div className="divide-y divide-white/20">
+                    <div className="flex items-center justify-between p-4 hover:bg-white/40 transition-colors">
+                      <div className="flex items-center gap-3 text-black font-bold">
+                        <UserIcon className="h-4 w-4 text-[#A47148]" />
+                        <span className="text-sm font-bold text-black">Role</span>
+                      </div>
+                      <span className="text-sm font-black text-black">{user?.role?.name?.replace('_', ' ')}</span>
+                    </div>
+                    <div className="flex items-center justify-between p-4 hover:bg-white/40 transition-colors">
+                      <div className="flex items-center gap-3 text-black font-bold">
+                        <Building className="h-4 w-4 text-[#A47148]" />
+                        <span className="text-sm font-bold text-black">Department</span>
+                      </div>
+                      <span className="text-sm font-black text-black">{user?.department?.name || 'N/A'}</span>
+                    </div>
+                    <div className="flex items-center justify-between p-4 hover:bg-white/40 transition-colors">
+                      <div className="flex items-center gap-3 text-black font-bold">
+                        <Users className="h-4 w-4 text-[#A47148]" />
+                        <span className="text-sm font-bold text-black">Reporting To</span>
+                      </div>
+                      <span className="text-sm font-black text-black">CEO</span>
+                    </div>
+                    <div className="flex items-center justify-between p-4 hover:bg-white/40 transition-colors">
+                      <div className="flex items-center gap-3 text-black font-bold">
+                        <CalendarDays className="h-4 w-4 text-[#A47148]" />
+                        <span className="text-sm font-bold text-black">Member Since</span>
+                      </div>
+                      <span className="text-sm font-black text-black">{format(new Date(user?.createdAt || new Date()), 'dd MMM yyyy')}</span>
+                    </div>
+                    <div className="flex items-center justify-between p-4 hover:bg-white/40 transition-colors">
+                      <div className="flex items-center gap-3 text-black font-bold">
+                        <ShieldCheck className="h-4 w-4 text-green-600" />
+                        <span className="text-sm font-bold text-black">Account Status</span>
+                      </div>
+                      <span className="flex items-center text-sm font-black text-green-700">
+                        <span className="w-1.5 h-1.5 rounded-full bg-green-600 mr-1.5"></span> Active
+                      </span>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Quick Preferences */}
+              <Card className="glass-card-static border-0 rounded-2xl overflow-hidden">
+                <CardHeader className="border-b border-white/20 bg-transparent pb-4">
+                  <CardTitle className="text-lg flex items-center gap-2 text-black font-extrabold">
+                    <Settings className="h-5 w-5 text-[#A47148]" /> Quick Preferences
+                  </CardTitle>
+                  <p className="text-xs text-black font-bold">Quick access to important settings.</p>
+                </CardHeader>
+                <CardContent className="p-0">
+                  <div className="divide-y divide-white/20">
+                    <button onClick={() => setActiveTab('Theme')} className="w-full flex items-center justify-between p-4 hover:bg-white/40 transition-colors group cursor-pointer">
+                      <div className="flex items-center gap-3 text-black font-bold">
+                        <Palette className="h-5 w-5 text-[#A47148] group-hover:scale-110 transition-transform" />
+                        <span className="text-sm font-bold text-black">Theme Appearance</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-amber-100 text-black border border-amber-300 capitalize">
+                          {theme === 'luxury' ? 'Luxury' : theme === 'simple' ? 'Simple' : 'Glassy'}
+                        </span>
+                        <ChevronRight className="h-4 w-4 text-black group-hover:text-black transition-colors" />
+                      </div>
+                    </button>
+                    <button 
+                      onClick={() => setIsPasswordModalOpen(true)} 
+                      className="w-full flex items-center justify-between p-4 hover:bg-white/40 transition-colors group cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 text-black font-bold">
+                        <Lock className="h-5 w-5 text-[#A47148] group-hover:scale-110 transition-transform" />
+                        <span className="text-sm font-bold text-black">Change Password</span>
+                      </div>
+                      <ChevronRight className="h-4 w-4 text-black group-hover:text-black transition-colors" />
+                    </button>
+
+                    <button 
+                      onClick={() => setActiveTab('Department View')} 
+                      className="w-full flex items-center justify-between p-4 hover:bg-white/40 transition-colors group cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 text-black font-bold">
+                        <Users className="h-5 w-5 text-[#A47148] group-hover:scale-110 transition-transform" />
+                        <span className="text-sm font-bold text-black">Department View</span>
+                      </div>
+                      <ChevronRight className="h-4 w-4 text-black group-hover:text-black transition-colors" />
+                    </button>
+                    {isSuperAdminOrGlobal && (
+                      <button onClick={() => setActiveTab('Daily Quotes')} className="w-full flex items-center justify-between p-4 hover:bg-white/40 transition-colors group cursor-pointer">
+                        <div className="flex items-center gap-3 text-black font-bold">
+                          <Sparkles className="h-5 w-5 text-[#A47148] group-hover:scale-110 transition-transform" />
+                          <span className="text-sm font-bold text-black">Daily Check-In Quotes</span>
+                        </div>
+                        <ChevronRight className="h-4 w-4 text-black group-hover:text-black transition-colors" />
+                      </button>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+
+            </div>
+          </>
+        )}
+
+        {/* Theme Tab Content */}
+        {activeTab === 'Theme' && (
+          <div className="col-span-12">
+            <ThemeSettings />
+          </div>
+        )}
+
+        {/* Department View Tab Content (replaces old Departments tab) */}
+        {activeTab === 'Department View' && (
+          <div className="col-span-12">
+            <div className="glass-card-static rounded-2xl p-6">
+              <DepartmentsClient 
+                initialDepartments={initialDepartments} 
+                availableManagers={availableManagers} 
+                hasGlobalAccess={hasGlobalAccess}
+                currentUserDeptId={user?.departmentId}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Render Users Tab Content Below */}
+        {activeTab === 'Users' && (
+          <div className="col-span-12">
+            <div className="glass-card-static rounded-2xl p-6">
+              <UsersClient 
+                initialUsers={initialUsers} 
+                departments={initialDepartments} 
+                roles={roles} 
+                availableManagers={availableManagers || []}
+                currentUserRole={user?.role?.name} 
+                currentUserDeptId={user?.departmentId} 
+                currentUserId={user?.id} 
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Render Social Channel Tab Content Below */}
+        {activeTab === 'Social Channel' && (
+          <div className="col-span-12">
+            <ChannelSettings 
+              title="Social Channels" 
+              description="Manage your connected social media channels." 
+              moduleObj={modules.find((m: any) => m.name.toLowerCase().includes('social'))} 
+              departmentId={user?.departmentId} 
+            />
+          </div>
+        )}
+
+        {/* Render Ad Creative Tab Content Below */}
+        {activeTab === 'Ad Creative' && (
+          <div className="col-span-12">
+            <ChannelSettings 
+              title="Ad Creatives" 
+              description="Manage your ad creative channels and campaigns." 
+              moduleObj={modules.find((m: any) => m.name.toLowerCase().includes('creative'))} 
+              departmentId={user?.departmentId} 
+            />
+          </div>
+        )}
+
+        {/* Render Brand Tab Content Below */}
+        {activeTab === 'Brand' && (
+          <div className="col-span-12">
+            <BrandSettings 
+              moduleObj={modules.find((m: any) => m.name.toLowerCase().includes('brand'))} 
+              departmentId={user?.departmentId} 
+            />
+          </div>
+        )}
+
+        {/* Render Podcast Tab Content Below */}
+        {activeTab === 'Podcast' && (
+          <div className="col-span-12">
+            <ChannelSettings 
+              title="Podcast Task Types & Channels" 
+              description="Manage your podcast channels and production task categories." 
+              moduleObj={modules.find((m: any) => m.name.toLowerCase().includes('podcast'))} 
+              departmentId={user?.departmentId} 
+            />
+          </div>
+        )}
+
+        {/* Render For Tab Content Below (SEO Department Only) */}
+        {activeTab === 'For' && (
+          <div className="col-span-12">
+            <ForSettings 
+              moduleObj={modules?.find((m: any) => m.name.toLowerCase().includes('seo')) || modules?.[0]} 
+              departmentId={user?.departmentId} 
+            />
+          </div>
+        )}
+
+        {/* Render Recurring Tasks Tab Content */}
+        {activeTab === 'Tasks' && (
+          <div className="col-span-12">
+            <RecurringTasksTab 
+              currentUser={user}
+              departments={initialDepartments}
+              users={initialUsers}
+              hasGlobalAccess={isSuperAdminOrGlobal}
+            />
+          </div>
+        )}
+
+        {/* Render Task History Tab Content */}
+        {activeTab === 'History' && (
+          <div className="col-span-12">
+            <TaskHistoryTab 
+              departments={initialDepartments} 
+              currentUser={user}
+              hasGlobalAccess={hasGlobalAccess}
+            />
+          </div>
+        )}
+
+        {/* Render Daily Quotes Tab Content */}
+        {activeTab === 'Daily Quotes' && (
+          <div className="col-span-12">
+            <DailyQuotesSettings 
+              currentUserName={user?.name} 
+            />
+          </div>
+        )}
+
+      </div>
+
+      {/* Change Password Modal Dialog */}
+      <Dialog open={isPasswordModalOpen} onOpenChange={(open) => {
+        setIsPasswordModalOpen(open);
+        if (!open) {
+          setPasswordError(null);
+          setPasswordSuccess(null);
+          setOldPassword('');
+          setNewPassword('');
+          setConfirmPassword('');
+          setShowOldPassword(false);
+          setShowNewPassword(false);
+          setShowConfirmPassword(false);
+        }
+      }}>
+        <DialogContent className="max-w-md w-[95vw] p-6 rounded-3xl !bg-white/95 backdrop-blur-2xl border-2 border-white/80 shadow-[0_20px_60px_rgba(0,0,0,0.18),0_0_24px_rgba(255,255,255,0.7)] text-black">
+          <DialogHeader className="pb-3 border-b border-black/10">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-amber-100 text-[#A47148] border border-amber-200 shadow-2xs">
+                <Lock className="h-5 w-5" />
+              </div>
+              <div>
+                <DialogTitle className="text-lg font-black text-black">Change Password</DialogTitle>
+                <p className="text-xs text-black/80 font-bold mt-0.5">
+                  Enter your old password, then choose and confirm your new password.
+                </p>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <form onSubmit={handleChangePassword} className="space-y-4 pt-3">
+            {passwordError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+                <span>{passwordError}</span>
+              </div>
+            )}
+
+            {passwordSuccess && (
+              <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-800 text-xs font-bold flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-green-600" />
+                <span>{passwordSuccess}</span>
+              </div>
+            )}
+
+            {/* 1. Old Password */}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold text-black flex items-center justify-between">
+                <span>Old Password <span className="text-red-500">*</span></span>
+              </Label>
+              <div className="relative">
+                <Input
+                  type={showOldPassword ? "text" : "password"}
+                  value={oldPassword}
+                  onChange={(e) => setOldPassword(e.target.value)}
+                  placeholder="Enter current password"
+                  className="h-10 pr-10 bg-white/90 border-black/20 text-black font-bold placeholder:text-gray-500 focus-visible:ring-[#D4AF37]"
+                  disabled={passwordLoading}
+                  autoComplete="current-password"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowOldPassword(!showOldPassword)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-600 hover:text-black cursor-pointer p-1"
+                  tabIndex={-1}
+                >
+                  {showOldPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            {/* 2. New Password */}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold text-black flex items-center justify-between">
+                <span>New Password <span className="text-red-500">*</span></span>
+                <span className="text-[10px] text-gray-600 font-semibold">(Min. 6 characters)</span>
+              </Label>
+              <div className="relative">
+                <Input
+                  type={showNewPassword ? "text" : "password"}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Enter new password"
+                  className="h-10 pr-10 bg-white/90 border-black/20 text-black font-bold placeholder:text-gray-500 focus-visible:ring-[#D4AF37]"
+                  disabled={passwordLoading}
+                  autoComplete="new-password"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPassword(!showNewPassword)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-600 hover:text-black cursor-pointer p-1"
+                  tabIndex={-1}
+                >
+                  {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            {/* 3. Confirm Password */}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold text-black">
+                Confirm New Password <span className="text-red-500">*</span>
+              </Label>
+              <div className="relative">
+                <Input
+                  type={showConfirmPassword ? "text" : "password"}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter new password"
+                  className="h-10 pr-10 bg-white/90 border-black/20 text-black font-bold placeholder:text-gray-500 focus-visible:ring-[#D4AF37]"
+                  disabled={passwordLoading}
+                  autoComplete="new-password"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-600 hover:text-black cursor-pointer p-1"
+                  tabIndex={-1}
+                >
+                  {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            <DialogFooter className="pt-3 border-t border-black/10 flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setIsPasswordModalOpen(false)}
+                disabled={passwordLoading}
+                className="bg-white/80 border-black/20 text-black font-bold hover:bg-white cursor-pointer"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={passwordLoading}
+                className="bg-[#A47148] hover:bg-[#8B5E3C] text-white font-bold cursor-pointer flex items-center gap-2"
+              >
+                {passwordLoading && <Loader2 className="h-4 w-4 animate-spin" />}
+                {passwordLoading ? 'Updating...' : 'Update Password'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
