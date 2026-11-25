@@ -13,4 +13,5 @@ prisma/*.db
 prisma/*.db-*
 prisma/*.sqlite*
 public/uploads/
+.uploads/
 scripts/update-user-ids-to-mtt.js

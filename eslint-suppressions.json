@@ -135,11 +135,6 @@
       "count": 2
     }
   },
-  "src/app/api/user/avatar/route.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
   "src/app/api/users/route.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
