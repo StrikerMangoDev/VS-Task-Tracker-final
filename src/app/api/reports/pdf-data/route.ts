@@ -1,0 +1,870 @@
+import { NextResponse } from 'next/server';
+import { prisma, withDbRetry } from '@/lib/db/prisma';
+import { getSession } from '@/lib/auth/jwt';
+import { parseChecklistFromDesc } from '@/lib/task-checklist';
+import type {
+  PdfCategoryCard,
+  PdfKeyTaskRow,
+  PdfMatrixColumn,
+  PdfMatrixRow,
+  PdfMemberSummaryRow,
+  PdfModuleSummaryRow,
+  PdfReportData,
+  ReportDepartmentMode,
+  ReportPeriodType,
+} from '@/lib/monthly-report-pdf';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
+function formatWorkHours(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return `${h}h ${String(m).padStart(2, '0')}m`;
+}
+
+function getIstDateString(date: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+function enumerateDateStrings(fromStr: string, toStr: string): string[] {
+  const dates: string[] = [];
+  const cur = new Date(`${fromStr}T00:00:00.000Z`);
+  const end = new Date(`${toStr}T00:00:00.000Z`);
+  let guard = 0;
+  while (cur <= end && guard < 370) {
+    dates.push(cur.toISOString().slice(0, 10));
+    cur.setUTCDate(cur.getUTCDate() + 1);
+    guard++;
+  }
+  return dates;
+}
+
+function parseBlockersTag(desc: string): Array<{ type?: string; reason?: string; status?: string; taggedUserName?: string }> {
+  const match = desc.match(/BLOCKERS_DATA:([A-Za-z0-9+/=]+)/);
+  if (!match) return [];
+  try {
+    return JSON.parse(Buffer.from(match[1], 'base64').toString('utf-8')) as Array<{
+      type?: string;
+      reason?: string;
+      status?: string;
+      taggedUserName?: string;
+    }>;
+  } catch {
+    return [];
+  }
+}
+
+interface ParsedTaskMeta {
+  taskType: string;
+  taskName: string;
+  timelineType: string;
+  moduleId: string;
+  startDateStr: string;
+  stoppedFromStr: string | null;
+  dueDateStr: string | null;
+  weekDays: string[];
+  monthStartDay: number;
+  monthEndDay: number;
+  target: number;
+  achieved: number;
+  callsTarget: number;
+  callsAchieved: number;
+  amountTarget: number;
+  amountAchieved: number;
+  shortTarget: number;
+  shortAchieved: number;
+  longTarget: number;
+  longAchieved: number;
+  postTarget: number;
+  postAchieved: number;
+  carouselTarget: number;
+  carouselAchieved: number;
+  bannerTarget: number;
+  bannerAchieved: number;
+  thumbnailTarget: number;
+  thumbnailAchieved: number;
+  remark: string;
+}
+
+function numTag(desc: string, tag: string): number {
+  const m = desc.match(new RegExp(`${tag}:(\\d+)`));
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+function parseTaskMeta(task: {
+  title: string;
+  description: string | null;
+  frequency: string | null;
+  status: string;
+  startDate: Date | null;
+  dueDate: Date | null;
+  createdAt: Date;
+  completionRemark: string | null;
+}): ParsedTaskMeta {
+  const desc = task.description || '';
+  const typeMatch = desc.match(/TYPE:([^|]+)/);
+  const nameMatch = desc.match(/NAME:([^|]+)/);
+  const timelineMatch = desc.match(/TIMELINE:([^|]+)/);
+  const modMatch = desc.match(/MODULE:([^|\s]+)/);
+  const startMatch = desc.match(/START_DATE:([^|\s]+)/);
+  const stoppedMatch = desc.match(/STOPPED_FROM:(\d{4}-\d{2}-\d{2})/);
+  const weekMatch = desc.match(/WEEK_DAYS:([^|]+)/);
+  const mStartMatch = desc.match(/MONTH_START_DAY:(\d+)/) || desc.match(/MONTH_DAY:(\d+)/);
+  const mEndMatch = desc.match(/MONTH_END_DAY:(\d+)/);
+  const remarkMatch = desc.match(/REMARK:([^|]+)/);
+
+  const taskType = (typeMatch ? typeMatch[1].trim() : '') || (task.title.includes(':') ? task.title.split(':')[0].trim() : 'General Task');
+  const taskName = (nameMatch ? nameMatch[1].trim() : '') || task.title;
+  const timelineType = (timelineMatch ? timelineMatch[1].trim() : task.frequency || 'DAILY').toUpperCase();
+
+  const startObj = startMatch ? new Date(startMatch[1]) : (task.startDate ? new Date(task.startDate) : new Date(task.createdAt));
+  const startDateStr = !isNaN(startObj.getTime()) ? getIstDateString(startObj) : getIstDateString(new Date(task.createdAt));
+  const dueDateStr = task.dueDate ? getIstDateString(new Date(task.dueDate)) : null;
+
+  const shortTarget = numTag(desc, 'SHORT_TARGET');
+  const longTarget = numTag(desc, 'LONG_TARGET');
+  const postTarget = numTag(desc, 'POST_TARGET');
+  const carouselTarget = numTag(desc, 'CAROUSEL_TARGET');
+  const bannerTarget = numTag(desc, 'BANNER_TARGET');
+  const thumbnailTarget = numTag(desc, 'THUMBNAIL_TARGET');
+
+  const shortAchieved = numTag(desc, 'SHORT_ACHIEVED');
+  const longAchieved = numTag(desc, 'LONG_ACHIEVED');
+  const postAchieved = numTag(desc, 'POST_ACHIEVED');
+  const carouselAchieved = numTag(desc, 'CAROUSEL_ACHIEVED');
+  const bannerAchieved = numTag(desc, 'BANNER_ACHIEVED');
+  const thumbnailAchieved = numTag(desc, 'THUMBNAIL_ACHIEVED');
+
+  const callsTarget = numTag(desc, 'TARGET_CALL') || (task.title.toLowerCase().includes('call') ? numTag(desc, 'TARGET') : 0);
+  const callsAchieved = numTag(desc, 'ACHIEVED_CALL') || (task.title.toLowerCase().includes('call') ? numTag(desc, 'ACHIEVED') : 0);
+  const amountTarget = numTag(desc, 'TARGET_AMOUNT') || (task.title.toLowerCase().includes('sales') || task.title.toLowerCase().includes('amount') ? numTag(desc, 'TARGET') : 0);
+  const amountAchieved = numTag(desc, 'ACHIEVED_AMOUNT') || (task.title.toLowerCase().includes('sales') || task.title.toLowerCase().includes('amount') ? numTag(desc, 'ACHIEVED') : 0);
+
+  const subTargets = shortTarget + longTarget + postTarget + carouselTarget + bannerTarget + thumbnailTarget;
+  const subAchieved = shortAchieved + longAchieved + postAchieved + carouselAchieved + bannerAchieved + thumbnailAchieved;
+
+  const target = numTag(desc, 'TARGET') || subTargets || 1;
+  let achieved = numTag(desc, 'ACHIEVED') || callsAchieved || subAchieved || 0;
+  if ((task.status === 'COMPLETED' || task.status === 'VERIFIED') && achieved === 0 && target > 0) {
+    achieved = target;
+  }
+
+  return {
+    taskType,
+    taskName,
+    timelineType,
+    moduleId: modMatch ? modMatch[1].trim() : '',
+    startDateStr,
+    stoppedFromStr: stoppedMatch ? stoppedMatch[1] : null,
+    dueDateStr,
+    weekDays: weekMatch ? weekMatch[1].split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : [],
+    monthStartDay: mStartMatch ? parseInt(mStartMatch[1], 10) : 1,
+    monthEndDay: mEndMatch ? parseInt(mEndMatch[1], 10) : (mStartMatch ? parseInt(mStartMatch[1], 10) : 1),
+    target,
+    achieved,
+    callsTarget,
+    callsAchieved,
+    amountTarget,
+    amountAchieved,
+    shortTarget,
+    shortAchieved,
+    longTarget,
+    longAchieved,
+    postTarget,
+    postAchieved,
+    carouselTarget,
+    carouselAchieved,
+    bannerTarget,
+    bannerAchieved,
+    thumbnailTarget,
+    thumbnailAchieved,
+    remark: (task.completionRemark || (remarkMatch ? remarkMatch[1].trim() : '')).trim(),
+  };
+}
+
+function doesTaskMatchRange(
+  meta: ParsedTaskMeta,
+  rangeDates: string[],
+  holidaySet: Set<string>,
+  fromStr: string,
+  toStr: string
+): boolean {
+  const isRecurring = meta.timelineType === 'DAILY' || meta.timelineType === 'WEEKLY' || meta.timelineType === 'MONTHLY';
+  if (!isRecurring) {
+    const endStr = meta.dueDateStr || meta.startDateStr;
+    return !(meta.startDateStr > toStr || endStr < fromStr);
+  }
+
+  const minMonth = Math.min(meta.monthStartDay, meta.monthEndDay);
+  const maxMonth = Math.max(meta.monthStartDay, meta.monthEndDay);
+
+  for (const dStr of rangeDates) {
+    if (dStr < meta.startDateStr) continue;
+    if (meta.dueDateStr && dStr > meta.dueDateStr) continue;
+    if (meta.stoppedFromStr && dStr >= meta.stoppedFromStr) continue;
+
+    if (meta.timelineType === 'DAILY') {
+      const day = new Date(`${dStr}T12:00:00+05:30`).getDay();
+      if (day === 0 || holidaySet.has(dStr)) continue;
+      return true;
+    }
+    if (meta.timelineType === 'WEEKLY') {
+      const code = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][new Date(`${dStr}T12:00:00+05:30`).getDay()];
+      if (meta.weekDays.length === 0 || meta.weekDays.includes(code)) return true;
+      continue;
+    }
+    if (meta.timelineType === 'MONTHLY') {
+      const dom = parseInt(dStr.slice(8, 10), 10);
+      if (dom >= minMonth && dom <= maxMonth) return true;
+    }
+  }
+  return false;
+}
+
+export async function GET(request: Request) {
+  try {
+    const session = await getSession();
+    if (!session) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const { searchParams } = new URL(request.url);
+    const requestedDeptId = searchParams.get('departmentId') || '';
+    const periodParam = (searchParams.get('period') || 'monthly') as ReportPeriodType;
+    const periodType: ReportPeriodType = ['weekly', '15days', 'monthly', 'custom'].includes(periodParam)
+      ? periodParam
+      : 'monthly';
+
+    const todayStr = getIstDateString();
+    const fromParam = searchParams.get('from');
+    const toParam = searchParams.get('to');
+    const isValidDate = (v: string | null): v is string => Boolean(v && /^\d{4}-\d{2}-\d{2}$/.test(v));
+
+    let fromStr = isValidDate(fromParam) ? fromParam : `${todayStr.slice(0, 7)}-01`;
+    let toStr = isValidDate(toParam) ? toParam : todayStr;
+    if (fromStr > toStr) {
+      [fromStr, toStr] = [toStr, fromStr];
+    }
+
+    const currentUser = await withDbRetry(() =>
+      prisma.user.findUnique({
+        where: { id: session.userId },
+        include: { role: true, department: true },
+      })
+    );
+    if (!currentUser) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const globalRoles = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'];
+    const isGlobalRole = globalRoles.includes(currentUser.role.name);
+    const isTeamMember = currentUser.role.name === 'TEAM_MEMBER';
+
+    const effectiveDeptId = isGlobalRole && requestedDeptId ? requestedDeptId : (currentUser.departmentId || requestedDeptId);
+    const rootDeptObj = effectiveDeptId
+      ? await withDbRetry(() =>
+          prisma.department.findUnique({
+            where: { id: effectiveDeptId },
+            select: { id: true, name: true, parentId: true },
+          })
+        )
+      : null;
+
+    const rootDeptId = rootDeptObj?.parentId || rootDeptObj?.id || currentUser.departmentId || '';
+    const familyDepts = rootDeptId
+      ? await withDbRetry(() =>
+          prisma.department.findMany({
+            where: { OR: [{ id: rootDeptId }, { parentId: rootDeptId }], isActive: true },
+            select: { id: true, name: true, parentId: true },
+          })
+        )
+      : [];
+
+    const allDeptIds = familyDepts.length > 0 ? familyDepts.map((d) => d.id) : effectiveDeptId ? [effectiveDeptId] : [];
+    const rootDept = familyDepts.find((d) => !d.parentId) || rootDeptObj || currentUser.department;
+    const departmentName = rootDept?.name || 'Department';
+
+    const [members, modules, tasks, holidays] = await withDbRetry(() =>
+      Promise.all([
+        prisma.user.findMany({
+          where: isTeamMember
+            ? { id: currentUser.id, status: 'ACTIVE' }
+            : { ...(allDeptIds.length > 0 ? { departmentId: { in: allDeptIds } } : {}), status: 'ACTIVE' },
+          select: { id: true, name: true, role: { select: { name: true } } },
+          orderBy: { name: 'asc' },
+        }),
+        prisma.module.findMany({
+          where: { ...(allDeptIds.length > 0 ? { departmentId: { in: allDeptIds } } : {}), isActive: true },
+          select: { id: true, name: true },
+        }),
+        prisma.task.findMany({
+          where: isTeamMember
+            ? { assignedToId: currentUser.id }
+            : {
+                OR: [
+                  ...(allDeptIds.length > 0 ? [{ departmentId: { in: allDeptIds } }] : []),
+                  { assignedToId: currentUser.id },
+                ],
+              },
+          include: { assignedTo: { select: { id: true, name: true } } },
+          orderBy: { createdAt: 'desc' },
+        }),
+        prisma.holiday.findMany({
+          where: { date: { gte: fromStr, lte: toStr }, type: 'HOLIDAY' },
+          select: { date: true },
+        }),
+      ])
+    );
+
+    const memberIds = members.map((m) => m.id);
+    const attendances =
+      memberIds.length > 0
+        ? await withDbRetry(() =>
+            prisma.attendance.findMany({
+              where: {
+                userId: { in: memberIds },
+                date: { gte: fromStr, lte: toStr },
+              },
+              select: {
+                userId: true,
+                date: true,
+                status: true,
+                checkInTime: true,
+                checkOutTime: true,
+                breaks: true,
+              },
+            })
+          )
+        : [];
+
+    const rangeDates = enumerateDateStrings(fromStr, toStr);
+    const holidaySet = new Set(holidays.map((h) => h.date));
+    const workingDates = rangeDates.filter((d) => {
+      const day = new Date(`${d}T12:00:00+05:30`).getDay();
+      return day !== 0 && !holidaySet.has(d);
+    });
+    const activeWorkingPastOrToday = workingDates.filter((d) => d <= todayStr);
+
+    const deptLower = departmentName.toLowerCase();
+    const reportMode: ReportDepartmentMode = deptLower.includes('sales')
+      ? 'SALES'
+      : deptLower.includes('social') || deptLower.includes('video') || deptLower.includes('editing') || deptLower.includes('graphic')
+        ? 'SOCIAL_MEDIA'
+        : 'STANDARD';
+
+    // Filter tasks inside [fromStr..toStr]
+    const matchedTasks = tasks
+      .filter((t) => {
+        if (t.isSystem || t.title === 'Team Report' || t.title === 'Daily Meeting' || t.title.toLowerCase().includes('meeting')) {
+          return false;
+        }
+        if (t.title.startsWith('Daily Target:') && reportMode !== 'SALES') {
+          return false;
+        }
+        const meta = parseTaskMeta(t);
+        return doesTaskMatchRange(meta, rangeDates, holidaySet, fromStr, toStr);
+      })
+      .map((t) => ({ task: t, meta: parseTaskMeta(t) }));
+
+    // Attendance aggregation per member (respecting 6.5h rule)
+    const attByUser = new Map<string, { present: number; halfDay: number; absent: number; workSeconds: number }>();
+    members.forEach((m) => attByUser.set(m.id, { present: 0, halfDay: 0, absent: 0, workSeconds: 0 }));
+
+    const attLookup = new Map<string, (typeof attendances)[number]>();
+    attendances.forEach((a) => attLookup.set(`${a.userId}::${a.date}`, a));
+
+    let totalPresentCount = 0;
+    let totalHalfDayCount = 0;
+    let totalAbsentCount = 0;
+    let totalWorkAllMembers = 0;
+
+    for (const m of members) {
+      const bucket = attByUser.get(m.id)!;
+      for (const d of activeWorkingPastOrToday) {
+        const rec = attLookup.get(`${m.id}::${d}`);
+        if (!rec || rec.status === 'ABSENT') {
+          bucket.absent++;
+          totalAbsentCount++;
+          continue;
+        }
+        let workSec = 0;
+        let effectiveStatus = rec.status;
+        if (rec.checkInTime) {
+          const inMs = new Date(rec.checkInTime).getTime();
+          const outMs = rec.checkOutTime
+            ? new Date(rec.checkOutTime).getTime()
+            : d < todayStr
+              ? new Date(`${d}T19:10:00+05:30`).getTime()
+              : Date.now();
+          const bList = Array.isArray(rec.breaks) ? rec.breaks : [];
+          const breakSec = bList.reduce((acc: number, b: unknown) => {
+            const dur = (b as { durationSeconds?: number })?.durationSeconds;
+            return acc + (Number(dur) || 0);
+          }, 0);
+          workSec = Math.max(0, Math.floor((outMs - inMs) / 1000) - breakSec);
+          if (rec.checkOutTime || d < todayStr) {
+            effectiveStatus = workSec >= 6.5 * 3600 ? 'PRESENT' : 'HALF_DAY';
+          } else {
+            effectiveStatus = 'PRESENT';
+          }
+        }
+        bucket.workSeconds += workSec;
+        totalWorkAllMembers += workSec;
+
+        if (effectiveStatus === 'HALF_DAY') {
+          bucket.halfDay++;
+          totalHalfDayCount++;
+        } else {
+          bucket.present++;
+          totalPresentCount++;
+        }
+      }
+    }
+
+    // Aggregate per member + KPIs
+    let recurringCount = 0;
+    let customCount = 0;
+    let completedCount = 0;
+    let pendingCount = 0;
+    let dueCount = 0;
+    let totalTarget = 0;
+    let totalAchieved = 0;
+    let totalCalls = 0;
+    let totalCallsTarget = 0;
+    let totalSalesAmount = 0;
+    let totalSalesTarget = 0;
+
+    const moduleMap = new Map<string, { name: string; target: number; achieved: number; pending: number }>();
+    modules.forEach((mod) => moduleMap.set(mod.id, { name: mod.name, target: 0, achieved: 0, pending: 0 }));
+
+    const memberStats = new Map<
+      string,
+      {
+        assigned: number;
+        completed: number;
+        pending: number;
+        target: number;
+        achieved: number;
+        callsTarget: number;
+        callsAchieved: number;
+        amountTarget: number;
+        amountAchieved: number;
+      }
+    >();
+    members.forEach((m) =>
+      memberStats.set(m.id, {
+        assigned: 0,
+        completed: 0,
+        pending: 0,
+        target: 0,
+        achieved: 0,
+        callsTarget: 0,
+        callsAchieved: 0,
+        amountTarget: 0,
+        amountAchieved: 0,
+      })
+    );
+
+    const completedHighlights: string[] = [];
+    const pendingHighlights: string[] = [];
+    const seenChecklistHighlightKeys = new Set<string>();
+    const blockersList: string[] = [];
+
+    for (const { task, meta } of matchedTasks) {
+      const isRec = meta.timelineType === 'DAILY' || meta.timelineType === 'WEEKLY' || meta.timelineType === 'MONTHLY';
+      if (isRec) recurringCount++;
+      else customCount++;
+
+      const isDone = task.status === 'COMPLETED' || task.status === 'VERIFIED';
+      if (isDone) {
+        completedCount++;
+        if (completedHighlights.length < 4) {
+          completedHighlights.push(`${meta.taskName}: ${meta.achieved}/${meta.target} completed`);
+        }
+      } else {
+        pendingCount++;
+        if (meta.dueDateStr && meta.dueDateStr < todayStr) dueCount++;
+        if (pendingHighlights.length < 4) {
+          pendingHighlights.push(`${meta.taskName}: pending (${meta.achieved}/${meta.target})`);
+        }
+      }
+
+      totalTarget += meta.target;
+      totalAchieved += meta.achieved;
+      totalCalls += meta.callsAchieved;
+      totalCallsTarget += meta.callsTarget;
+      totalSalesAmount += meta.amountAchieved;
+      totalSalesTarget += meta.amountTarget;
+
+      const ms = task.assignedToId ? memberStats.get(task.assignedToId) : undefined;
+      if (ms) {
+        ms.assigned++;
+        if (isDone) ms.completed++;
+        else ms.pending++;
+        ms.target += meta.target;
+        ms.achieved += meta.achieved;
+        ms.callsTarget += meta.callsTarget;
+        ms.callsAchieved += meta.callsAchieved;
+        ms.amountTarget += meta.amountTarget;
+        ms.amountAchieved += meta.amountAchieved;
+      }
+
+      const modEntry = moduleMap.get(meta.moduleId) || moduleMap.values().next().value;
+      if (modEntry) {
+        modEntry.target += meta.target;
+        modEntry.achieved += meta.achieved;
+        if (!isDone) modEntry.pending++;
+      }
+
+      const groupMatch = (task.description || '').match(/TASK_GROUP:([^|\s]+)/);
+      const groupKey = groupMatch ? groupMatch[1] : task.id;
+      const items = parseChecklistFromDesc(task.description || '');
+      for (const it of items) {
+        const dedup = `${groupKey}::${it.id}`;
+        if (seenChecklistHighlightKeys.has(dedup)) continue;
+        seenChecklistHighlightKeys.add(dedup);
+        if (it.completed && completedHighlights.length < 5) {
+          completedHighlights.push(`Checklist "${it.text}" done by ${it.completedByName || task.assignedTo?.name || 'Member'}`);
+        } else if (!it.completed && pendingHighlights.length < 5) {
+          pendingHighlights.push(`Checklist pending: "${it.text}"`);
+        }
+      }
+
+      const blockers = parseBlockersTag(task.description || '');
+      for (const b of blockers) {
+        if (b.status === 'OPEN' && b.reason && blockersList.length < 3) {
+          blockersList.push(`${meta.taskName}: ${b.reason}`);
+        }
+      }
+    }
+
+    const memberRows: PdfMemberSummaryRow[] = members.map((m) => {
+      const att = attByUser.get(m.id)!;
+      const st = memberStats.get(m.id)!;
+      const scorePct = st.target > 0 ? Math.min(100, Math.round((st.achieved / st.target) * 100)) : st.assigned > 0 ? Math.round((st.completed / st.assigned) * 100) : 0;
+      return {
+        id: m.id,
+        name: m.name,
+        role: m.role.name,
+        presentDays: att.present,
+        halfDays: att.halfDay,
+        absentDays: att.absent,
+        assignedTasks: st.assigned,
+        completedTasks: st.completed,
+        pendingTasks: st.pending,
+        target: st.target,
+        achieved: st.achieved,
+        callsTarget: st.callsTarget,
+        callsAchieved: st.callsAchieved,
+        amountTarget: st.amountTarget,
+        amountAchieved: st.amountAchieved,
+        workSeconds: att.workSeconds,
+        scorePct,
+      };
+    });
+
+    const totalPossibleAtt = totalPresentCount + totalHalfDayCount + totalAbsentCount;
+    const attendanceRate = totalPossibleAtt > 0 ? Math.round(((totalPresentCount + totalHalfDayCount * 0.5) / totalPossibleAtt) * 100) : 100;
+    const completionRate = matchedTasks.length > 0 ? Math.round((completedCount / matchedTasks.length) * 100) : 0;
+    const targetRate = totalTarget > 0 ? Math.min(100, Math.round((totalAchieved / totalTarget) * 100)) : completionRate;
+
+    const moduleRows: PdfModuleSummaryRow[] = Array.from(moduleMap.values()).map((m) => ({
+      name: m.name,
+      target: m.target,
+      achieved: m.achieved,
+      pct: m.target > 0 ? Math.min(100, Math.round((m.achieved / m.target) * 100)) : 0,
+      pending: m.pending,
+    }));
+
+    // Build Page 2 Category Cards & Transposed Matrix (Members in columns, Task Types in rows)
+    const matrixMembers = [...memberRows]
+      .sort((a, b) => b.assignedTasks - a.assignedTasks || b.achieved - a.achieved)
+      .slice(0, 6);
+    const matrixCols: PdfMatrixColumn[] = matrixMembers.map((m) => ({
+      id: m.id,
+      name: m.name.split(' ')[0],
+      role: m.role,
+    }));
+
+    const categoryCards: PdfCategoryCard[] = [];
+    const matrixRows: PdfMatrixRow[] = [];
+
+    if (reportMode === 'SOCIAL_MEDIA') {
+      const specs = [
+        { key: 'SHORT', label: 'Short Video' },
+        { key: 'LONG', label: 'Long Video' },
+        { key: 'AD', label: 'Ad Creative' },
+        { key: 'POST', label: 'Posts' },
+        { key: 'CAROUSEL', label: 'Carousels' },
+        { key: 'BANNER_THUMB', label: 'Banners & Thumbnails' },
+      ];
+
+      const totalsPerMember = new Map<string, { a: number; t: number }>();
+      matrixCols.forEach((c) => totalsPerMember.set(c.id, { a: 0, t: 0 }));
+
+      for (const sp of specs) {
+        const byMember = new Map<string, { a: number; t: number }>();
+        matrixCols.forEach((c) => byMember.set(c.id, { a: 0, t: 0 }));
+        let rowA = 0;
+        let rowT = 0;
+
+        for (const { task, meta } of matchedTasks) {
+          let a = 0;
+          let t = 0;
+          if (sp.key === 'SHORT') {
+            a = meta.shortAchieved;
+            t = meta.shortTarget;
+          } else if (sp.key === 'LONG') {
+            a = meta.longAchieved;
+            t = meta.longTarget;
+          } else if (sp.key === 'AD') {
+            if (`${meta.taskType} ${meta.taskName}`.toLowerCase().includes('ad')) {
+              a = meta.achieved;
+              t = meta.target;
+            }
+          } else if (sp.key === 'POST') {
+            a = meta.postAchieved;
+            t = meta.postTarget;
+          } else if (sp.key === 'CAROUSEL') {
+            a = meta.carouselAchieved;
+            t = meta.carouselTarget;
+          } else if (sp.key === 'BANNER_THUMB') {
+            a = meta.bannerAchieved + meta.thumbnailAchieved;
+            t = meta.bannerTarget + meta.thumbnailTarget;
+          }
+          rowA += a;
+          rowT += t;
+          const mb = task.assignedToId ? byMember.get(task.assignedToId) : undefined;
+          if (mb) {
+            mb.a += a;
+            mb.t += t;
+          }
+          const totM = task.assignedToId ? totalsPerMember.get(task.assignedToId) : undefined;
+          if (totM) {
+            totM.a += a;
+            totM.t += t;
+          }
+        }
+
+        const pct = rowT > 0 ? Math.round((rowA / rowT) * 100) : 0;
+        categoryCards.push({
+          label: sp.label,
+          achieved: rowA,
+          target: rowT,
+          subText: `${pct}% Done`,
+        });
+
+        matrixRows.push({
+          label: sp.label,
+          values: matrixCols.map((c) => {
+            const cell = byMember.get(c.id)!;
+            return cell.t > 0 || cell.a > 0 ? `${cell.a} / ${cell.t}` : '-';
+          }),
+          teamTotal: `${rowA} / ${rowT}`,
+        });
+      }
+
+      const grandA = Array.from(totalsPerMember.values()).reduce((s, x) => s + x.a, 0);
+      const grandT = Array.from(totalsPerMember.values()).reduce((s, x) => s + x.t, 0);
+      matrixRows.push({
+        label: 'Total Deliverables',
+        values: matrixCols.map((c) => {
+          const cell = totalsPerMember.get(c.id)!;
+          return `${cell.a} / ${cell.t}`;
+        }),
+        teamTotal: `${grandA} / ${grandT}`,
+        isTotal: true,
+      });
+    } else {
+      // Sales or Standard Task-Type aggregation
+      const byType = new Map<string, { totalA: number; totalT: number; taskCount: number; perMember: Map<string, { a: number; t: number }> }>();
+      for (const { task, meta } of matchedTasks) {
+        const label = meta.taskType || 'General Task';
+        let entry = byType.get(label);
+        if (!entry) {
+          entry = { totalA: 0, totalT: 0, taskCount: 0, perMember: new Map() };
+          byType.set(label, entry);
+        }
+        const aVal = reportMode === 'SALES' && meta.callsTarget > 0 ? meta.callsAchieved : meta.achieved;
+        const tVal = reportMode === 'SALES' && meta.callsTarget > 0 ? meta.callsTarget : meta.target;
+        entry.totalA += aVal;
+        entry.totalT += tVal;
+        entry.taskCount++;
+        if (task.assignedToId) {
+          const prev = entry.perMember.get(task.assignedToId) || { a: 0, t: 0 };
+          entry.perMember.set(task.assignedToId, { a: prev.a + aVal, t: prev.t + tVal });
+        }
+      }
+
+      const topTypes = Array.from(byType.entries())
+        .sort((a, b) => b[1].taskCount - a[1].taskCount || b[1].totalT - a[1].totalT)
+        .slice(0, reportMode === 'SALES' ? 4 : 5);
+
+      for (const [label, entry] of topTypes) {
+        const pct = entry.totalT > 0 ? Math.round((entry.totalA / entry.totalT) * 100) : 0;
+        categoryCards.push({
+          label,
+          achieved: entry.totalA,
+          target: entry.totalT,
+          subText: `${entry.taskCount} Tasks | ${pct}%`,
+        });
+
+        matrixRows.push({
+          label,
+          values: matrixCols.map((c) => {
+            const cell = entry.perMember.get(c.id);
+            return cell ? `${cell.a} / ${cell.t}` : '-';
+          }),
+          teamTotal: `${entry.totalA} / ${entry.totalT}`,
+        });
+      }
+
+      if (reportMode === 'SALES') {
+        categoryCards.push({
+          label: 'Sales Revenue',
+          achieved: totalSalesAmount,
+          target: totalSalesTarget,
+          subText: totalSalesTarget > 0 ? `${Math.round((totalSalesAmount / totalSalesTarget) * 100)}% Revenue` : 'Revenue',
+          isCurrency: true,
+        });
+        matrixRows.push({
+          label: 'Sales Revenue (Rs.)',
+          values: matrixCols.map((c) => {
+            const mr = memberRows.find((r) => r.id === c.id);
+            return mr ? `Rs.${mr.amountAchieved.toLocaleString('en-IN')}` : '-';
+          }),
+          teamTotal: `Rs.${totalSalesAmount.toLocaleString('en-IN')}`,
+        });
+      }
+
+      matrixRows.push({
+        label: reportMode === 'SALES' ? 'Total Calls / Output' : 'Total Output (Ach / Tgt)',
+        values: matrixCols.map((c) => {
+          const mr = memberRows.find((r) => r.id === c.id);
+          if (!mr) return '0 / 0';
+          return reportMode === 'SALES' && mr.callsTarget > 0
+            ? `${mr.callsAchieved} / ${mr.callsTarget}`
+            : `${mr.achieved} / ${mr.target}`;
+        }),
+        teamTotal: reportMode === 'SALES' && totalCallsTarget > 0 ? `${totalCalls} / ${totalCallsTarget}` : `${totalAchieved} / ${totalTarget}`,
+        isTotal: true,
+      });
+    }
+
+    // Deduplicate Key Tasks for Page 2 Brief
+    const keyTasks: PdfKeyTaskRow[] = [];
+    const seenTaskGroups = new Set<string>();
+    for (const { task, meta } of matchedTasks) {
+      if (keyTasks.length >= 6) break;
+      const gMatch = (task.description || '').match(/TASK_GROUP:([^|\s]+)/);
+      const groupKey = gMatch ? gMatch[1] : task.id;
+      if (seenTaskGroups.has(groupKey)) continue;
+      seenTaskGroups.add(groupKey);
+
+      const groupSiblings = gMatch
+        ? matchedTasks.filter((m) => (m.task.description || '').includes(`TASK_GROUP:${groupKey}`))
+        : [{ task, meta }];
+      const assigneeNames = Array.from(
+        new Set(groupSiblings.map((s) => s.task.assignedTo?.name || 'Member'))
+      ).join(', ');
+
+      const items = parseChecklistFromDesc(task.description || '');
+      const checklistLines = items.map((it) =>
+        it.completed ? `[Done] ${it.text} - by ${it.completedByName || task.assignedTo?.name || 'Member'}` : `[Pending] ${it.text}`
+      );
+
+      keyTasks.push({
+        title: meta.taskName,
+        taskType: meta.taskType,
+        timeline: meta.timelineType,
+        assignees: assigneeNames,
+        status: task.status,
+        countLabel: `${meta.achieved} / ${meta.target}`,
+        checklistLines,
+        remark: meta.remark || '-',
+      });
+    }
+
+    const topPerformer = [...memberRows].sort((a, b) => b.scorePct - a.scorePct)[0];
+    const managementNotes: string[] = [];
+    if (topPerformer && topPerformer.assignedTasks > 0) {
+      managementNotes.push(`Top Performer: ${topPerformer.name} (${topPerformer.scorePct}% score)`);
+    }
+    managementNotes.push(`Half Days (< 6.5h rule): ${totalHalfDayCount} recorded across period`);
+    if (dueCount > 0) {
+      managementNotes.push(`Overdue Tasks Alert: ${dueCount} tasks past due date`);
+    }
+
+    const periodLabelMap: Record<ReportPeriodType, string> = {
+      weekly: 'Weekly',
+      '15days': '15-Day',
+      monthly: 'Monthly',
+      custom: 'Custom',
+    };
+
+    const result: PdfReportData = {
+      departmentName,
+      reportMode,
+      periodType,
+      periodLabel: periodLabelMap[periodType],
+      fromDate: fromStr,
+      toDate: toStr,
+      generatedAt: todayStr,
+      generatedBy: `${currentUser.name} (${currentUser.role.name})`,
+      kpis: {
+        totalTasks: matchedTasks.length,
+        recurringTasks: recurringCount,
+        customTasks: customCount,
+        completedTasks: completedCount,
+        pendingTasks: pendingCount,
+        dueTasks: dueCount,
+        completionRate,
+        totalTarget,
+        totalAchieved,
+        targetRate,
+        attendanceRate,
+        totalCalls,
+        totalCallsTarget,
+        totalSalesAmount,
+        totalSalesTarget,
+      },
+      memberRows,
+      moduleRows,
+      highlights: {
+        completed: completedHighlights,
+        pending: pendingHighlights,
+        notes: managementNotes,
+      },
+      categoryCards,
+      matrix: {
+        columns: matrixCols,
+        rows: matrixRows,
+      },
+      keyTasks,
+      attendanceBrief: {
+        workingDays: workingDates.length,
+        holidaysCount: rangeDates.length - workingDates.length,
+        presentCount: totalPresentCount,
+        halfDayCount: totalHalfDayCount,
+        absentCount: totalAbsentCount,
+        totalWorkLabel: formatWorkHours(totalWorkAllMembers),
+      },
+      blockers: blockersList,
+      actionNotes: [
+        pendingCount > 0 ? `Review & close ${pendingCount} pending tasks in next cycle.` : 'All assigned tasks completed in period.',
+      ],
+    };
+
+    return NextResponse.json(result);
+  } catch (error) {
+    console.error('Error generating PDF report data:', error);
+    return NextResponse.json({ error: 'Failed to prepare report data' }, { status: 500 });
+  }
+}

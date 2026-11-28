@@ -8,13 +8,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '@/components/ui/dialog';
 import { KpiCard } from '@/components/dashboard/KpiCard';
-import { format, startOfMonth, endOfMonth, addDays } from 'date-fns';
-import { Eye, Pencil, Calendar, LayoutDashboard, FileText, CheckCircle2, AlertCircle, PlusCircle, Target, Users, Play, CheckCircle, Pause, Trash2, Clock, Filter, History, ChevronDown, Check, Search, X, AlertTriangle, ClipboardList } from 'lucide-react';
+import { format, startOfMonth, endOfMonth, addDays, subDays } from 'date-fns';
+import { Eye, Pencil, Calendar, LayoutDashboard, FileText, CheckCircle2, AlertCircle, PlusCircle, Target, Users, Play, CheckCircle, Pause, Trash2, Clock, Filter, History, ChevronDown, Check, Search, X, AlertTriangle, ClipboardList, Download } from 'lucide-react';
 import { cn, adjustDueDateTime } from '@/lib/utils';
 import { useTheme } from '@/lib/theme';
 import { TaskHistoryDialog } from '@/components/TaskHistoryDialog';
 import { TaskBlockersSection, parseBlockersFromDesc } from '@/components/TaskBlockersSection';
 import { TaskKeyPointsEditor, TaskChecklistInteractiveView, parseChecklistFromDesc, encodeChecklistIntoDesc, TaskChecklistItem } from '@/components/TaskChecklistSection';
+import { downloadDepartmentReportPdf, PdfReportData, ReportPeriodType } from '@/lib/monthly-report-pdf';
 
 function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, currentUserId, isSales = false, isSEO = false, departmentName = '', onEditTask, onDeleteTask, onHistoryTask }: any) {
   // Only the assigned user can start/pause/complete or fill achievements/remarks
@@ -1417,6 +1418,74 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
   const [selectedPerfUserId, setSelectedPerfUserId] = useState<string>('');
   const [perfMonthDate, setPerfMonthDate] = useState<Date>(() => new Date());
   const [selectedPerfDay, setSelectedPerfDay] = useState<Date>(() => new Date());
+
+  // 2-Page PDF Report Download State & Handler
+  const [downloadReportOpen, setDownloadReportOpen] = useState(false);
+  const [reportPeriodType, setReportPeriodType] = useState<ReportPeriodType>('monthly');
+  const [reportWeekStart, setReportWeekStart] = useState<string>(() => format(subDays(new Date(), 6), 'yyyy-MM-dd'));
+  const [report15DaysStart, setReport15DaysStart] = useState<string>(() => format(subDays(new Date(), 14), 'yyyy-MM-dd'));
+  const [reportMonthStr, setReportMonthStr] = useState<string>(() => format(new Date(), 'yyyy-MM'));
+  const [reportCustomFrom, setReportCustomFrom] = useState<string>(() => format(startOfMonth(new Date()), 'yyyy-MM-dd'));
+  const [reportCustomTo, setReportCustomTo] = useState<string>(() => format(new Date(), 'yyyy-MM-dd'));
+  const [isDownloadingReport, setIsDownloadingReport] = useState(false);
+
+  const getSelectedReportRange = () => {
+    const today = new Date();
+    if (reportPeriodType === 'weekly') {
+      const startObj = reportWeekStart ? new Date(`${reportWeekStart}T00:00:00`) : subDays(today, 6);
+      const validStart = !isNaN(startObj.getTime()) ? startObj : subDays(today, 6);
+      return {
+        from: format(validStart, 'yyyy-MM-dd'),
+        to: format(addDays(validStart, 6), 'yyyy-MM-dd'),
+      };
+    }
+    if (reportPeriodType === '15days') {
+      const startObj = report15DaysStart ? new Date(`${report15DaysStart}T00:00:00`) : subDays(today, 14);
+      const validStart = !isNaN(startObj.getTime()) ? startObj : subDays(today, 14);
+      return {
+        from: format(validStart, 'yyyy-MM-dd'),
+        to: format(addDays(validStart, 14), 'yyyy-MM-dd'),
+      };
+    }
+    if (reportPeriodType === 'monthly') {
+      const [yy, mm] = reportMonthStr.split('-').map(Number);
+      const base = new Date(yy || today.getFullYear(), (mm || today.getMonth() + 1) - 1, 1);
+      return {
+        from: format(startOfMonth(base), 'yyyy-MM-dd'),
+        to: format(endOfMonth(base), 'yyyy-MM-dd'),
+      };
+    }
+    const rawFrom = reportCustomFrom || format(startOfMonth(today), 'yyyy-MM-dd');
+    const rawTo = reportCustomTo || format(today, 'yyyy-MM-dd');
+    return rawFrom <= rawTo ? { from: rawFrom, to: rawTo } : { from: rawTo, to: rawFrom };
+  };
+
+  const handleDownloadReportPdf = async () => {
+    setIsDownloadingReport(true);
+    try {
+      const { from, to } = getSelectedReportRange();
+      const deptId = modules?.[0]?.departmentId || '';
+      const params = new URLSearchParams({
+        period: reportPeriodType,
+        from,
+        to,
+      });
+      if (deptId) params.set('departmentId', deptId);
+
+      const res = await fetch(`/api/reports/pdf-data?${params.toString()}`, { cache: 'no-store' });
+      const json = (await res.json()) as PdfReportData & { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error || 'Failed to generate report');
+      }
+      await downloadDepartmentReportPdf(json);
+      setDownloadReportOpen(false);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to download PDF report';
+      alert(msg);
+    } finally {
+      setIsDownloadingReport(false);
+    }
+  };
 
   useEffect(() => {
     if (!selectedPerfUserId && teamMembers && teamMembers.length > 0) {
@@ -4240,6 +4309,17 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
           >
             <Calendar className={cn("mr-1.5 h-3.5 w-3.5", isSimple ? "text-white" : "text-[#2A2B2E]")} /> Show Performance on Calendar
           </Button>
+          <Button
+            onClick={() => setDownloadReportOpen(true)}
+            className={cn(
+              "h-9 font-semibold shadow-sm px-3 text-xs sm:text-sm flex items-center",
+              isSimple
+                ? "bg-slate-800 hover:bg-slate-900 text-white rounded-lg"
+                : "bg-[#2A2B2E] hover:bg-[#1E1F22] text-[#F5E0A8] border border-[#CC9630]/50"
+            )}
+          >
+            <Download className="mr-1.5 h-3.5 w-3.5" /> Download Report
+          </Button>
           <Dialog open={assignDialogOpen} onOpenChange={(open) => {
             setAssignDialogOpen(open);
             if (open) {
@@ -5007,6 +5087,204 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
             </DialogContent>
           </Dialog>
         </div>
+
+        {/* Download 2-Page PDF Report Modal */}
+        <Dialog open={downloadReportOpen} onOpenChange={setDownloadReportOpen}>
+          <DialogContent className="!max-w-md w-[94vw] rounded-3xl bg-white/95 backdrop-blur-xl border border-gray-200 shadow-2xl p-6 text-gray-800">
+            <DialogHeader className="pb-2 border-b border-gray-100">
+              <DialogTitle className="text-lg font-extrabold text-gray-900 flex items-center gap-2">
+                <Download className="h-5 w-5 text-[#CC9630]" />
+                Download 2-Page PDF Report
+              </DialogTitle>
+            </DialogHeader>
+
+            <div className="space-y-4 py-3">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">
+                  Select Report Period
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { key: 'weekly', label: 'Weekly (7 Days)' },
+                      { key: '15days', label: '15 Days' },
+                      { key: 'monthly', label: 'Monthly' },
+                      { key: 'custom', label: 'Custom Range' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setReportPeriodType(opt.key)}
+                      className={cn(
+                        'py-2.5 px-3 rounded-xl text-xs font-bold border transition-all text-left',
+                        reportPeriodType === opt.key
+                          ? 'bg-[#2A2B2E] text-[#F5E0A8] border-[#CC9630] shadow-sm'
+                          : 'bg-gray-50 hover:bg-gray-100 text-gray-700 border-gray-200'
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {reportPeriodType === 'weekly' && (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setReportWeekStart(format(subDays(new Date(), 6), 'yyyy-MM-dd'))}
+                      className="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-700"
+                    >
+                      Last 7 Days
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const now = new Date();
+                        const diffToMon = (now.getDay() + 6) % 7;
+                        setReportWeekStart(format(subDays(now, diffToMon), 'yyyy-MM-dd'));
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-700"
+                    >
+                      This Week (Mon–Sun)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const now = new Date();
+                        const diffToMon = (now.getDay() + 6) % 7;
+                        setReportWeekStart(format(subDays(now, diffToMon + 7), 'yyyy-MM-dd'));
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-700"
+                    >
+                      Last Week
+                    </button>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                      Select Week Start Date (Auto 7 Days)
+                    </label>
+                    <Input
+                      type="date"
+                      value={reportWeekStart}
+                      onChange={(e) => setReportWeekStart(e.target.value)}
+                      className="h-10 rounded-xl border-gray-300 text-xs font-medium"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {reportPeriodType === '15days' && (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setReport15DaysStart(format(subDays(new Date(), 14), 'yyyy-MM-dd'))}
+                      className="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-700"
+                    >
+                      Last 15 Days
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReport15DaysStart(`${format(new Date(), 'yyyy-MM')}-01`)}
+                      className="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-700"
+                    >
+                      1st – 15th (Current Month)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReport15DaysStart(`${format(new Date(), 'yyyy-MM')}-16`)}
+                      className="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-700"
+                    >
+                      16th – 30th (Current Month)
+                    </button>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                      Select 15-Day Start Date (Auto 15 Days)
+                    </label>
+                    <Input
+                      type="date"
+                      value={report15DaysStart}
+                      onChange={(e) => setReport15DaysStart(e.target.value)}
+                      className="h-10 rounded-xl border-gray-300 text-xs font-medium"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {reportPeriodType === 'monthly' && (
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">Select Month</label>
+                  <Input
+                    type="month"
+                    value={reportMonthStr}
+                    onChange={(e) => setReportMonthStr(e.target.value)}
+                    className="h-10 rounded-xl border-gray-300 text-sm font-medium"
+                  />
+                </div>
+              )}
+
+              {reportPeriodType === 'custom' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">From Date</label>
+                    <Input
+                      type="date"
+                      value={reportCustomFrom}
+                      onChange={(e) => setReportCustomFrom(e.target.value)}
+                      className="h-10 rounded-xl border-gray-300 text-xs font-medium"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">To Date</label>
+                    <Input
+                      type="date"
+                      value={reportCustomTo}
+                      onChange={(e) => setReportCustomTo(e.target.value)}
+                      className="h-10 rounded-xl border-gray-300 text-xs font-medium"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {(() => {
+                const selectedRange = getSelectedReportRange();
+                return (
+                  <div className="rounded-xl bg-amber-50/70 border border-amber-200/80 p-3 text-xs text-amber-950 space-y-1">
+                    <div className="font-bold">
+                      Period: {selectedRange.from} to {selectedRange.to}
+                    </div>
+                    <p className="text-[11px] text-amber-800">
+                      Page 1: Executive Summary &bull; Page 2: Task Counts (Members vs Task Types) &amp; Brief
+                    </p>
+                  </div>
+                );
+              })()}
+            </div>
+
+            <DialogFooter className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDownloadReportOpen(false)}
+                className="rounded-xl text-xs font-semibold"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                disabled={isDownloadingReport}
+                onClick={handleDownloadReportPdf}
+                className="bg-[#CC9630] hover:bg-[#B3832A] text-[#2A2B2E] font-bold rounded-xl text-xs px-4"
+              >
+                {isDownloadingReport ? 'Generating PDF...' : 'Download 2-Page PDF'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {/* Performance Calendar Modal */}
         <Dialog open={perfCalendarOpen} onOpenChange={setPerfCalendarOpen}>
