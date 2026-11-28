@@ -12,15 +12,24 @@ export default function DashboardLayoutClient({ children }: { children: React.Re
     <SidebarProvider>
       <div
         className={cn(
-          "flex h-screen overflow-hidden transition-colors duration-150",
+          "relative isolate flex h-screen overflow-hidden transition-colors duration-150",
           isSimple 
             ? "bg-[#F5F3ED] text-[#111827]" 
             : isLuxury 
-              ? "bg-cover bg-center bg-no-repeat bg-fixed text-gray-900" 
+              ? "text-gray-900" 
               : "bg-glass-mesh text-gray-900"
         )}
-        style={isLuxury ? { backgroundImage: "url('/login-luxury-bg.jpg')" } : undefined}
       >
+        {isLuxury && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed -inset-6 -z-10 bg-cover bg-center bg-no-repeat"
+            style={{
+              backgroundImage: "url('/login-luxury-bg.jpg')",
+              filter: 'blur(10px)',
+            }}
+          />
+        )}
         {children}
       </div>
     </SidebarProvider>
