@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/db/prisma';
+import { revalidatePath } from 'next/cache';
+import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { recordTaskHistory } from '@/lib/task-history';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 function stripBreakPausedTag(desc: string | null | undefined): string {
   return (desc || '')
@@ -99,13 +103,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       const bTag = !isNaN(bVal) ? ` | BANNER_ACHIEVED:${bVal}` : '';
       const savedTag = ` | IS_ACHIEVED_SAVED:true`;
 
-      const updated = await prisma.task.update({
-        where: { id: taskId },
-        data: {
-          description: `${cleanDesc}${achTag}${callTag}${amtTag}${sTag}${lTag}${pTag}${cTag}${thTag}${bTag}${savedTag}`,
-          completionRemark: remark !== undefined ? (remark || null) : (task.completionRemark || null)
-        }
-      });
+      const updated = await withDbRetry(() =>
+        prisma.task.update({
+          where: { id: taskId },
+          data: {
+            description: `${cleanDesc}${achTag}${callTag}${amtTag}${sTag}${lTag}${pTag}${cTag}${thTag}${bTag}${savedTag}`,
+            completionRemark: remark !== undefined ? (remark || null) : (task.completionRemark || null)
+          }
+        })
+      );
 
       await recordTaskHistory({
         taskId,
@@ -118,6 +124,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         details: `Achieved count/metrics saved by ${userName}`
       });
 
+      revalidatePath('/admin/departments');
+      revalidatePath('/departments/my');
+
       return NextResponse.json({ success: true, task: updated });
     }
     else if (action === 'START') {
@@ -125,14 +134,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         return NextResponse.json({ success: true, task });
       }
 
-      const updated = await prisma.task.update({
-        where: { id: taskId },
-        data: {
-          status: 'IN_PROGRESS',
-          startedAt: new Date(),
-          description: stripBreakPausedTag(task.description)
-        }
-      });
+      const updated = await withDbRetry(() =>
+        prisma.task.update({
+          where: { id: taskId },
+          data: {
+            status: 'IN_PROGRESS',
+            startedAt: new Date(),
+            description: stripBreakPausedTag(task.description)
+          }
+        })
+      );
 
       await recordTaskHistory({
         taskId,
@@ -147,6 +158,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         newValue: 'IN_PROGRESS',
         details: `Task started by ${userName}`
       });
+
+      revalidatePath('/admin/departments');
+      revalidatePath('/departments/my');
 
       return NextResponse.json({ success: true, task: updated });
     } 
@@ -163,15 +177,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         extraTime = Math.max(0, Math.floor((effectiveEnd.getTime() - started.getTime()) / 1000));
       }
       
-      const updated = await prisma.task.update({
-        where: { id: taskId },
-        data: {
-          status: 'PAUSED',
-          startedAt: null,
-          timeSpent: (task.timeSpent || 0) + extraTime,
-          description: stripBreakPausedTag(task.description)
-        }
-      });
+      const updated = await withDbRetry(() =>
+        prisma.task.update({
+          where: { id: taskId },
+          data: {
+            status: 'PAUSED',
+            startedAt: null,
+            timeSpent: (task.timeSpent || 0) + extraTime,
+            description: stripBreakPausedTag(task.description)
+          }
+        })
+      );
 
       await recordTaskHistory({
         taskId,
@@ -187,6 +203,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         details: `Task paused by ${userName}`
       });
 
+      revalidatePath('/admin/departments');
+      revalidatePath('/departments/my');
+
       return NextResponse.json({ success: true, task: updated });
     }
     else if (action === 'COMPLETE') {
@@ -201,17 +220,19 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         extraTime = Math.max(0, Math.floor((effectiveEnd.getTime() - started.getTime()) / 1000));
       }
       
-      const updated = await prisma.task.update({
-        where: { id: taskId },
-        data: {
-          status: 'COMPLETED',
-          completedAt: new Date(),
-          startedAt: null,
-          timeSpent: (task.timeSpent || 0) + extraTime,
-          completionRemark: remark || task.completionRemark || null,
-          description: stripBreakPausedTag(task.description)
-        }
-      });
+      const updated = await withDbRetry(() =>
+        prisma.task.update({
+          where: { id: taskId },
+          data: {
+            status: 'COMPLETED',
+            completedAt: new Date(),
+            startedAt: null,
+            timeSpent: (task.timeSpent || 0) + extraTime,
+            completionRemark: remark || task.completionRemark || null,
+            description: stripBreakPausedTag(task.description)
+          }
+        })
+      );
 
       await recordTaskHistory({
         taskId,
@@ -226,6 +247,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         newValue: 'COMPLETED',
         details: `Task marked Completed by ${userName}${remark ? ` (Remark: "${remark}")` : ''}`
       });
+
+      revalidatePath('/admin/departments');
+      revalidatePath('/departments/my');
 
       return NextResponse.json({ success: true, task: updated });
     }

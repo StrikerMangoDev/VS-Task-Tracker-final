@@ -463,7 +463,7 @@ export function AttendanceTrackerWidget({
 
         syncAttendanceToApi({
           action: 'CHECK_OUT',
-          status: actualWorkSec >= 7 * 3600 ? 'PRESENT' : 'HALF_DAY',
+          status: actualWorkSec >= 6.5 * 3600 ? 'PRESENT' : 'HALF_DAY',
           checkInTime: new Date(inTimeMs).toISOString(),
           checkOutTime: new Date(effectiveOutMs).toISOString(),
           breaks: updatedBreaks,
@@ -726,7 +726,7 @@ export function AttendanceTrackerWidget({
       : now;
     const totalBreaksSec = updatedBreaks.reduce((acc, b) => acc + (b.durationSeconds || 0), 0);
     const totalWorkingSec = Math.max(0, Math.floor((now - checkInMs) / 1000) - totalBreaksSec);
-    const checkoutStatus = totalWorkingSec >= 7 * 3600 ? 'PRESENT' : 'HALF_DAY';
+    const checkoutStatus = totalWorkingSec >= 6.5 * 3600 ? 'PRESENT' : 'HALF_DAY';
 
     const checkInIso = session.checkInTime && !isNaN(new Date(session.checkInTime).getTime())
       ? new Date(session.checkInTime).toISOString()

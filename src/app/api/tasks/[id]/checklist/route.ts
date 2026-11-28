@@ -1,12 +1,16 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/db/prisma';
+import { revalidatePath } from 'next/cache';
+import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { recordTaskHistory } from '@/lib/task-history';
 import { 
   parseChecklistFromDesc, 
   encodeChecklistIntoDesc, 
   TaskChecklistItem 
-} from '@/components/TaskChecklistSection';
+} from '@/lib/task-checklist';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 export async function GET(
   request: Request,
@@ -70,6 +74,48 @@ export async function POST(
     const { action = 'TOGGLE', itemId, items, text, assignedToId, assignedToName } = body;
 
     const currentChecklist = parseChecklistFromDesc(task.description || '');
+    const taskGroupMatch = (task.description || '').match(/TASK_GROUP:([^|\s]+)/);
+    const taskGroupId = taskGroupMatch ? taskGroupMatch[1] : null;
+
+    const syncChecklistAcrossGroup = async (updatedChecklist: TaskChecklistItem[]) => {
+      const siblingTasks = taskGroupId
+        ? await prisma.task.findMany({
+            where: {
+              departmentId: task.departmentId,
+              description: { contains: `TASK_GROUP:${taskGroupId}` }
+            },
+            select: { id: true, description: true }
+          })
+        : [{ id: taskId, description: task.description }];
+
+      const targetIds = siblingTasks.some((t) => t.id === taskId)
+        ? siblingTasks
+        : [{ id: taskId, description: task.description }, ...siblingTasks];
+
+      const updatedList = await withDbRetry(() =>
+        prisma.$transaction(
+          targetIds.map((t) =>
+            prisma.task.update({
+              where: { id: t.id },
+              data: { description: encodeChecklistIntoDesc(t.description || '', updatedChecklist) },
+              include: {
+                assignedTo: true,
+                createdBy: true
+              }
+            })
+          )
+        )
+      );
+
+      revalidatePath('/admin/departments');
+      revalidatePath('/departments/my');
+
+      const primaryTask = updatedList.find((t) => t.id === taskId) || updatedList[0];
+      return {
+        updatedTask: primaryTask,
+        syncedTasks: updatedList.map((t) => ({ id: t.id, description: t.description }))
+      };
+    };
 
     if (action === 'TOGGLE') {
       if (!itemId) {
@@ -93,16 +139,7 @@ export async function POST(
         };
       });
 
-      const newDesc = encodeChecklistIntoDesc(task.description || '', updatedChecklist);
-
-      const updatedTask = await prisma.task.update({
-        where: { id: taskId },
-        data: { description: newDesc },
-        include: {
-          assignedTo: true,
-          createdBy: true
-        }
-      });
+      const { updatedTask, syncedTasks } = await syncChecklistAcrossGroup(updatedChecklist);
 
       // Record task history
       await recordTaskHistory({
@@ -122,7 +159,8 @@ export async function POST(
       return NextResponse.json({
         success: true,
         checklist: updatedChecklist,
-        task: updatedTask
+        task: updatedTask,
+        syncedTasks
       });
     }
 
@@ -131,20 +169,13 @@ export async function POST(
         return NextResponse.json({ error: 'items array is required' }, { status: 400 });
       }
 
-      const newDesc = encodeChecklistIntoDesc(task.description || '', items);
-      const updatedTask = await prisma.task.update({
-        where: { id: taskId },
-        data: { description: newDesc },
-        include: {
-          assignedTo: true,
-          createdBy: true
-        }
-      });
+      const { updatedTask, syncedTasks } = await syncChecklistAcrossGroup(items);
 
       return NextResponse.json({
         success: true,
         checklist: items,
-        task: updatedTask
+        task: updatedTask,
+        syncedTasks
       });
     }
 
@@ -162,21 +193,13 @@ export async function POST(
       };
 
       const updatedChecklist = [...currentChecklist, newItem];
-      const newDesc = encodeChecklistIntoDesc(task.description || '', updatedChecklist);
-
-      const updatedTask = await prisma.task.update({
-        where: { id: taskId },
-        data: { description: newDesc },
-        include: {
-          assignedTo: true,
-          createdBy: true
-        }
-      });
+      const { updatedTask, syncedTasks } = await syncChecklistAcrossGroup(updatedChecklist);
 
       return NextResponse.json({
         success: true,
         checklist: updatedChecklist,
-        task: updatedTask
+        task: updatedTask,
+        syncedTasks
       });
     }
 

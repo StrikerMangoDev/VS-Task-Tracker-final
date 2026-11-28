@@ -1,8 +1,12 @@
 import { NextResponse, after } from 'next/server';
-import { prisma } from '@/lib/db/prisma';
+import { revalidatePath } from 'next/cache';
+import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { format } from 'date-fns';
 import { compareAndRecordTaskChanges, recordTaskHistory } from '@/lib/task-history';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 function getIstDateString(date: Date = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -232,6 +236,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         }
       });
 
+      revalidatePath('/admin/departments');
+      revalidatePath('/departments/my');
+
       return NextResponse.json({
         ...newTask,
         splitFromToday: true,
@@ -239,19 +246,21 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       });
     }
 
-    const task = await prisma.task.update({
-      where: { id },
-      data: updateData,
-      include: {
-        department: true,
-        assignedTo: true,
-        createdBy: true,
-        comments: {
-          include: { user: true },
-          orderBy: { createdAt: 'asc' }
+    const task = await withDbRetry(() =>
+      prisma.task.update({
+        where: { id },
+        data: updateData,
+        include: {
+          department: true,
+          assignedTo: true,
+          createdBy: true,
+          comments: {
+            include: { user: true },
+            orderBy: { createdAt: 'asc' }
+          }
         }
-      }
-    });
+      })
+    );
 
     // Offload history diff recording to non-blocking background task via after()
     after(async () => {
@@ -294,6 +303,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       
       task.comments.push(newComment);
     }
+
+    revalidatePath('/admin/departments');
+    revalidatePath('/departments/my');
 
     return NextResponse.json(task);
   } catch (error) {
@@ -365,13 +377,15 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
       const cleanDesc = (task.description || '').replace(/\s*\|\s*STOPPED_FROM:[^\s|]+/g, '');
       const updatedDesc = `${cleanDesc} | STOPPED_FROM:${stopEffectiveDateStr}`;
 
-      await prisma.task.update({
-        where: { id },
-        data: {
-          dueDate: calculatedDueDate,
-          description: updatedDesc
-        }
-      });
+      await withDbRetry(() =>
+        prisma.task.update({
+          where: { id },
+          data: {
+            dueDate: calculatedDueDate,
+            description: updatedDesc
+          }
+        })
+      );
 
       await recordTaskHistory({
         taskId: id,
@@ -383,6 +397,9 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
         action: 'RECURRING_TASK_STOPPED',
         details: `Recurring task "${task.title}" stopped from ${stopEffectiveDateStr}. Past history preserved.`
       });
+
+      revalidatePath('/admin/departments');
+      revalidatePath('/departments/my');
 
       return NextResponse.json({
         success: true,
@@ -404,11 +421,16 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     });
 
     // Delete cascading comments first to ensure clean removal
-    await prisma.taskComment.deleteMany({ where: { taskId: id } });
+    await withDbRetry(() => prisma.taskComment.deleteMany({ where: { taskId: id } }));
 
-    await prisma.task.delete({
-      where: { id }
-    });
+    await withDbRetry(() =>
+      prisma.task.delete({
+        where: { id }
+      })
+    );
+
+    revalidatePath('/admin/departments');
+    revalidatePath('/departments/my');
 
     return NextResponse.json({ success: true, message: 'Task deleted successfully' });
   } catch (error) {

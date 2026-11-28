@@ -1,8 +1,13 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/db/prisma';
+import { revalidatePath } from 'next/cache';
+import { randomUUID } from 'crypto';
+import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { format } from 'date-fns';
 import { recordTaskHistory } from '@/lib/task-history';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 export async function POST(request: Request) {
   try {
@@ -26,19 +31,52 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'No assignments provided' }, { status: 400 });
     }
 
-    // Support multi-select assignment: expand userIds if provided
+    // Support multi-select assignment: expand userIds if provided and attach shared TASK_GROUP for 2+ assignees
     const assignments = rawAssignments.flatMap((a: any) => {
       if (Array.isArray(a.userIds) && a.userIds.length > 0) {
-        return a.userIds.map((uid: string) => ({ ...a, userId: uid }));
+        const uniqueUserIds = Array.from(new Set(a.userIds.filter(Boolean))) as string[];
+        const taskGroupId = uniqueUserIds.length > 1 ? randomUUID() : undefined;
+        return uniqueUserIds.map((uid: string) => ({ ...a, userId: uid, taskGroupId }));
       }
       return [a];
     });
 
-    // Team members can only assign tasks to themselves
+    // Team members can assign tasks to themselves and/or teammates in their department family
     if (isTeamMember) {
-      const isInvalid = assignments.some(a => a.userId !== session.userId);
+      const currentUserDept = session.departmentId
+        ? await prisma.department.findUnique({
+            where: { id: session.departmentId },
+            select: { id: true, parentId: true }
+          })
+        : null;
+      const rootDeptId = currentUserDept?.parentId || session.departmentId;
+      const familyDepts = rootDeptId
+        ? await prisma.department.findMany({
+            where: { OR: [{ id: rootDeptId }, { parentId: rootDeptId }] },
+            select: { id: true }
+          })
+        : [];
+      const allowedDeptIds = new Set(familyDepts.map((d) => d.id));
+      const targetUserIds = Array.from(new Set(assignments.map((a) => a.userId).filter(Boolean))) as string[];
+      const targetUsers = targetUserIds.length > 0
+        ? await prisma.user.findMany({
+            where: { id: { in: targetUserIds }, status: 'ACTIVE' },
+            select: { id: true, departmentId: true }
+          })
+        : [];
+      const targetUserMap = new Map(targetUsers.map((u) => [u.id, u]));
+      const isInvalid = assignments.some((a) => {
+        if (!a.userId) return true;
+        if (a.userId === session.userId) return false;
+        const target = targetUserMap.get(a.userId);
+        if (!target) return true;
+        return allowedDeptIds.size > 0 && (!target.departmentId || !allowedDeptIds.has(target.departmentId));
+      });
       if (isInvalid) {
-        return NextResponse.json({ error: 'Team members can only assign tasks to themselves' }, { status: 403 });
+        return NextResponse.json(
+          { error: 'Team members can only assign tasks to members within their department' },
+          { status: 403 }
+        );
       }
     }
 
@@ -220,10 +258,8 @@ export async function POST(request: Request) {
         const thumbnailTag = assignment.thumbnailTarget ? `THUMBNAIL_TARGET:${assignment.thumbnailTarget} | ` : '';
         const bannerTag = assignment.bannerTarget ? `BANNER_TARGET:${assignment.bannerTarget} | ` : '';
 
-        let targetDeptId = departmentId || session.departmentId;
-        if (!targetDeptId && assignment.moduleId) {
-          targetDeptId = moduleDeptMap.get(assignment.moduleId);
-        }
+        const moduleDeptId = assignment.moduleId ? moduleDeptMap.get(assignment.moduleId) : undefined;
+        let targetDeptId = moduleDeptId || departmentId || session.departmentId;
         if (!targetDeptId && assignment.userId) {
           targetDeptId = userDeptMap.get(assignment.userId);
         }
@@ -232,30 +268,35 @@ export async function POST(request: Request) {
         const checklistTag = Array.isArray(checklistItems) && checklistItems.length > 0
           ? `CHECKLIST_DATA:${Buffer.from(JSON.stringify(checklistItems), 'utf-8').toString('base64')} | `
           : '';
+        const taskGroupTag = assignment.taskGroupId ? `TASK_GROUP:${assignment.taskGroupId} | ` : '';
 
         const descTag = assignment.description ? `DESC:${assignment.description.replace(/\|/g, '-')} | ` : '';
         const readableDesc = assignment.description 
           ? assignment.description 
           : `Complete ${assignment.target} task(s) for ${assignment.moduleName}.`;
 
-        return prisma.task.create({
-          data: {
-            title: finalTitle,
-            description: `${forTag}${brandTag}${typeTag}${nameTag}${assignByTag}${startTag}${timelineTag}${weekDaysTag}${monthDayTag}${checklistTag}${descTag}TARGET:${assignment.target} | ${shortTag}${longTag}${postTag}${carouselTag}${thumbnailTag}${bannerTag}MODULE:${assignment.moduleId} | CHANNEL:${assignment.channelId || 'NONE'} | ${readableDesc}`,
-            priority: 'HIGH',
-            status: 'ASSIGNED',
-            frequency: timelineType,
-            startDate: taskStartDate,
-            dueDate: taskDueDate,
-            departmentId: targetDeptId || '',
-            assignedToId: assignment.userId,
-            createdById: session.userId,
-          }
-        });
+        return withDbRetry(() =>
+          prisma.task.create({
+            data: {
+              title: finalTitle,
+              description: `${forTag}${brandTag}${typeTag}${nameTag}${assignByTag}${startTag}${timelineTag}${weekDaysTag}${monthDayTag}${taskGroupTag}${checklistTag}${descTag}TARGET:${assignment.target} | ${shortTag}${longTag}${postTag}${carouselTag}${thumbnailTag}${bannerTag}MODULE:${assignment.moduleId} | CHANNEL:${assignment.channelId || 'NONE'} | ${readableDesc}`,
+              priority: 'HIGH',
+              status: 'ASSIGNED',
+              frequency: timelineType,
+              startDate: taskStartDate,
+              dueDate: taskDueDate,
+              departmentId: targetDeptId || '',
+              assignedToId: assignment.userId,
+              createdById: session.userId,
+            }
+          })
+        );
       })
     );
 
-    const creator = await prisma.user.findUnique({ where: { id: session.userId }, select: { name: true, role: { select: { name: true } } } });
+    const creator = await withDbRetry(() =>
+      prisma.user.findUnique({ where: { id: session.userId }, select: { name: true, role: { select: { name: true } } } })
+    );
     const historyEntries = createdTasks.map(createdTask => {
       const dueStr = createdTask.dueDate ? format(new Date(createdTask.dueDate), 'dd MMM yyyy, hh:mm a') : 'No Due Date';
       const startStr = createdTask.startDate ? format(new Date(createdTask.startDate), 'dd MMM yyyy, hh:mm a') : 'No Start Date';
@@ -278,8 +319,11 @@ export async function POST(request: Request) {
     });
 
     if (historyEntries.length > 0) {
-      await prisma.taskHistory.createMany({ data: historyEntries });
+      await withDbRetry(() => prisma.taskHistory.createMany({ data: historyEntries }));
     }
+
+    revalidatePath('/admin/departments');
+    revalidatePath('/departments/my');
 
     return NextResponse.json({ success: true, tasks: createdTasks });
   } catch (error: any) {

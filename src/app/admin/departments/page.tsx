@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { cookies } from 'next/headers';
 import { verifyToken, getCachedUser } from '@/lib/auth/jwt';
-import { prisma } from '@/lib/db/prisma';
+import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { syncDailyTasksForToday } from '@/lib/daily-tasks';
 import DepartmentTasksClient from './DepartmentTasksClient';
 
@@ -22,52 +22,54 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
   const payload = token ? verifyToken(token) : null;
 
   // Parallelize all main queries including user and sync
-  const [currentUser, , parentDepartments, allModules, allUsers, allReports, allTasks] = await Promise.all([
-    payload ? getCachedUser(payload.userId) : Promise.resolve(null),
-    syncDailyTasksForToday(),
-    prisma.department.findMany({
-      where: { isActive: true, parentId: null },
-      include: {
-        subDepartments: {
-          where: { isActive: true },
-          select: { id: true, name: true }
+  const [currentUser, , parentDepartments, allModules, allUsers, allReports, allTasks] = await withDbRetry(() =>
+    Promise.all([
+      payload ? getCachedUser(payload.userId) : Promise.resolve(null),
+      syncDailyTasksForToday(),
+      prisma.department.findMany({
+        where: { isActive: true, parentId: null },
+        include: {
+          subDepartments: {
+            where: { isActive: true },
+            select: { id: true, name: true }
+          }
+        },
+        orderBy: { name: 'asc' }
+      }),
+      prisma.module.findMany({
+        where: { isActive: true },
+        select: { id: true, name: true, channels: true, departmentId: true }
+      }),
+      prisma.user.findMany({
+        where: { status: 'ACTIVE' },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          avatarUrl: true,
+          departmentId: true,
+          role: { select: { id: true, name: true } },
+          department: { select: { id: true, name: true } }
         }
-      },
-      orderBy: { name: 'asc' }
-    }),
-    prisma.module.findMany({
-      where: { isActive: true },
-      select: { id: true, name: true, channels: true, departmentId: true }
-    }),
-    prisma.user.findMany({
-      where: { status: 'ACTIVE' },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        avatarUrl: true,
-        departmentId: true,
-        role: { select: { id: true, name: true } },
-        department: { select: { id: true, name: true } }
-      }
-    }),
-    prisma.dailyReport.findMany({
-      orderBy: { createdAt: 'desc' },
-      include: { 
-        entries: { include: { module: true } },
-        user: true 
-      },
-      take: 100
-    }),
-    prisma.task.findMany({
-      include: { 
-        assignedTo: { select: { id: true, name: true, avatarUrl: true, email: true } },
-        createdBy: { select: { id: true, name: true } }
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 300
-    })
-  ]);
+      }),
+      prisma.dailyReport.findMany({
+        orderBy: { createdAt: 'desc' },
+        include: { 
+          entries: { include: { module: true } },
+          user: true 
+        },
+        take: 250
+      }),
+      prisma.task.findMany({
+        include: { 
+          assignedTo: { select: { id: true, name: true, avatarUrl: true, email: true } },
+          createdBy: { select: { id: true, name: true } }
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 1000
+      })
+    ])
+  );
 
   // Prepare each department's full dataset
   const departmentsData: any[] = [];

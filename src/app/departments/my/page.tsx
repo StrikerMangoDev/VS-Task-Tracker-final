@@ -1,6 +1,6 @@
 import { cookies } from 'next/headers';
 import { verifyToken, getCachedUser } from '@/lib/auth/jwt';
-import { prisma } from '@/lib/db/prisma';
+import { prisma, withDbRetry } from '@/lib/db/prisma';
 import TeamReportDashboard from './TeamReportDashboard';
 import { syncDailyTasksForToday } from '@/lib/daily-tasks';
 
@@ -25,16 +25,20 @@ export default async function TeamReportsPage() {
   const rootDeptId = user.department?.parentId || user.departmentId;
 
   // Find all department IDs in the family (the parent and all its subdepartments)
-  const deptFamily = rootDeptId ? await prisma.department.findMany({
-    where: {
-      OR: [
-        { id: rootDeptId },
-        { parentId: rootDeptId }
-      ],
-      isActive: true
-    },
-    select: { id: true, name: true, parentId: true }
-  }) : [];
+  const deptFamily = rootDeptId
+    ? await withDbRetry(() =>
+        prisma.department.findMany({
+          where: {
+            OR: [
+              { id: rootDeptId },
+              { parentId: rootDeptId }
+            ],
+            isActive: true
+          },
+          select: { id: true, name: true, parentId: true }
+        })
+      )
+    : [];
 
   const allDeptIds = deptFamily.length > 0 
     ? deptFamily.map(d => d.id) 
@@ -44,75 +48,93 @@ export default async function TeamReportsPage() {
   const departmentName = rootDept?.name || user.department?.name || 'Department';
 
   // Parallelize all queries for this department family
-  const [teamMembers, rawModules, teamReports, tasks] = await Promise.all([
-    prisma.user.findMany({
-      where: isTeamMember
-        ? { id: user.id, status: 'ACTIVE' }
-        : { 
-            ...(allDeptIds.length > 0 ? { departmentId: { in: allDeptIds } } : {}),
-            status: 'ACTIVE'
-          },
-      include: { role: true, department: true },
-      orderBy: { name: 'asc' }
-    }),
-    prisma.module.findMany({
-      where: { 
-        ...(allDeptIds.length > 0 ? { departmentId: { in: allDeptIds } } : {}),
-        isActive: true 
-      },
-      select: { id: true, name: true, channels: true, departmentId: true }
-    }),
-    prisma.dailyReport.findMany({
-      where: isTeamMember
-        ? { userId: user.id }
-        : { 
-            ...(allDeptIds.length > 0 ? { departmentId: { in: allDeptIds } } : {})
-          },
-      orderBy: { createdAt: 'desc' },
-      include: { 
-        entries: { include: { module: true } },
-        user: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            departmentId: true,
-            role: { select: { name: true } }
-          }
-        } 
-      },
-      take: isTeamMember ? 50 : 150
-    }),
-    prisma.task.findMany({
-      where: isTeamMember
-        ? { assignedToId: user.id }
-        : { 
-            OR: [
-              ...(allDeptIds.length > 0 ? [{ departmentId: { in: allDeptIds } }] : []),
-              { assignedToId: user.id }
-            ]
-          },
-      include: { 
-        assignedTo: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            departmentId: true,
-            role: { select: { name: true } }
-          }
-        }, 
-        createdBy: {
-          select: {
-            id: true,
-            name: true
-          }
-        } 
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 250
-    })
-  ]);
+  const [teamMembers, deptAssignableMembers, rawModules, teamReports, tasks] = await withDbRetry(() =>
+    Promise.all([
+      prisma.user.findMany({
+        where: isTeamMember
+          ? { id: user.id, status: 'ACTIVE' }
+          : { 
+              ...(allDeptIds.length > 0 ? { departmentId: { in: allDeptIds } } : {}),
+              status: 'ACTIVE'
+            },
+        include: { role: true, department: true },
+        orderBy: { name: 'asc' }
+      }),
+      isTeamMember
+        ? prisma.user.findMany({
+            where: {
+              ...(allDeptIds.length > 0 ? { departmentId: { in: allDeptIds } } : {}),
+              status: 'ACTIVE'
+            },
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              departmentId: true,
+              role: { select: { name: true } }
+            },
+            orderBy: { name: 'asc' }
+          })
+        : Promise.resolve(null),
+      prisma.module.findMany({
+        where: { 
+          ...(allDeptIds.length > 0 ? { departmentId: { in: allDeptIds } } : {}),
+          isActive: true 
+        },
+        select: { id: true, name: true, channels: true, departmentId: true }
+      }),
+      prisma.dailyReport.findMany({
+        where: isTeamMember
+          ? { userId: user.id }
+          : { 
+              ...(allDeptIds.length > 0 ? { departmentId: { in: allDeptIds } } : {})
+            },
+        orderBy: { createdAt: 'desc' },
+        include: { 
+          entries: { include: { module: true } },
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              departmentId: true,
+              role: { select: { name: true } }
+            }
+          } 
+        },
+        take: isTeamMember ? 50 : 250
+      }),
+      prisma.task.findMany({
+        where: isTeamMember
+          ? { assignedToId: user.id }
+          : { 
+              OR: [
+                ...(allDeptIds.length > 0 ? [{ departmentId: { in: allDeptIds } }] : []),
+                { assignedToId: user.id }
+              ]
+            },
+        include: { 
+          assignedTo: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              departmentId: true,
+              role: { select: { name: true } }
+            }
+          }, 
+          createdBy: {
+            select: {
+              id: true,
+              name: true
+            }
+          } 
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 1000
+      })
+    ])
+  );
 
   let modules = rawModules;
   if (modules.length === 0 && user?.department?.parentId) {
@@ -138,12 +160,17 @@ export default async function TeamReportsPage() {
     ? teamMembers 
     : [user, ...teamMembers];
 
+  const assignableMembers = deptAssignableMembers
+    ? (deptAssignableMembers.some(m => m.id === user.id) ? deptAssignableMembers : [user, ...deptAssignableMembers])
+    : allTeamMembers;
+
   return (
     <TeamReportDashboard 
       teamReports={teamReports} 
       tasks={tasks}
       modules={modules} 
       teamMembers={allTeamMembers}
+      assignableMembers={assignableMembers}
       departmentName={departmentName} 
       currentUserRole={user.role?.name || ''}
       currentUserId={user.id}

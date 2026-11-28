@@ -1874,7 +1874,7 @@ export default function AttendanceClient({
                     // Automated status rule:
                     // 1. Not checked in at all: ABSENT (or HOLIDAY on Sunday / Official Holiday)
                     // 2. Checked in (active, no checkout yet): PRESENT
-                    // 3. Checked out or Auto Checked-out at 7:10 PM: Working time >= 7 hours -> PRESENT, < 7 hours -> HALF_DAY
+                    // 3. Checked out or Auto Checked-out at 7:10 PM: Working time >= 6.5 hours -> PRESENT, < 6.5 hours -> HALF_DAY
                     let computedStatus: 'PRESENT' | 'HALF_DAY' | 'ABSENT' | 'HOLIDAY' | undefined = record?.status;
                     if (record?.checkInTime) {
                       const inMs = new Date(record.checkInTime).getTime();
@@ -1887,7 +1887,7 @@ export default function AttendanceClient({
                         const bList = Array.isArray(record.breaks) ? record.breaks : [];
                         const bSec = bList.reduce((acc: number, b: any) => acc + (Number(b.durationSeconds) || 0), 0);
                         const workSec = Math.max(0, Math.floor((outMs - inMs) / 1000) - bSec);
-                        computedStatus = workSec >= 7 * 3600 ? 'PRESENT' : 'HALF_DAY';
+                        computedStatus = workSec >= 6.5 * 3600 ? 'PRESENT' : 'HALF_DAY';
                       } else {
                         // Checked in and actively working today before 7:10 PM
                         computedStatus = 'PRESENT';

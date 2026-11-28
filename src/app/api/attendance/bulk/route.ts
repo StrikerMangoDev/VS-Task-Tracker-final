@@ -1,7 +1,12 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/db/prisma';
+import { revalidatePath } from 'next/cache';
+import { Prisma } from '@prisma/client';
+import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { format } from 'date-fns';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 export async function POST(request: Request) {
   try {
@@ -37,7 +42,7 @@ export async function POST(request: Request) {
       }
     ];
 
-    const upsertPromises = [];
+    const upsertPromises: Prisma.PrismaPromise<unknown>[] = [];
 
     for (const item of records) {
       const { userId, status, note } = item;
@@ -82,7 +87,11 @@ export async function POST(request: Request) {
       );
     }
 
-    const results = await prisma.$transaction(upsertPromises);
+    const results = await withDbRetry(() => prisma.$transaction(upsertPromises));
+
+    revalidatePath('/attendance');
+    revalidatePath('/admin/departments');
+    revalidatePath('/departments/my');
 
     return NextResponse.json({ 
       success: true, 

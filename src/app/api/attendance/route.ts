@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 
@@ -258,8 +259,8 @@ export async function POST(request: Request) {
 
       const workingSec = Math.max(0, Math.floor((coTime.getTime() - cTime.getTime()) / 1000) - totalBreaksSec);
       
-      // 7 hours = 7 * 3600 = 25200 seconds
-      const finalStatus = workingSec >= 7 * 3600 ? 'PRESENT' : 'HALF_DAY';
+      // 6.5 hours = 6.5 * 3600 = 23400 seconds
+      const finalStatus = workingSec >= 6.5 * 3600 ? 'PRESENT' : 'HALF_DAY';
       createData.status = finalStatus;
       updateData.status = finalStatus;
     } else if (action === 'CHECK_IN') {
@@ -483,6 +484,10 @@ export async function POST(request: Request) {
         return { attendance: savedAttendance, updatedTasks: changedTasks };
       })
     );
+
+    revalidatePath('/attendance');
+    revalidatePath('/admin/departments');
+    revalidatePath('/departments/my');
 
     return NextResponse.json({ 
       success: true, 
