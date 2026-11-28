@@ -4,6 +4,21 @@ import { getSession } from '@/lib/auth/jwt';
 import { format } from 'date-fns';
 import { compareAndRecordTaskChanges, recordTaskHistory } from '@/lib/task-history';
 
+function getIstDateString(date: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+function shiftDateString(dateStr: string, deltaDays: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const utcDate = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return utcDate.toISOString().slice(0, 10);
+}
+
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const session = await getSession();
@@ -13,6 +28,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
     const { id } = await context.params;
     const body = await request.json();
+    const editScope: 'from_today' | 'include_past' = body.editScope === 'include_past' ? 'include_past' : 'from_today';
 
     const allowedFields = ['title', 'description', 'priority', 'status', 'frequency', 'startDate', 'dueDate', 'isPinned', 'assignedToId'];
     const updateData: any = {};
@@ -32,6 +48,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     }
 
     // SECURITY: Only managers and admins can edit task definitions (title, description, assignedToId, dueDate)
+    const isAdmin = session.role === 'ADMIN' || session.role === 'SUPER_ADMIN';
     const isManager = ['DEPARTMENT_MANAGER', 'ADMIN', 'CEO', 'SUPER_ADMIN'].includes(session.role);
     const isEditingDefinition = updateData.title !== undefined || updateData.description !== undefined || updateData.dueDate !== undefined || updateData.startDate !== undefined || updateData.assignedToId !== undefined;
 
@@ -44,6 +61,32 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
     if (!isAssignee && !isCreator && !isManager) {
       return NextResponse.json({ error: 'Forbidden: You do not have permission to update this task' }, { status: 403 });
+    }
+
+    const todayIst = getIstDateString();
+    const yesterdayIst = shiftDateString(todayIst, -1);
+    const oldStoppedMatch = (oldTask.description || '').match(/STOPPED_FROM:(\d{4}-\d{2}-\d{2})/);
+    const oldDueIst = oldTask.dueDate ? getIstDateString(new Date(oldTask.dueDate)) : null;
+    const oldStartIst = oldTask.startDate
+      ? getIstDateString(new Date(oldTask.startDate))
+      : getIstDateString(new Date(oldTask.createdAt));
+    const isOldRecurring = oldTask.frequency === 'DAILY' || oldTask.frequency === 'WEEKLY' || oldTask.frequency === 'MONTHLY';
+    const isStoppedOrPastEnded = Boolean(
+      (oldStoppedMatch && oldStoppedMatch[1] <= todayIst) ||
+      (oldDueIst && oldDueIst < todayIst)
+    );
+
+    if (isEditingDefinition) {
+      if (isStoppedOrPastEnded && !isAdmin) {
+        return NextResponse.json({
+          error: 'Forbidden: Only Admin can modify past or stopped task records.'
+        }, { status: 403 });
+      }
+      if (editScope === 'include_past' && !isAdmin) {
+        return NextResponse.json({
+          error: 'Forbidden: Only Admin can apply edits to past task records.'
+        }, { status: 403 });
+      }
     }
 
     if (updateData.startDate) {
@@ -84,6 +127,118 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       }
     }
 
+    const currentUser = await prisma.user.findUnique({
+      where: { id: session.userId },
+      select: { id: true, name: true, role: { select: { name: true } } }
+    });
+    const userContext = {
+      id: session.userId,
+      name: currentUser?.name || 'User',
+      role: currentUser?.role?.name || session.role
+    };
+
+    // Split recurring task from today onwards so past dates (before today) stay untouched
+    const shouldSplitFromToday =
+      isEditingDefinition &&
+      isOldRecurring &&
+      isRecurring &&
+      !isStoppedOrPastEnded &&
+      editScope === 'from_today' &&
+      oldStartIst < todayIst;
+
+    if (shouldSplitFromToday) {
+      const todayStartDate = new Date(`${todayIst}T10:00:00.000+05:30`);
+      const yesterdayEndDate = new Date(`${yesterdayIst}T23:59:59.999+05:30`);
+      const updatedIst = getIstDateString(new Date(oldTask.updatedAt));
+      const workedToday = updatedIst === todayIst && oldTask.status !== 'ASSIGNED';
+
+      const baseNewDesc = (updateData.description ?? oldTask.description ?? '')
+        .replace(/\s*\|\s*STOPPED_FROM:[^\s|]+/g, '')
+        .replace(/\s*\|\s*REPLACED_BY:[^\s|]+/g, '')
+        .replace(/\s*\|\s*REPLACED_TASK:[^\s|]+/g, '')
+        .replace(/START_DATE:[^|]+/g, `START_DATE:${todayStartDate.toISOString()}`)
+        .trim();
+      const newTaskDesc = `${baseNewDesc} | REPLACED_TASK:${oldTask.id}`;
+
+      const { newTask, frozenOldTask } = await prisma.$transaction(async (tx) => {
+        const createdNew = await tx.task.create({
+          data: {
+            title: updateData.title ?? oldTask.title,
+            description: newTaskDesc,
+            priority: updateData.priority ?? oldTask.priority,
+            status: workedToday ? oldTask.status : 'ASSIGNED',
+            frequency: updateData.frequency ?? oldTask.frequency,
+            startDate: todayStartDate,
+            dueDate: null,
+            startedAt: workedToday ? oldTask.startedAt : null,
+            completedAt: workedToday ? oldTask.completedAt : null,
+            timeSpent: workedToday ? oldTask.timeSpent : 0,
+            completionRemark: workedToday ? oldTask.completionRemark : null,
+            departmentId: oldTask.departmentId,
+            assignedToId: updateData.assignedToId !== undefined ? updateData.assignedToId : oldTask.assignedToId,
+            createdById: oldTask.createdById,
+            isPinned: updateData.isPinned ?? oldTask.isPinned,
+            isSystem: oldTask.isSystem,
+          },
+          include: {
+            department: true,
+            assignedTo: true,
+            createdBy: true,
+            comments: {
+              include: { user: true },
+              orderBy: { createdAt: 'asc' }
+            }
+          }
+        });
+
+        const cleanOldDesc = (oldTask.description || '')
+          .replace(/\s*\|\s*STOPPED_FROM:[^\s|]+/g, '')
+          .replace(/\s*\|\s*REPLACED_BY:[^\s|]+/g, '')
+          .trim();
+        const frozenOld = await tx.task.update({
+          where: { id: oldTask.id },
+          data: {
+            dueDate: yesterdayEndDate,
+            description: `${cleanOldDesc} | STOPPED_FROM:${todayIst} | REPLACED_BY:${createdNew.id}`
+          },
+          include: {
+            department: true,
+            assignedTo: true,
+            createdBy: true,
+            comments: {
+              include: { user: true },
+              orderBy: { createdAt: 'asc' }
+            }
+          }
+        });
+
+        return { newTask: createdNew, frozenOldTask: frozenOld };
+      });
+
+      after(async () => {
+        try {
+          await recordTaskHistory({
+            taskId: newTask.id,
+            taskTitle: newTask.title,
+            departmentId: newTask.departmentId,
+            userId: userContext.id,
+            userName: userContext.name,
+            userRole: userContext.role,
+            action: 'TASK_EDITED_FROM_TODAY',
+            details: `Recurring task "${oldTask.title}" edited from ${todayIst} onwards by ${userContext.name}. Past records before ${todayIst} preserved.`
+          });
+        } catch (err) {
+          console.error('Background task history recording error:', err);
+        }
+      });
+
+      return NextResponse.json({
+        ...newTask,
+        splitFromToday: true,
+        replacedTask: frozenOldTask
+      });
+    }
+
     const task = await prisma.task.update({
       where: { id },
       data: updateData,
@@ -98,20 +253,22 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       }
     });
 
-    const currentUser = await prisma.user.findUnique({
-      where: { id: session.userId },
-      select: { id: true, name: true, role: { select: { name: true } } }
-    });
-    const userContext = {
-      id: session.userId,
-      name: currentUser?.name || 'User',
-      role: currentUser?.role?.name || session.role
-    };
-
     // Offload history diff recording to non-blocking background task via after()
     after(async () => {
       try {
         await compareAndRecordTaskChanges(oldTask, updateData, userContext);
+        if (isEditingDefinition && (isStoppedOrPastEnded || editScope === 'include_past')) {
+          await recordTaskHistory({
+            taskId: id,
+            taskTitle: task.title,
+            departmentId: task.departmentId,
+            userId: userContext.id,
+            userName: userContext.name,
+            userRole: userContext.role,
+            action: 'PAST_TASK_EDITED_BY_ADMIN',
+            details: `Past/retroactive task "${task.title}" edited by Admin (${userContext.name}).`
+          });
+        }
       } catch (err) {
         console.error('Background task history recording error:', err);
       }
@@ -184,38 +341,26 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
 
     // Handle Recurring Task Safe Stop (Preserve Past History)
     if (isRecurring && stopFrom && stopFrom !== 'all') {
+      const todayIstStr = getIstDateString();
       let stopEffectiveDateStr = '';
-      let calculatedDueDate: Date;
+      let lastActiveDateStr = '';
 
       if (stopFrom === 'today') {
-        const today = new Date();
-        stopEffectiveDateStr = format(today, 'yyyy-MM-dd');
-        const yesterday = new Date(today);
-        yesterday.setDate(yesterday.getDate() - 1);
-        yesterday.setHours(23, 59, 59, 999);
-        calculatedDueDate = yesterday;
+        stopEffectiveDateStr = todayIstStr;
+        lastActiveDateStr = shiftDateString(todayIstStr, -1);
       } else if (stopFrom === 'tomorrow') {
-        const today = new Date();
-        const tomorrow = new Date(today);
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        stopEffectiveDateStr = format(tomorrow, 'yyyy-MM-dd');
-        today.setHours(23, 59, 59, 999);
-        calculatedDueDate = today;
+        stopEffectiveDateStr = shiftDateString(todayIstStr, 1);
+        lastActiveDateStr = todayIstStr;
       } else if (stopFrom === 'custom' && customDate) {
         stopEffectiveDateStr = customDate;
-        const targetD = new Date(`${customDate}T00:00:00`);
-        const dayBefore = new Date(targetD);
-        dayBefore.setDate(dayBefore.getDate() - 1);
-        dayBefore.setHours(23, 59, 59, 999);
-        calculatedDueDate = dayBefore;
+        lastActiveDateStr = shiftDateString(customDate, -1);
       } else {
-        const today = new Date();
-        stopEffectiveDateStr = format(today, 'yyyy-MM-dd');
-        const yesterday = new Date(today);
-        yesterday.setDate(yesterday.getDate() - 1);
-        yesterday.setHours(23, 59, 59, 999);
-        calculatedDueDate = yesterday;
+        stopEffectiveDateStr = todayIstStr;
+        lastActiveDateStr = shiftDateString(todayIstStr, -1);
       }
+
+      // Store end-of-day in IST (+05:30) so both UTC server and IST client resolve the exact same calendar date
+      const calculatedDueDate = new Date(`${lastActiveDateStr}T23:59:59.999+05:30`);
 
       const cleanDesc = (task.description || '').replace(/\s*\|\s*STOPPED_FROM:[^\s|]+/g, '');
       const updatedDesc = `${cleanDesc} | STOPPED_FROM:${stopEffectiveDateStr}`;

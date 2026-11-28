@@ -19,8 +19,10 @@ export async function GET(request: Request) {
 
     const { searchParams } = new URL(request.url);
     const departmentId = searchParams.get('departmentId');
+    const includeReplaced = searchParams.get('includeReplaced') === 'true';
 
     const hasGlobalAccess = ['ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'DATA_ANALYST'].includes(session.role);
+    const isAdmin = session.role === 'ADMIN' || session.role === 'SUPER_ADMIN';
 
     const whereClause: any = {
       frequency: { in: ['DAILY', 'WEEKLY', 'MONTHLY'] },
@@ -70,7 +72,12 @@ export async function GET(request: Request) {
       orderBy: { createdAt: 'desc' }
     });
 
-    const todayStr = format(new Date(), 'yyyy-MM-dd');
+    const todayStr = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
 
     const recurringTasks = rawTasks.map((t: any) => {
       const desc = t.description || '';
@@ -84,6 +91,7 @@ export async function GET(request: Request) {
       const monthStartMatch = desc.match(/MONTH_START_DAY:(\d+)/);
       const monthEndMatch = desc.match(/MONTH_END_DAY:(\d+)/);
       const stoppedMatch = desc.match(/STOPPED_FROM:([^|\s]+)/);
+      const replacedByMatch = desc.match(/REPLACED_BY:([^|\s]+)/);
 
       const taskType = typeMatch ? typeMatch[1].trim() : 'Task';
       const taskName = nameMatch ? nameMatch[1].trim() : t.title;
@@ -94,12 +102,19 @@ export async function GET(request: Request) {
       const monthStartDay = monthStartMatch ? parseInt(monthStartMatch[1], 10) : 1;
       const monthEndDay = monthEndMatch ? parseInt(monthEndMatch[1], 10) : monthStartDay;
       const stoppedFrom = stoppedMatch ? stoppedMatch[1].trim() : null;
+      const replacedBy = replacedByMatch ? replacedByMatch[1].trim() : null;
+      const isReplaced = Boolean(replacedBy);
 
       // Check if task is stopped / inactive
       let isStopped = Boolean(stoppedFrom);
       let effectiveStopDate = stoppedFrom;
       if (t.dueDate) {
-        const dueStr = format(new Date(t.dueDate), 'yyyy-MM-dd');
+        const dueStr = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Kolkata',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(new Date(t.dueDate));
         if (dueStr < todayStr || isStopped) {
           isStopped = true;
           if (!effectiveStopDate) {
@@ -128,12 +143,14 @@ export async function GET(request: Request) {
         createdAt: t.createdAt,
         isStopped,
         stoppedFrom: effectiveStopDate,
+        isReplaced,
+        replacedBy,
         assignedTo: t.assignedTo,
         createdBy: t.createdBy,
         department: t.department,
         description: t.description
       };
-    });
+    }).filter((t) => (includeReplaced && isAdmin) || !t.isReplaced);
 
     return NextResponse.json({ tasks: recurringTasks });
   } catch (error) {

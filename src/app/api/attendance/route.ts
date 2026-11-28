@@ -1,10 +1,74 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
-import { format } from 'date-fns';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
+
+function getIstDateString(date: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+function isTransientDbError(err: unknown): boolean {
+  const code = (err as { code?: string })?.code;
+  const msg = (err as { message?: string })?.message || '';
+  return (
+    code === 'P1001' ||
+    code === 'P1002' ||
+    code === 'P1008' ||
+    code === 'P1017' ||
+    code === 'P2024' ||
+    msg.includes("Can't reach database server") ||
+    msg.includes('Timed out fetching a new connection') ||
+    msg.includes('Connection terminated') ||
+    msg.includes('Engine is not yet connected')
+  );
+}
+
+function getTaskCutoffTime(startedAt: Date): Date {
+  const cutoff = new Date(startedAt);
+  if (startedAt.getHours() >= 19) {
+    cutoff.setDate(cutoff.getDate() + 1);
+  }
+  cutoff.setHours(19, 0, 0, 0);
+  return cutoff;
+}
+
+const PAUSED_BY_BREAK_TAG = 'PAUSED_BY_BREAK:1';
+
+function stripBreakPausedTag(desc: string | null | undefined): string {
+  return (desc || '')
+    .replace(/\s*\|\s*PAUSED_BY_BREAK:1/g, '')
+    .replace(/PAUSED_BY_BREAK:1\s*\|\s*/g, '')
+    .replace(/PAUSED_BY_BREAK:1/g, '')
+    .trim();
+}
+
+function appendBreakPausedTag(desc: string | null | undefined): string {
+  const clean = stripBreakPausedTag(desc);
+  return clean ? `${clean} | ${PAUSED_BY_BREAK_TAG}` : PAUSED_BY_BREAK_TAG;
+}
+
+async function withDbRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (!isTransientDbError(err) || attempt === maxAttempts) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 250 * attempt));
+    }
+  }
+  throw lastErr;
+}
 
 export async function GET(request: Request) {
   try {
@@ -25,8 +89,8 @@ export async function GET(request: Request) {
     } else if (month) {
       where.date = { startsWith: month };
     } else {
-      // Default to current month if no filter passed, preventing heavy unbounded full table scans
-      where.date = { startsWith: format(new Date(), 'yyyy-MM') };
+      // Default to current IST month if no filter passed, preventing heavy unbounded full table scans
+      where.date = { startsWith: getIstDateString().slice(0, 7) };
     }
 
     // Role-based visibility
@@ -60,18 +124,7 @@ export async function GET(request: Request) {
       });
     };
 
-    let records;
-    try {
-      records = await findRecords();
-    } catch (dbErr: any) {
-      if (dbErr?.code === 'P1001' || dbErr?.message?.includes("Can't reach database server")) {
-        // Transient pooler connection blip, retry once after a short delay
-        await new Promise(r => setTimeout(r, 400));
-        records = await findRecords();
-      } else {
-        throw dbErr;
-      }
-    }
+    const records = await withDbRetry(findRecords);
 
     return NextResponse.json(
       { attendances: records },
@@ -108,10 +161,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'userId and date are required' }, { status: 400 });
     }
 
-    // Find existing record
-    const existing = await prisma.attendance.findUnique({
-      where: { userId_date: { userId, date } }
-    });
+    // Find existing record (with transient DB retry)
+    const existing = await withDbRetry(() =>
+      prisma.attendance.findUnique({
+        where: { userId_date: { userId, date } }
+      })
+    );
 
     const status = requestedStatus || existing?.status || (action === 'CHECK_IN' || checkInTime ? 'PRESENT' : 'ABSENT');
 
@@ -119,8 +174,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Invalid status. Must be PRESENT, HALF_DAY, or ABSENT' }, { status: 400 });
     }
 
-    // Get today's local date string (YYYY-MM-DD)
-    const todayStr = format(new Date(), 'yyyy-MM-dd');
+    // Get today's IST date string (YYYY-MM-DD)
+    const todayStr = getIstDateString();
 
     // Permissions
     const isManagerOrAdmin = ['ADMIN', 'CEO', 'DATA_ANALYST', 'SUPER_ADMIN', 'DEPARTMENT_MANAGER', 'TL'].includes(session.role);
@@ -208,17 +263,24 @@ export async function POST(request: Request) {
       createData.status = finalStatus;
       updateData.status = finalStatus;
     } else if (action === 'CHECK_IN') {
-      const cTime = checkInTime ? new Date(checkInTime) : new Date();
+      const hasActiveCheckIn = Boolean(
+        existing?.checkInTime && !existing?.checkOutTime && existing?.status !== 'ABSENT'
+      );
+      const cTime = hasActiveCheckIn
+        ? new Date(existing!.checkInTime!)
+        : (checkInTime ? new Date(checkInTime) : new Date());
       createData.checkInTime = cTime;
       updateData.checkInTime = cTime;
       createData.status = 'PRESENT';
       updateData.status = 'PRESENT';
       createData.checkOutTime = null;
       updateData.checkOutTime = null; // Clear checkOutTime on re-check-in
-      createData.currentBreakType = null;
-      updateData.currentBreakType = null;
-      createData.currentBreakStart = null;
-      updateData.currentBreakStart = null;
+      if (!hasActiveCheckIn) {
+        createData.currentBreakType = null;
+        updateData.currentBreakType = null;
+        createData.currentBreakStart = null;
+        updateData.currentBreakStart = null;
+      }
     } else if (action === 'START_BREAK' || action === 'END_BREAK') {
       createData.status = 'PRESENT';
       updateData.status = 'PRESENT';
@@ -286,26 +348,146 @@ export async function POST(request: Request) {
       updateData.breaks = breaks;
     }
 
-    // Upsert attendance record
-    const attendance = await prisma.attendance.upsert({
-      where: {
-        userId_date: {
-          userId,
-          date
+    // Upsert attendance record and sync break-paused tasks atomically
+    const { attendance, updatedTasks } = await withDbRetry(() =>
+      prisma.$transaction(async (tx) => {
+        const savedAttendance = await tx.attendance.upsert({
+          where: {
+            userId_date: {
+              userId,
+              date
+            }
+          },
+          create: createData,
+          update: updateData,
+          include: {
+            user: {
+              select: { id: true, name: true, avatarUrl: true }
+            }
+          }
+        });
+
+        const changedTasks: Array<{
+          id: string;
+          status: string;
+          startedAt: Date | null;
+          timeSpent: number;
+          description: string | null;
+        }> = [];
+
+        if (action === 'START_BREAK') {
+          const runningTasks = await tx.task.findMany({
+            where: {
+              assignedToId: userId,
+              status: 'IN_PROGRESS'
+            },
+            select: {
+              id: true,
+              startedAt: true,
+              timeSpent: true,
+              description: true
+            }
+          });
+
+          const now = new Date();
+          for (const task of runningTasks) {
+            let extraTime = 0;
+            if (task.startedAt) {
+              const started = new Date(task.startedAt);
+              const cutoff = getTaskCutoffTime(started);
+              const effectiveEnd = now > cutoff ? cutoff : now;
+              extraTime = Math.max(0, Math.floor((effectiveEnd.getTime() - started.getTime()) / 1000));
+            }
+            const updatedTask = await tx.task.update({
+              where: { id: task.id },
+              data: {
+                status: 'PAUSED',
+                startedAt: null,
+                timeSpent: (task.timeSpent || 0) + extraTime,
+                description: appendBreakPausedTag(task.description)
+              },
+              select: {
+                id: true,
+                status: true,
+                startedAt: true,
+                timeSpent: true,
+                description: true
+              }
+            });
+            changedTasks.push(updatedTask);
+          }
+        } else if (action === 'END_BREAK') {
+          const breakPausedTasks = await tx.task.findMany({
+            where: {
+              assignedToId: userId,
+              status: 'PAUSED',
+              description: { contains: PAUSED_BY_BREAK_TAG }
+            },
+            select: {
+              id: true,
+              description: true
+            }
+          });
+
+          const now = new Date();
+          for (const task of breakPausedTasks) {
+            const updatedTask = await tx.task.update({
+              where: { id: task.id },
+              data: {
+                status: 'IN_PROGRESS',
+                startedAt: now,
+                description: stripBreakPausedTag(task.description)
+              },
+              select: {
+                id: true,
+                status: true,
+                startedAt: true,
+                timeSpent: true,
+                description: true
+              }
+            });
+            changedTasks.push(updatedTask);
+          }
+        } else if (action === 'CHECK_OUT') {
+          // Clear break-paused markers on checkout so old tasks don't auto-resume later
+          const leftoverBreakPaused = await tx.task.findMany({
+            where: {
+              assignedToId: userId,
+              status: 'PAUSED',
+              description: { contains: PAUSED_BY_BREAK_TAG }
+            },
+            select: {
+              id: true,
+              description: true
+            }
+          });
+
+          for (const task of leftoverBreakPaused) {
+            const updatedTask = await tx.task.update({
+              where: { id: task.id },
+              data: {
+                description: stripBreakPausedTag(task.description)
+              },
+              select: {
+                id: true,
+                status: true,
+                startedAt: true,
+                timeSpent: true,
+                description: true
+              }
+            });
+            changedTasks.push(updatedTask);
+          }
         }
-      },
-      create: createData,
-      update: updateData,
-      include: {
-        user: {
-          select: { id: true, name: true, avatarUrl: true }
-        }
-      }
-    });
+
+        return { attendance: savedAttendance, updatedTasks: changedTasks };
+      })
+    );
 
     return NextResponse.json({ 
       success: true, 
       attendance,
+      updatedTasks,
       message: 'Attendance recorded successfully' 
     });
   } catch (error: any) {

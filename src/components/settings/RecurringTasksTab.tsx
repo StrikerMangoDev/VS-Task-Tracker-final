@@ -41,6 +41,8 @@ interface RecurringTask {
   createdAt: string;
   isStopped: boolean;
   stoppedFrom: string | null;
+  isReplaced?: boolean;
+  replacedBy?: string | null;
   assignedTo?: {
     id: string;
     name: string;
@@ -67,12 +69,16 @@ interface RecurringTasksTabProps {
 }
 
 export default function RecurringTasksTab({ currentUser, departments = [], users = [], hasGlobalAccess }: RecurringTasksTabProps) {
+  const currentRoleName = typeof currentUser?.role === 'string' ? currentUser.role : (currentUser?.role?.name || '');
+  const isAdmin = currentRoleName === 'ADMIN' || currentRoleName === 'SUPER_ADMIN';
+
   const [tasks, setTasks] = useState<RecurringTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [frequencyFilter, setFrequencyFilter] = useState<'ALL' | 'DAILY' | 'WEEKLY' | 'MONTHLY'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'STOPPED'>('ALL');
   const [selectedDeptId, setSelectedDeptId] = useState<string>('ALL');
+  const [showReplacedHistory, setShowReplacedHistory] = useState(false);
 
   // Edit Modal State
   const [editingTask, setEditingTask] = useState<RecurringTask | null>(null);
@@ -82,7 +88,8 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
     target: 0,
     priority: 'HIGH',
     assignedToId: '',
-    notes: ''
+    notes: '',
+    includePast: false
   });
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
@@ -98,9 +105,15 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
   const fetchRecurringTasks = async () => {
     setLoading(true);
     try {
-      const url = selectedDeptId && selectedDeptId !== 'ALL'
-        ? `/api/tasks/recurring?departmentId=${selectedDeptId}`
-        : '/api/tasks/recurring';
+      const params = new URLSearchParams();
+      if (selectedDeptId && selectedDeptId !== 'ALL') {
+        params.set('departmentId', selectedDeptId);
+      }
+      if (isAdmin && showReplacedHistory) {
+        params.set('includeReplaced', 'true');
+      }
+      const queryStr = params.toString();
+      const url = queryStr ? `/api/tasks/recurring?${queryStr}` : '/api/tasks/recurring';
       const res = await fetch(url);
       if (!res.ok) throw new Error('Failed to fetch recurring tasks');
       const data = await res.json();
@@ -114,7 +127,7 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
 
   useEffect(() => {
     fetchRecurringTasks();
-  }, [selectedDeptId]);
+  }, [selectedDeptId, showReplacedHistory]);
 
   // Filtered Tasks
   const filteredTasks = useMemo(() => {
@@ -148,6 +161,10 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
 
   // Open Edit Modal
   const handleOpenEdit = (task: RecurringTask) => {
+    if ((task.isStopped || task.isReplaced) && !isAdmin) {
+      alert('Only Admin can edit past or stopped task records.');
+      return;
+    }
     setEditingTask(task);
     setEditForm({
       title: task.title,
@@ -155,7 +172,8 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
       target: task.target || 0,
       priority: task.priority || 'HIGH',
       assignedToId: task.assignedTo?.id || '',
-      notes: ''
+      notes: '',
+      includePast: Boolean(task.isStopped || task.isReplaced)
     });
   };
 
@@ -174,10 +192,15 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
         }
       }
 
+      const editScope = isAdmin && (editForm.includePast || editingTask.isStopped || editingTask.isReplaced)
+        ? 'include_past'
+        : 'from_today';
+
       const body: any = {
         title: editForm.title || editingTask.title,
         priority: editForm.priority,
-        description: updatedDesc
+        description: updatedDesc,
+        editScope
       };
 
       if (editForm.assignedToId && editForm.assignedToId !== editingTask.assignedTo?.id) {
@@ -265,6 +288,21 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
             </div>
 
             <div className="flex items-center gap-2">
+              {isAdmin && (
+                <Button
+                  variant={showReplacedHistory ? 'default' : 'outline'}
+                  size="sm"
+                  onClick={() => setShowReplacedHistory((prev) => !prev)}
+                  className={`h-9 px-3 rounded-xl text-xs font-semibold gap-1.5 shadow-2xs ${
+                    showReplacedHistory
+                      ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                      : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-700'
+                  }`}
+                >
+                  <Calendar className="h-3.5 w-3.5" />
+                  {showReplacedHistory ? 'Hiding Replaced: Off' : 'Past Versions'}
+                </Button>
+              )}
               <Button
                 variant="outline"
                 size="sm"
@@ -469,15 +507,17 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
                         {/* Actions */}
                         <td className="py-3.5 px-4 whitespace-nowrap text-right">
                           <div className="flex items-center justify-end gap-1.5">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => handleOpenEdit(task)}
-                              className="h-8 w-8 p-0 rounded-lg border-gray-200 text-gray-600 hover:text-amber-700 hover:bg-amber-50"
-                              title="Edit Recurring Task"
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </Button>
+                            {(!task.isStopped && !task.isReplaced) || isAdmin ? (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleOpenEdit(task)}
+                                className="h-8 w-8 p-0 rounded-lg border-gray-200 text-gray-600 hover:text-amber-700 hover:bg-amber-50"
+                                title={task.isStopped || task.isReplaced ? 'Edit Past Task (Admin Only)' : 'Edit Recurring Task'}
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </Button>
+                            ) : null}
                             <Button
                               variant="outline"
                               size="sm"
@@ -582,9 +622,23 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
               <div className="p-3 bg-amber-50/70 border border-amber-200/80 rounded-xl text-[11px] text-amber-800 flex items-start gap-2">
                 <Info className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
                 <span>
-                  Edits apply to future task assignments. Completed past records will preserve their historic completion data.
+                  {editingTask.isStopped || editingTask.isReplaced
+                    ? 'Admin Past-Record Edit: You are editing a past/stopped recurring task snapshot.'
+                    : `Changes apply from Today (${format(new Date(), 'dd MMM yyyy')}) onwards. Past records before today will remain preserved.`}
                 </span>
               </div>
+
+              {isAdmin && !editingTask.isStopped && !editingTask.isReplaced && editingTask.startDate < todayStr && (
+                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-amber-200 bg-white cursor-pointer text-[11px] font-semibold text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={editForm.includePast}
+                    onChange={(e) => setEditForm(prev => ({ ...prev, includePast: e.target.checked }))}
+                    className="rounded text-amber-600"
+                  />
+                  <span>Also update past records (Admin only)</span>
+                </label>
+              )}
             </div>
 
             <DialogFooter className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">

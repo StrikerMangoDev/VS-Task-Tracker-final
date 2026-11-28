@@ -3,6 +3,14 @@ import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { recordTaskHistory } from '@/lib/task-history';
 
+function stripBreakPausedTag(desc: string | null | undefined): string {
+  return (desc || '')
+    .replace(/\s*\|\s*PAUSED_BY_BREAK:1/g, '')
+    .replace(/PAUSED_BY_BREAK:1\s*\|\s*/g, '')
+    .replace(/PAUSED_BY_BREAK:1/g, '')
+    .trim();
+}
+
 function getCutoffTime(startedAt: Date): Date {
   const cutoff = new Date(startedAt);
   if (startedAt.getHours() >= 19) {
@@ -121,7 +129,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         where: { id: taskId },
         data: {
           status: 'IN_PROGRESS',
-          startedAt: new Date()
+          startedAt: new Date(),
+          description: stripBreakPausedTag(task.description)
         }
       });
 
@@ -159,7 +168,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         data: {
           status: 'PAUSED',
           startedAt: null,
-          timeSpent: (task.timeSpent || 0) + extraTime
+          timeSpent: (task.timeSpent || 0) + extraTime,
+          description: stripBreakPausedTag(task.description)
         }
       });
 
@@ -198,7 +208,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           completedAt: new Date(),
           startedAt: null,
           timeSpent: (task.timeSpent || 0) + extraTime,
-          completionRemark: remark || task.completionRemark || null
+          completionRemark: remark || task.completionRemark || null,
+          description: stripBreakPausedTag(task.description)
         }
       });
 

@@ -42,7 +42,7 @@
   },
   "src/app/api/attendance/route.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 7
+      "count": 6
     }
   },
   "src/app/api/auth/change-password/route.ts": {
@@ -278,9 +278,6 @@
     }
   },
   "src/components/dashboard/AttendanceTrackerWidget.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
     "react-hooks/set-state-in-effect": {
       "count": 1
     }

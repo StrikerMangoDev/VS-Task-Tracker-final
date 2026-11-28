@@ -1258,6 +1258,53 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
     router.refresh();
   };
 
+  // Sync running/paused tasks immediately when user starts/ends break or checks out
+  useEffect(() => {
+    const handleAttendanceUpdate = (e: Event) => {
+      const customEvent = e as CustomEvent<{
+        userId?: string;
+        updatedTasks?: Array<{
+          id: string;
+          status: string;
+          startedAt: string | null;
+          timeSpent: number;
+          description: string | null;
+        }>;
+      }>;
+      if (customEvent.detail?.userId && currentUserId && customEvent.detail.userId !== currentUserId) {
+        return;
+      }
+      const changed = customEvent.detail?.updatedTasks;
+      if (Array.isArray(changed) && changed.length > 0) {
+        const changedMap = new Map(changed.map((t) => [t.id, t]));
+        setLocalTasks((prev: Array<{ id: string } & Record<string, unknown>>) =>
+          prev.map((t) => {
+            const updated = changedMap.get(t.id);
+            return updated ? { ...t, ...updated } : t;
+          })
+        );
+        router.refresh();
+      }
+    };
+
+    window.addEventListener('attendance-session-updated', handleAttendanceUpdate);
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      channel = new BroadcastChannel('vastu-attendance-sync');
+      channel.onmessage = (event: MessageEvent<{ type?: string; userId?: string }>) => {
+        if (event.data?.type === 'ATTENDANCE_UPDATED' && (!event.data.userId || event.data.userId === currentUserId)) {
+          router.refresh();
+        }
+      };
+    } catch {}
+
+    return () => {
+      window.removeEventListener('attendance-session-updated', handleAttendanceUpdate);
+      channel?.close();
+    };
+  }, [currentUserId, router]);
+
   const { isSimple, isLuxury } = useTheme();
   const isSocialMediaDepartment = (departmentName || '')?.toLowerCase().includes('social');
   const isSalesDepartment = (departmentName || '')?.toLowerCase().includes('sales');
@@ -1275,10 +1322,33 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
   }, [departmentView]);
   const [dateFilter, setDateFilter] = useState('Today');
 
+  const isAdmin = currentUserRole === 'ADMIN' || currentUserRole === 'SUPER_ADMIN';
   const isManager = currentUserRole === 'DEPARTMENT_MANAGER' || currentUserRole === 'ADMIN' || currentUserRole === 'SUPER_ADMIN' || currentUserRole === 'CEO' || currentUserRole === 'DATA_ANALYST';
+
+  const isPastOrStoppedTask = (task: { dueDate?: string | Date | null; description?: string | null; frequency?: string }) => {
+    const todayIst = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    const stoppedMatch = (task.description || '').match(/STOPPED_FROM:(\d{4}-\d{2}-\d{2})/);
+    if (stoppedMatch && stoppedMatch[1] <= todayIst) return true;
+    if (task.dueDate) {
+      const dueIst = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(task.dueDate));
+      if (dueIst < todayIst) return true;
+    }
+    return false;
+  };
 
   // Edit Task State (Manager only)
   const [editingTask, setEditingTask] = useState<any>(null);
+  const [editApplyToPast, setEditApplyToPast] = useState(false);
   const [editTaskType, setEditTaskType] = useState('');
   const [editIsCustomTaskType, setEditIsCustomTaskType] = useState(false);
   const [editTaskName, setEditTaskName] = useState('');
@@ -1467,11 +1537,15 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
         if (isSun) continue;
 
         dailyTasksList.forEach((t: any) => {
+          const stoppedMatch = (t.description || '').match(/STOPPED_FROM:(\d{4}-\d{2}-\d{2})/);
+          if (stoppedMatch && currentDStr >= stoppedMatch[1]) return;
           if (t.dueDate) {
             const taskEndStr = format(new Date(t.dueDate), 'yyyy-MM-dd');
             if (currentDStr > taskEndStr) return;
           }
-          const taskCreatedStr = format(new Date(t.createdAt), 'yyyy-MM-dd');
+          const taskCreatedStr = t.startDate
+            ? format(new Date(t.startDate), 'yyyy-MM-dd')
+            : format(new Date(t.createdAt), 'yyyy-MM-dd');
           if (currentDStr < taskCreatedStr) return;
 
           total++;
@@ -1707,11 +1781,17 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
 
       const details = parseTaskTitleDetails(t);
       const timelineType = details.timelineType || t.frequency || 'DAILY';
-      const taskCreatedStr = format(new Date(t.createdAt), 'yyyy-MM-dd');
+      const taskCreatedStr = t.startDate
+        ? format(new Date(t.startDate), 'yyyy-MM-dd')
+        : (details.startDate ? format(new Date(details.startDate), 'yyyy-MM-dd') : format(new Date(t.createdAt), 'yyyy-MM-dd'));
+
+      const stoppedMatch = (t.description || '').match(/STOPPED_FROM:(\d{4}-\d{2}-\d{2})/);
+      const isStoppedOnOrBeforeTarget = Boolean(stoppedMatch && targetDateStr >= stoppedMatch[1]);
 
       // For DAILY tasks: Active every workday (Mon - Sat) starting from creation date onwards, excluding Sunday!
       if (timelineType === 'DAILY') {
         if (targetDateStr < taskCreatedStr) return false;
+        if (isStoppedOnOrBeforeTarget) return false;
         if (t.dueDate) {
           const taskEndStr = format(new Date(t.dueDate), 'yyyy-MM-dd');
           if (targetDateStr > taskEndStr) return false;
@@ -1724,6 +1804,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       // For WEEKLY tasks: Active on selected weekdays starting from creation date onwards!
       if (timelineType === 'WEEKLY') {
         if (targetDateStr < taskCreatedStr) return false;
+        if (isStoppedOnOrBeforeTarget) return false;
         if (t.dueDate) {
           const taskEndStr = format(new Date(t.dueDate), 'yyyy-MM-dd');
           if (targetDateStr > taskEndStr) return false;
@@ -1739,6 +1820,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       // For MONTHLY tasks: Active on scheduled day range (e.g. Day 25 to 30) of each month!
       if (timelineType === 'MONTHLY') {
         if (targetDateStr < taskCreatedStr) return false;
+        if (isStoppedOnOrBeforeTarget) return false;
         if (t.dueDate) {
           const taskEndStr = format(new Date(t.dueDate), 'yyyy-MM-dd');
           if (targetDateStr > taskEndStr) return false;
@@ -2822,8 +2904,13 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
   };
 
   const handleOpenEditModal = (task: any) => {
+    if (isPastOrStoppedTask(task) && !isAdmin) {
+      alert('Only Admin can edit past or stopped task records.');
+      return;
+    }
     const details = parseTaskTitleDetails(task);
     setEditingTask(task);
+    setEditApplyToPast(isPastOrStoppedTask(task));
     setEditTaskType(details.taskType || '');
     setEditIsCustomTaskType(false);
     setEditTaskName(details.taskName || '');
@@ -2925,11 +3012,16 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       }
       const numTarget = parseInt(String(editTarget), 10) || 0;
       updatedDesc = replaceOrAppend(updatedDesc, 'TARGET', String(numTarget));
-      const finalEditStartDate = (editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY')
-        ? `${format(new Date(), 'yyyy-MM-dd')}T10:00:00` 
+      const isPastTask = isPastOrStoppedTask(editingTask);
+      const editScope = isAdmin && (editApplyToPast || isPastTask) ? 'include_past' : 'from_today';
+      const preservePastStart = isEditRecurring && editScope === 'include_past' && (editingTask.startDate || editingTask.createdAt);
+      const finalEditStartDate = isEditRecurring
+        ? (preservePastStart
+            ? new Date(editingTask.startDate || editingTask.createdAt).toISOString()
+            : `${format(new Date(), 'yyyy-MM-dd')}T10:00:00`)
         : (editStartDate ? new Date(editStartDate).toISOString() : new Date().toISOString());
-      const finalEditDueDate = (editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY')
-        ? null 
+      const finalEditDueDate = isEditRecurring
+        ? (editScope === 'include_past' ? editingTask.dueDate : null)
         : (editDueDate ? new Date(editDueDate).toISOString() : null);
 
       updatedDesc = replaceOrAppend(updatedDesc, 'START_DATE', new Date(finalEditStartDate).toISOString());
@@ -2956,7 +3048,8 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
           assignedToId: editAssignedToId,
           startDate: new Date(finalEditStartDate).toISOString(),
           dueDate: finalEditDueDate,
-          frequency: editTimelineType
+          frequency: editTimelineType,
+          editScope
         })
       });
 
@@ -2966,14 +3059,21 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       }
 
       const updatedTask = await res.json();
-      setLocalTasks((prev: any[]) => prev.map((t: any) => t.id === editingTask.id ? { 
-        ...t, 
-        ...updatedTask, 
-        startDate: new Date(finalEditStartDate).toISOString(), 
-        dueDate: finalEditDueDate, 
-        frequency: editTimelineType, 
-        description: updatedDesc 
-      } : t));
+      if (updatedTask.splitFromToday && updatedTask.replacedTask) {
+        setLocalTasks((prev: Array<{ id: string } & Record<string, unknown>>) => [
+          updatedTask,
+          ...prev.map((t) => (t.id === editingTask.id ? updatedTask.replacedTask : t))
+        ]);
+      } else {
+        setLocalTasks((prev: any[]) => prev.map((t: any) => t.id === editingTask.id ? { 
+          ...t, 
+          ...updatedTask, 
+          startDate: new Date(finalEditStartDate).toISOString(), 
+          dueDate: finalEditDueDate, 
+          frequency: editTimelineType, 
+          description: updatedDesc 
+        } : t));
+      }
 
       setEditingTask(null);
       alert("Task updated successfully!");
@@ -3083,6 +3183,63 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
     }
   };
 
+  const getEffectiveTaskForDateFilter = (
+    t: {
+      status?: string;
+      frequency?: string;
+      completedAt?: string | Date | null;
+      updatedAt?: string | Date | null;
+      title?: string;
+      description?: string | null;
+    },
+    timelineType?: string
+  ) => {
+    const resolvedTimeline = timelineType || parseTaskTitleDetails(t).timelineType || t.frequency || 'DAILY';
+    const isRecurring = resolvedTimeline === 'DAILY' || resolvedTimeline === 'WEEKLY' || resolvedTimeline === 'MONTHLY';
+
+    if (dateFilter === 'Custom' && dateRange.from && isRecurring) {
+      const todayStr = format(new Date(), 'yyyy-MM-dd');
+      const fromStr = format(dateRange.from, 'yyyy-MM-dd');
+      const toStr = format(dateRange.to || dateRange.from, 'yyyy-MM-dd');
+
+      if (fromStr > todayStr) {
+        return {
+          status: 'ASSIGNED',
+          completedAt: null,
+          isFutureView: true,
+          isPastView: false
+        };
+      }
+
+      if (toStr < todayStr) {
+        const isDone = t.status === 'COMPLETED' || t.status === 'VERIFIED';
+        const compDate = t.completedAt ? new Date(t.completedAt) : (isDone && t.updatedAt ? new Date(t.updatedAt) : null);
+        const compDateStr = compDate ? format(compDate, 'yyyy-MM-dd') : null;
+        if (isDone && (!compDateStr || compDateStr < fromStr || compDateStr > toStr)) {
+          return {
+            status: 'ASSIGNED',
+            completedAt: null,
+            isFutureView: false,
+            isPastView: true
+          };
+        }
+        return {
+          status: t.status,
+          completedAt: t.completedAt,
+          isFutureView: false,
+          isPastView: true
+        };
+      }
+    }
+
+    return {
+      status: t.status,
+      completedAt: t.completedAt,
+      isFutureView: false,
+      isPastView: false
+    };
+  };
+
   const isTaskInDateFilter = (t: any) => {
     const details = parseTaskTitleDetails(t);
     const taskStart = details.startDate ? new Date(details.startDate) : (t.startDate ? new Date(t.startDate) : new Date(t.createdAt));
@@ -3095,6 +3252,21 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
     const timelineType = details.timelineType || t.frequency || 'DAILY';
     const weekDays = details.weekDays || [];
 
+    // Respect stop/end date on recurring tasks (t.dueDate or STOPPED_FROM:YYYY-MM-DD)
+    let recurringEnd: Date | null = null;
+    if (t.dueDate) {
+      recurringEnd = new Date(t.dueDate);
+      recurringEnd.setHours(23, 59, 59, 999);
+    }
+    const stoppedFromMatch = (t.description || '').match(/STOPPED_FROM:(\d{4}-\d{2}-\d{2})/);
+    if (stoppedFromMatch) {
+      const stopCutoff = new Date(`${stoppedFromMatch[1]}T00:00:00`);
+      stopCutoff.setMilliseconds(-1);
+      if (!recurringEnd || stopCutoff < recurringEnd) {
+        recurringEnd = stopCutoff;
+      }
+    }
+
     // Check if a specific calendar date satisfies the task timeline rule
     const dateMatchesTimeline = (date: Date) => {
       const d = new Date(date);
@@ -3103,6 +3275,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       // DAILY TASK: Starts on creation day (taskStart) and repeats every workday (Mon–Sat), excluding Sunday!
       if (timelineType === 'DAILY') {
         if (d < taskStart) return false;
+        if (recurringEnd && d > recurringEnd) return false;
         if (d.getDay() === 0) return false; // Sunday is an off day: daily tasks do not assign on Sundays
         return true;
       }
@@ -3110,6 +3283,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       // WEEKLY TASK: Starts on creation day (taskStart) and repeats on selected weekdays every week!
       if (timelineType === 'WEEKLY') {
         if (d < taskStart) return false;
+        if (recurringEnd && d > recurringEnd) return false;
         if (!weekDays || weekDays.length === 0) return true;
         const dayIdx = d.getDay(); // 0 = Sunday, 1 = Monday...
         const mapDay = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][dayIdx];
@@ -3119,6 +3293,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       // MONTHLY TASK: Repeats between monthStartDay and monthEndDay of each month!
       if (timelineType === 'MONTHLY') {
         if (d < taskStart) return false;
+        if (recurringEnd && d > recurringEnd) return false;
         const dNum = d.getDate();
         const startDay = details.monthStartDay || details.monthDay || 1;
         const endDay = details.monthEndDay || startDay;
@@ -3132,39 +3307,15 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       return true;
     };
 
-    if (dateFilter === 'Custom' && dateRange.from) {
-      const from = new Date(dateRange.from);
-      const to = dateRange.to ? new Date(dateRange.to) : new Date(dateRange.from);
-      from.setHours(0, 0, 0, 0);
-      to.setHours(23, 59, 59, 999);
-
-      if (timelineType === 'DAILY') {
+    const doesRangeMatchTimeline = (from: Date, to: Date) => {
+      const isRecurring = timelineType === 'DAILY' || timelineType === 'WEEKLY' || timelineType === 'MONTHLY';
+      if (isRecurring) {
         if (to < taskStart) return false;
+        if (recurringEnd && from > recurringEnd) return false;
         const checkStart = new Date(Math.max(taskStart.getTime(), from.getTime()));
+        const checkEnd = recurringEnd ? new Date(Math.min(to.getTime(), recurringEnd.getTime())) : to;
         const cur = new Date(checkStart);
-        while (cur <= to) {
-          if (cur.getDay() !== 0) return true;
-          cur.setDate(cur.getDate() + 1);
-        }
-        return false;
-      }
-
-      if (timelineType === 'WEEKLY') {
-        if (to < taskStart) return false;
-        const checkStart = new Date(Math.max(taskStart.getTime(), from.getTime()));
-        const cur = new Date(checkStart);
-        while (cur <= to) {
-          if (dateMatchesTimeline(cur)) return true;
-          cur.setDate(cur.getDate() + 1);
-        }
-        return false;
-      }
-
-      if (timelineType === 'MONTHLY') {
-        if (to < taskStart) return false;
-        const checkStart = new Date(Math.max(taskStart.getTime(), from.getTime()));
-        const cur = new Date(checkStart);
-        while (cur <= to) {
+        while (cur <= checkEnd) {
           if (dateMatchesTimeline(cur)) return true;
           cur.setDate(cur.getDate() + 1);
         }
@@ -3181,6 +3332,14 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
         cur.setDate(cur.getDate() + 1);
       }
       return false;
+    };
+
+    if (dateFilter === 'Custom' && dateRange.from) {
+      const from = new Date(dateRange.from);
+      const to = dateRange.to ? new Date(dateRange.to) : new Date(dateRange.from);
+      from.setHours(0, 0, 0, 0);
+      to.setHours(23, 59, 59, 999);
+      return doesRangeMatchTimeline(from, to);
     }
 
     if (dateFilter === 'Today') {
@@ -3192,97 +3351,11 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       const lastDay = new Date(firstDay);
       lastDay.setDate(firstDay.getDate() + 6);
       lastDay.setHours(23, 59, 59, 999);
-
-      if (timelineType === 'DAILY') {
-        if (lastDay < taskStart) return false;
-        const checkStart = new Date(Math.max(taskStart.getTime(), firstDay.getTime()));
-        const cur = new Date(checkStart);
-        while (cur <= lastDay) {
-          if (cur.getDay() !== 0) return true;
-          cur.setDate(cur.getDate() + 1);
-        }
-        return false;
-      }
-
-      if (timelineType === 'WEEKLY') {
-        if (lastDay < taskStart) return false;
-        const checkStart = new Date(Math.max(taskStart.getTime(), firstDay.getTime()));
-        const cur = new Date(checkStart);
-        while (cur <= lastDay) {
-          if (dateMatchesTimeline(cur)) return true;
-          cur.setDate(cur.getDate() + 1);
-        }
-        return false;
-      }
-
-      if (timelineType === 'MONTHLY') {
-        if (lastDay < taskStart) return false;
-        const checkStart = new Date(Math.max(taskStart.getTime(), firstDay.getTime()));
-        const cur = new Date(checkStart);
-        while (cur <= lastDay) {
-          if (dateMatchesTimeline(cur)) return true;
-          cur.setDate(cur.getDate() + 1);
-        }
-        return false;
-      }
-
-      if (taskStart > lastDay || taskEnd < firstDay) return false;
-
-      const checkStart = new Date(Math.max(taskStart.getTime(), firstDay.getTime()));
-      const checkEnd = new Date(Math.min(taskEnd.getTime(), lastDay.getTime()));
-      const cur = new Date(checkStart);
-      while (cur <= checkEnd) {
-        if (dateMatchesTimeline(cur)) return true;
-        cur.setDate(cur.getDate() + 1);
-      }
-      return false;
+      return doesRangeMatchTimeline(firstDay, lastDay);
     } else if (dateFilter === 'This Month') {
       const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
       const lastDayOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-
-      if (timelineType === 'DAILY') {
-        if (lastDayOfMonth < taskStart) return false;
-        const checkStart = new Date(Math.max(taskStart.getTime(), firstDayOfMonth.getTime()));
-        const cur = new Date(checkStart);
-        while (cur <= lastDayOfMonth) {
-          if (cur.getDay() !== 0) return true;
-          cur.setDate(cur.getDate() + 1);
-        }
-        return false;
-      }
-
-      if (timelineType === 'WEEKLY') {
-        if (lastDayOfMonth < taskStart) return false;
-        const checkStart = new Date(Math.max(taskStart.getTime(), firstDayOfMonth.getTime()));
-        const cur = new Date(checkStart);
-        while (cur <= lastDayOfMonth) {
-          if (dateMatchesTimeline(cur)) return true;
-          cur.setDate(cur.getDate() + 1);
-        }
-        return false;
-      }
-
-      if (timelineType === 'MONTHLY') {
-        if (lastDayOfMonth < taskStart) return false;
-        const checkStart = new Date(Math.max(taskStart.getTime(), firstDayOfMonth.getTime()));
-        const cur = new Date(checkStart);
-        while (cur <= lastDayOfMonth) {
-          if (dateMatchesTimeline(cur)) return true;
-          cur.setDate(cur.getDate() + 1);
-        }
-        return false;
-      }
-
-      if (taskStart > lastDayOfMonth || taskEnd < firstDayOfMonth) return false;
-
-      const checkStart = new Date(Math.max(taskStart.getTime(), firstDayOfMonth.getTime()));
-      const checkEnd = new Date(Math.min(taskEnd.getTime(), lastDayOfMonth.getTime()));
-      const cur = new Date(checkStart);
-      while (cur <= checkEnd) {
-        if (dateMatchesTimeline(cur)) return true;
-        cur.setDate(cur.getDate() + 1);
-      }
-      return false;
+      return doesRangeMatchTimeline(firstDayOfMonth, lastDayOfMonth);
     }
     return true;
   };
@@ -3952,9 +4025,18 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       });
 
       const totalTasks = userTasks.length;
-      const completedTasks = userTasks.filter((t: any) => t.status === 'COMPLETED' || t.status === 'VERIFIED').length;
-      const inProgressTasks = userTasks.filter((t: any) => t.status === 'IN_PROGRESS' || t.status === 'IN_REVIEW').length;
-      const pendingTasks = userTasks.filter((t: any) => t.status === 'ASSIGNED' || t.status === 'PENDING' || t.status === 'PAUSED').length;
+      const completedTasks = userTasks.filter((t: any) => {
+        const effStatus = getEffectiveTaskForDateFilter(t).status;
+        return effStatus === 'COMPLETED' || effStatus === 'VERIFIED';
+      }).length;
+      const inProgressTasks = userTasks.filter((t: any) => {
+        const effStatus = getEffectiveTaskForDateFilter(t).status;
+        return effStatus === 'IN_PROGRESS' || effStatus === 'IN_REVIEW';
+      }).length;
+      const pendingTasks = userTasks.filter((t: any) => {
+        const effStatus = getEffectiveTaskForDateFilter(t).status;
+        return effStatus === 'ASSIGNED' || effStatus === 'PENDING' || effStatus === 'PAUSED';
+      }).length;
       const percent = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
       return {
@@ -6786,20 +6868,21 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                           }
 
                           if (statusFilter !== 'all') {
+                            const effStatus = getEffectiveTaskForDateFilter(t).status;
                             if (statusFilter === 'COMPLETED') {
-                              if (t.status !== 'COMPLETED' && t.status !== 'VERIFIED') return false;
+                              if (effStatus !== 'COMPLETED' && effStatus !== 'VERIFIED') return false;
                             } else if (statusFilter === 'ASSIGNED') {
-                              if (t.status !== 'ASSIGNED' && t.status !== 'PENDING') return false;
+                              if (effStatus !== 'ASSIGNED' && effStatus !== 'PENDING') return false;
                             } else if (statusFilter === 'IN_PROGRESS') {
-                              if (t.status !== 'IN_PROGRESS' && t.status !== 'IN_REVIEW') return false;
+                              if (effStatus !== 'IN_PROGRESS' && effStatus !== 'IN_REVIEW') return false;
                             } else if (statusFilter === 'PAUSED') {
-                              if (t.status !== 'PAUSED') return false;
+                              if (effStatus !== 'PAUSED') return false;
                             } else if (statusFilter === 'SUBMITTED') {
-                              if (t.status !== 'IN_REVIEW' && t.status !== 'SUBMITTED' && t.status !== 'ASSIGNED') return false;
+                              if (effStatus !== 'IN_REVIEW' && effStatus !== 'SUBMITTED' && effStatus !== 'ASSIGNED') return false;
                             } else if (statusFilter === 'VERIFIED') {
-                              if (t.status !== 'VERIFIED' && t.status !== 'COMPLETED') return false;
+                              if (effStatus !== 'VERIFIED' && effStatus !== 'COMPLETED') return false;
                             } else {
-                              if (t.status !== statusFilter) return false;
+                              if (effStatus !== statusFilter) return false;
                             }
                           }
 
@@ -6914,13 +6997,16 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                               <td className="p-3 text-center">
                                 <div className="flex flex-col items-center justify-center gap-1">
                                   {(() => {
-                                    const isDone = task.status === 'COMPLETED' || task.status === 'VERIFIED';
-                                    const completionDate = task.completedAt 
-                                      ? new Date(task.completedAt) 
+                                    const eff = getEffectiveTaskForDateFilter(task, timelineType);
+                                    const displayStatus = eff.status;
+                                    const isDone = displayStatus === 'COMPLETED' || displayStatus === 'VERIFIED';
+                                    const completionDate = eff.completedAt
+                                      ? new Date(eff.completedAt)
                                       : (isDone && task.updatedAt ? new Date(task.updatedAt) : null);
-                                    const isDueOverdue = !isDone && (
+                                    const isDueOverdue = !isDone && !eff.isFutureView && (
                                       (timelineType === 'DAILY' || timelineType === 'WEEKLY' || timelineType === 'MONTHLY')
                                         ? (() => {
+                                            if (eff.isPastView) return true;
                                             const now = new Date();
                                             if (timelineType === 'DAILY' && now.getDay() === 0) return false;
                                             if (timelineType === 'WEEKLY') {
@@ -6970,7 +7056,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                       return (
                                         <div className="flex flex-col items-center gap-0.5">
                                           <span className="inline-flex px-2.5 py-0.5 text-xs font-bold rounded-full bg-green-100 text-green-700 border border-green-200">
-                                            {task.status}
+                                            {displayStatus}
                                           </span>
                                           {completionDate && (
                                             <span className="text-[10px] text-gray-400 font-mono font-medium whitespace-nowrap">
@@ -6983,11 +7069,11 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
 
                                     return (
                                       <span className={`inline-flex px-2.5 py-0.5 text-xs font-bold rounded-full ${
-                                        task.status === 'IN_PROGRESS' || task.status === 'IN_REVIEW'
+                                        displayStatus === 'IN_PROGRESS' || displayStatus === 'IN_REVIEW'
                                           ? 'bg-blue-100 text-blue-700 border border-blue-200'
                                           : 'bg-amber-100 text-amber-700 border border-amber-200'
                                       }`}>
-                                        {task.status}
+                                        {displayStatus}
                                       </span>
                                     );
                                   })()}
@@ -7024,7 +7110,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                         <DialogTitle className="text-xl md:text-2xl font-bold text-gray-900 flex items-center justify-between pr-8">
                                           <span>Task Details & Action</span>
                                           <div className="flex items-center gap-2">
-                                            {isManager && (
+                                            {isManager && (!isPastOrStoppedTask(task) || isAdmin) && (
                                               <Button 
                                                 size="sm" 
                                                 variant="outline"
@@ -7815,6 +7901,27 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                       className="w-full text-xs p-3.5 rounded-xl border border-gray-300/70 focus:outline-none focus:ring-2 focus:ring-[#CC9630]/30 focus:border-[#CC9630] bg-white/60 hover:bg-white/70 focus:bg-white/95 transition-all text-gray-800 placeholder:text-gray-400 resize-y min-h-[75px]"
                     />
                   </div>
+
+                  {(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') && (
+                    <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-xs text-amber-900 space-y-2">
+                      <p className="font-medium">
+                        {isPastOrStoppedTask(editingTask)
+                          ? 'Admin Past-Record Edit: Updating this stopped/past record.'
+                          : `Changes will apply from Today (${format(new Date(), 'dd MMM yyyy')}) onwards. Past records before today will stay preserved.`}
+                      </p>
+                      {isAdmin && !isPastOrStoppedTask(editingTask) && (
+                        <label className="flex items-center gap-2 cursor-pointer font-semibold text-gray-800">
+                          <input
+                            type="checkbox"
+                            checked={editApplyToPast}
+                            onChange={(e) => setEditApplyToPast(e.target.checked)}
+                            className="rounded text-[#CC9630]"
+                          />
+                          <span>Also update past records (Admin only)</span>
+                        </label>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -7829,7 +7936,13 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                 </Button>
                 <Button 
                   onClick={handleSaveEditedTask}
-                  disabled={isSavingEdit || !editTaskName.trim() || !editAssignedToId || !editStartDate.trim() || !editDueDate.trim() || (!!editAssignedToId && getAttendance(editAssignedToId, editDueDate.split('T')[0]) === 'AB')}
+                  disabled={
+                    isSavingEdit ||
+                    !editTaskName.trim() ||
+                    !editAssignedToId ||
+                    (!(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') &&
+                      (!editStartDate.trim() || !editDueDate.trim() || getAttendance(editAssignedToId, editDueDate.split('T')[0]) === 'AB'))
+                  }
                   className="bg-[#CC9630] hover:bg-[#B3832A] text-white font-semibold rounded-xl px-5 text-xs shadow-xs"
                 >
                   {isSavingEdit ? 'Saving Changes...' : 'Save Changes'}

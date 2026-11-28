@@ -71,9 +71,11 @@ export function AttendanceTrackerWidget({
   const [mounted, setMounted] = useState(false);
   const [initialCheckDone, setInitialCheckDone] = useState(false);
   const [isCheckingIn, setIsCheckingIn] = useState(false);
+  const [isStartingBreak, setIsStartingBreak] = useState(false);
   const [isResuming, setIsResuming] = useState(false);
   const [sundayDismissed, setSundayDismissed] = useState(false);
   const [modalDismissed, setModalDismissed] = useState(false);
+  const [checkInError, setCheckInError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
   const [showCelebration, setShowCelebration] = useState(false);
 
@@ -89,6 +91,14 @@ export function AttendanceTrackerWidget({
     currentBreak: null,
     breaks: [],
   });
+
+  const sessionRef = useRef<AttendanceSession>(session);
+  const isCheckingInRef = useRef(false);
+  const isBreakActionRef = useRef(false);
+
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
 
   const [workSeconds, setWorkSeconds] = useState(0);
   const [breakSeconds, setBreakSeconds] = useState(0);
@@ -116,11 +126,20 @@ export function AttendanceTrackerWidget({
   // Helper to sync user attendance from DB
   const refreshUserSessionFromDb = async (uid: string, todayDate: string, key: string) => {
     try {
-      const res = await fetch(`/api/attendance?date=${todayDate}&userId=${uid}&_t=${Date.now()}`);
+      const res = await fetch(`/api/attendance?date=${todayDate}&userId=${uid}&_t=${Date.now()}`, {
+        cache: 'no-store'
+      });
+      if (!res.ok) {
+        console.warn(`Failed to verify attendance session from DB (status: ${res.status})`);
+        return;
+      }
       const data = await res.json();
-      const rec = data.attendances?.[0];
+      if (!data || !Array.isArray(data.attendances)) {
+        return;
+      }
+      const rec = data.attendances[0];
 
-      if (rec && rec.checkInTime) {
+      if (rec && rec.checkInTime && rec.status !== 'ABSENT') {
         const cTime = new Date(rec.checkInTime).getTime();
         let coTime = rec.checkOutTime ? new Date(rec.checkOutTime).getTime() : null;
         let cb = rec.currentBreakType && rec.currentBreakStart ? {
@@ -162,31 +181,31 @@ export function AttendanceTrackerWidget({
           currentBreak: cb,
           breaks: brs
         };
+        sessionRef.current = dbSession;
         setSession(dbSession);
+        setCheckInError(null);
         try {
           localStorage.setItem(key, JSON.stringify(dbSession));
         } catch {}
       } else {
-        // If current session is already active today (e.g. just checked in), do not overwrite with IDLE
-        setSession((prev) => {
-          if (prev.date === todayDate && (prev.status === 'WORKING' || prev.status === 'ON_BREAK')) {
-            return prev;
-          }
-          return {
-            date: todayDate,
-            status: 'IDLE',
-            checkInTime: null,
-            checkOutTime: null,
-            currentBreak: null,
-            breaks: [],
-          };
-        });
-        setWorkSeconds((prev) => (session.date === todayDate && session.status !== 'IDLE' ? prev : 0));
-        setBreakSeconds((prev) => (session.date === todayDate && session.status !== 'IDLE' ? prev : 0));
+        // Do not clobber an in-flight check-in request
+        if (isCheckingInRef.current) {
+          return;
+        }
+        const idleSession: AttendanceSession = {
+          date: todayDate,
+          status: 'IDLE',
+          checkInTime: null,
+          checkOutTime: null,
+          currentBreak: null,
+          breaks: [],
+        };
+        sessionRef.current = idleSession;
+        setSession(idleSession);
+        setWorkSeconds(0);
+        setBreakSeconds(0);
         try {
-          if (session.status === 'IDLE') {
-            localStorage.removeItem(key);
-          }
+          localStorage.removeItem(key);
         } catch {}
       }
     } catch (err) {
@@ -264,7 +283,7 @@ export function AttendanceTrackerWidget({
     }
   }, [userId]);
 
-  // Listen to remote attendance session updates (e.g. from attendance sheet)
+  // Listen to remote attendance session updates (same tab & cross-tab via BroadcastChannel)
   useEffect(() => {
     if (!userId) return;
 
@@ -280,11 +299,28 @@ export function AttendanceTrackerWidget({
     };
 
     window.addEventListener('attendance-session-updated', handleSessionUpdateEvent as EventListener);
-    return () => window.removeEventListener('attendance-session-updated', handleSessionUpdateEvent as EventListener);
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      channel = new BroadcastChannel('vastu-attendance-sync');
+      channel.onmessage = (event: MessageEvent<{ type?: string; userId?: string }>) => {
+        if (event.data?.type === 'ATTENDANCE_UPDATED' && (!event.data.userId || event.data.userId === userId)) {
+          const todayStr = format(new Date(), 'yyyy-MM-dd');
+          const storageKey = getStorageKey(userId);
+          refreshUserSessionFromDb(userId, todayStr, storageKey);
+        }
+      };
+    } catch {}
+
+    return () => {
+      window.removeEventListener('attendance-session-updated', handleSessionUpdateEvent as EventListener);
+      channel?.close();
+    };
   }, [userId]);
 
   // Save session whenever it changes
   const updateSession = (newSession: AttendanceSession) => {
+    sessionRef.current = newSession;
     setSession(newSession);
     try {
       const storageKey = getStorageKey(userId);
@@ -298,32 +334,87 @@ export function AttendanceTrackerWidget({
     }
   };
 
-  // Helper to sync state changes to API
-  const syncAttendanceToApi = async (payload: any) => {
-    if (!userId) return;
-    try {
-      const todayDateStr = format(new Date(), 'yyyy-MM-dd');
-      const res = await fetch('/api/attendance', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId,
-          date: todayDateStr,
-          ...payload
-        })
-      });
-      const data = await res.json();
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('attendance-session-updated', { detail: data?.attendance }));
-        try {
-          const bc = new BroadcastChannel('vastu-attendance-sync');
-          bc.postMessage({ type: 'ATTENDANCE_UPDATED', userId, date: todayDateStr });
-          bc.close();
-        } catch {}
-      }
-    } catch (err) {
-      console.error('Failed to sync attendance state to API:', err);
+  // Helper to sync state changes to API with retry and strict response verification
+  const syncAttendanceToApi = async (
+    payload: Record<string, unknown>,
+    retries = 2
+  ): Promise<{
+    ok: boolean;
+    attendance?: { userId?: string; checkInTime?: string | null };
+    updatedTasks?: Array<{ id: string; status: string; startedAt: string | null; timeSpent: number; description: string | null }>;
+    error?: string;
+  }> => {
+    if (!userId) {
+      return { ok: false, error: 'User session not found. Please refresh and log in again.' };
     }
+    const todayDateStr = format(new Date(), 'yyyy-MM-dd');
+    let lastError = 'Failed to sync attendance. Please check your internet connection and try again.';
+
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const res = await fetch('/api/attendance', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId,
+            date: todayDateStr,
+            ...payload
+          })
+        });
+
+        let data: {
+          attendance?: { userId?: string; checkInTime?: string | null };
+          updatedTasks?: Array<{ id: string; status: string; startedAt: string | null; timeSpent: number; description: string | null }>;
+          error?: string;
+        } | null = null;
+        try {
+          data = await res.json();
+        } catch {
+          data = null;
+        }
+
+        if (!res.ok) {
+          if (res.status === 401) {
+            return { ok: false, error: 'Your login session expired. Please sign in again and check in.' };
+          }
+          lastError = data?.error || `Failed to save attendance (HTTP ${res.status})`;
+          // Only retry transient 5xx server/pooler errors
+          if (res.status >= 500 && attempt < retries) {
+            await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+            continue;
+          }
+          return { ok: false, error: lastError };
+        }
+
+        if (!data?.attendance) {
+          return { ok: false, error: 'Server did not confirm the attendance record. Please try again.' };
+        }
+
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('attendance-session-updated', {
+              detail: { ...data.attendance, updatedTasks: data.updatedTasks }
+            })
+          );
+          try {
+            const bc = new BroadcastChannel('vastu-attendance-sync');
+            bc.postMessage({ type: 'ATTENDANCE_UPDATED', userId, date: todayDateStr });
+            bc.close();
+          } catch {}
+        }
+
+        return { ok: true, attendance: data.attendance, updatedTasks: data.updatedTasks };
+      } catch (err) {
+        console.error('Failed to sync attendance state to API:', err);
+        lastError = 'Network error while saving attendance. Please check your connection and try again.';
+        if (attempt < retries) {
+          await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+          continue;
+        }
+      }
+    }
+
+    return { ok: false, error: lastError };
   };
 
   // Timer loop
@@ -434,37 +525,57 @@ export function AttendanceTrackerWidget({
 
   // Actions
   const handleCheckIn = async () => {
+    if (isCheckingInRef.current || isCheckingIn) return;
+    isCheckingInRef.current = true;
     setIsCheckingIn(true);
+    setCheckInError(null);
     try {
       const now = Date.now();
       const todayStr = format(new Date(), 'yyyy-MM-dd');
 
+      // Wait for database confirmation before updating localStorage or showing celebration
+      const result = await syncAttendanceToApi({
+        action: 'CHECK_IN',
+        status: 'PRESENT',
+        checkInTime: new Date(now).toISOString(),
+        note: 'Checked in via portal header timer'
+      });
+
+      if (!result.ok || !result.attendance) {
+        const errMsg = result.error || 'Could not save check-in. Please try again.';
+        setCheckInError(errMsg);
+        if (sessionRef.current.status === 'IDLE') {
+          setModalDismissed(false);
+        } else if (typeof window !== 'undefined') {
+          window.alert(errMsg);
+        }
+        return;
+      }
+
+      const confirmedCheckInMs = result.attendance.checkInTime
+        ? new Date(result.attendance.checkInTime).getTime()
+        : now;
+
       const nextSession: AttendanceSession = {
         date: todayStr,
         status: 'WORKING',
-        checkInTime: now,
+        checkInTime: isNaN(confirmedCheckInMs) ? now : confirmedCheckInMs,
         checkOutTime: null,
         currentBreak: null,
         breaks: [],
       };
 
       updateSession(nextSession);
-
-      // Trigger Mango check-in celebration burst INSTANTLY on click!
       setShowCelebration(true);
-
-      // Sync with backend API in the background
-      syncAttendanceToApi({
-        action: 'CHECK_IN',
-        status: 'PRESENT',
-        checkInTime: new Date(now).toISOString(),
-        note: 'Checked in via portal header timer'
-      }).catch((err) => {
-        console.error('Background attendance sync error:', err);
-      });
     } catch (err) {
       console.error('Error during check in:', err);
+      const errMsg = 'Unexpected error while checking in. Please try again.';
+      setCheckInError(errMsg);
+      if (sessionRef.current.status === 'IDLE') {
+        setModalDismissed(false);
+      }
     } finally {
+      isCheckingInRef.current = false;
       setIsCheckingIn(false);
     }
   };
@@ -477,32 +588,50 @@ export function AttendanceTrackerWidget({
   };
 
   const handleStartBreak = async (breakLabel: string, now: number) => {
-    if (session.status !== 'WORKING') return;
-
-    const nextSession: AttendanceSession = {
-      ...session,
-      status: 'ON_BREAK',
-      currentBreak: {
-        type: breakLabel,
-        startTime: now,
-      },
-    };
-
-    updateSession(nextSession);
+    if (session.status !== 'WORKING' || isBreakActionRef.current) return;
+    isBreakActionRef.current = true;
+    setIsStartingBreak(true);
     setBreakMenuOpen(false);
 
-    // Sync to backend API
-    await syncAttendanceToApi({
-      action: 'START_BREAK',
-      status: 'PRESENT',
-      checkInTime: session.checkInTime ? new Date(session.checkInTime).toISOString() : undefined,
-      currentBreakType: breakLabel,
-      currentBreakStart: new Date(now).toISOString()
-    });
+    try {
+      const result = await syncAttendanceToApi({
+        action: 'START_BREAK',
+        status: 'PRESENT',
+        checkInTime: session.checkInTime ? new Date(session.checkInTime).toISOString() : undefined,
+        currentBreakType: breakLabel,
+        currentBreakStart: new Date(now).toISOString()
+      });
+
+      if (!result.ok) {
+        if (typeof window !== 'undefined') {
+          window.alert(result.error || 'Failed to start break. Please try again.');
+        }
+        return;
+      }
+
+      const nextSession: AttendanceSession = {
+        ...sessionRef.current,
+        status: 'ON_BREAK',
+        currentBreak: {
+          type: breakLabel,
+          startTime: now,
+        },
+      };
+      updateSession(nextSession);
+    } catch (err) {
+      console.error('Error starting break:', err);
+      if (typeof window !== 'undefined') {
+        window.alert('Failed to start break. Please try again.');
+      }
+    } finally {
+      isBreakActionRef.current = false;
+      setIsStartingBreak(false);
+    }
   };
 
   const handleResumeWorking = async () => {
-    if (session.status !== 'ON_BREAK' || !session.currentBreak) return;
+    if (session.status !== 'ON_BREAK' || !session.currentBreak || isBreakActionRef.current) return;
+    isBreakActionRef.current = true;
     setIsResuming(true);
     try {
       const now = Date.now();
@@ -521,33 +650,46 @@ export function AttendanceTrackerWidget({
         durationSeconds: duration,
       };
 
-      const nextSession: AttendanceSession = {
-        ...session,
-        status: 'WORKING',
-        currentBreak: null,
-        breaks: [...session.breaks, completedBreak],
-      };
+      const nextBreaks = [...session.breaks, completedBreak];
 
-      updateSession(nextSession);
-      setBreakSeconds(0);
-
-      // Sync to backend API
-      await syncAttendanceToApi({
+      const result = await syncAttendanceToApi({
         action: 'END_BREAK',
         status: 'PRESENT',
         checkInTime: session.checkInTime ? new Date(session.checkInTime).toISOString() : undefined,
         currentBreakType: null,
         currentBreakStart: null,
-        breaks: nextSession.breaks
+        breaks: nextBreaks
       });
+
+      if (!result.ok) {
+        if (typeof window !== 'undefined') {
+          window.alert(result.error || 'Failed to resume work. Please try again.');
+        }
+        return;
+      }
+
+      const nextSession: AttendanceSession = {
+        ...sessionRef.current,
+        status: 'WORKING',
+        currentBreak: null,
+        breaks: nextBreaks,
+      };
+
+      updateSession(nextSession);
+      setBreakSeconds(0);
     } catch (err) {
       console.error('Error resuming work:', err);
+      if (typeof window !== 'undefined') {
+        window.alert('Failed to resume work. Please try again.');
+      }
     } finally {
+      isBreakActionRef.current = false;
       setIsResuming(false);
     }
   };
 
   const handleCheckOut = async () => {
+    const prevSession = session;
     const now = Date.now();
     const updatedBreaks = [...session.breaks];
 
@@ -590,8 +732,8 @@ export function AttendanceTrackerWidget({
       ? new Date(session.checkInTime).toISOString()
       : undefined;
 
-    // Sync to backend API
-    await syncAttendanceToApi({
+    // Sync to backend API; rollback if DB fails
+    const result = await syncAttendanceToApi({
       action: 'CHECK_OUT',
       status: checkoutStatus,
       checkInTime: checkInIso,
@@ -600,6 +742,12 @@ export function AttendanceTrackerWidget({
       currentBreakStart: null,
       breaks: updatedBreaks
     });
+    if (!result.ok) {
+      updateSession(prevSession);
+      if (typeof window !== 'undefined') {
+        window.alert(result.error || 'Check-out failed. Please try again.');
+      }
+    }
   };
 
   if (!mounted) {
@@ -765,6 +913,11 @@ export function AttendanceTrackerWidget({
 
               {/* Action Buttons */}
               <div className="flex flex-col gap-2.5">
+                {checkInError && (
+                  <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 text-left">
+                    {checkInError}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={handleCheckIn}
@@ -844,6 +997,7 @@ export function AttendanceTrackerWidget({
             size="sm"
             variant="ghost"
             onClick={() => setBreakMenuOpen(!breakMenuOpen)}
+            disabled={isStartingBreak}
             className={cn(
               "h-8 px-2.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-all cursor-pointer",
               isSimple
@@ -852,8 +1006,12 @@ export function AttendanceTrackerWidget({
             )}
             title="Take a Break (Lunch, Tea, etc.)"
           >
-            <Coffee className="h-3.5 w-3.5 text-amber-700" />
-            <span className="hidden sm:inline">Break</span>
+            {isStartingBreak ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-700" />
+            ) : (
+              <Coffee className="h-3.5 w-3.5 text-amber-700" />
+            )}
+            <span className="hidden sm:inline">{isStartingBreak ? 'Starting...' : 'Break'}</span>
             <ChevronDown className={cn("h-3 w-3 text-amber-800 transition-transform", breakMenuOpen && "rotate-180")} />
           </Button>
 
@@ -1171,6 +1329,7 @@ export function AttendanceTrackerWidget({
           size="sm"
           variant="ghost"
           onClick={handleCheckIn}
+          disabled={isCheckingIn}
           className={cn(
             "h-8 px-2 rounded-xl text-xs font-semibold flex items-center gap-1 border transition-all text-gray-600 hover:text-gray-900 cursor-pointer",
             isSimple
