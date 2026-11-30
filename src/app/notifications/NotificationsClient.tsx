@@ -33,6 +33,79 @@ function formatFileSize(bytes?: number | null) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function renderMailBody(message: string) {
+  if (!message) return null;
+  const lines = message.split('\n');
+  let headerIdx = -1;
+
+  for (let i = 0; i < lines.length - 1; i++) {
+    const line = lines[i];
+    const nextLine = lines[i + 1];
+    if (line.includes('|') && nextLine.includes('-') && /^[\s|\-]+$/.test(nextLine)) {
+      headerIdx = i;
+      break;
+    }
+  }
+
+  if (headerIdx === -1) {
+    return <div className="whitespace-pre-wrap">{message}</div>;
+  }
+
+  const headers = lines[headerIdx].split('|').map((h) => h.trim());
+  const rows: string[][] = [];
+  let rowIdx = headerIdx + 2;
+  while (rowIdx < lines.length && lines[rowIdx].includes('|')) {
+    rows.push(lines[rowIdx].split('|').map((cell) => cell.trim()));
+    rowIdx++;
+  }
+
+  const beforeText = lines.slice(0, headerIdx).join('\n').trimEnd();
+  const afterText = lines.slice(rowIdx).join('\n').trimStart();
+
+  return (
+    <div className="space-y-4">
+      {beforeText && <div className="whitespace-pre-wrap">{beforeText}</div>}
+      <div className="overflow-x-auto rounded-xl border border-amber-200/90 bg-white shadow-xs max-w-2xl">
+        <table className="w-full text-left border-collapse text-xs sm:text-sm">
+          <thead>
+            <tr className="bg-amber-50/90 border-b border-amber-200/80 text-amber-950">
+              {headers.map((header, idx) => (
+                <th
+                  key={`${header}-${idx}`}
+                  className={idx === 0 ? 'py-2.5 px-3.5 font-extrabold w-20 text-center' : 'py-2.5 px-4 font-extrabold'}
+                >
+                  {header}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {rows.map((row, rIdx) => (
+              <tr key={rIdx} className={rIdx % 2 === 1 ? 'bg-gray-50/50 hover:bg-amber-50/30' : 'hover:bg-amber-50/30'}>
+                {row.map((cell, cIdx) => (
+                  <td
+                    key={cIdx}
+                    className={
+                      cIdx === 0
+                        ? 'py-2.5 px-3.5 text-center font-bold text-gray-600'
+                        : cIdx === 1
+                          ? 'py-2.5 px-4 font-semibold text-gray-900'
+                          : 'py-2.5 px-4 font-medium text-amber-800'
+                    }
+                  >
+                    {cell}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {afterText && <div className="whitespace-pre-wrap">{afterText}</div>}
+    </div>
+  );
+}
+
 function getDocumentIcon(fileName?: string | null) {
   const ext = fileName?.split('.').pop()?.toLowerCase();
   if (['xls', 'xlsx', 'csv'].includes(ext || '')) {
@@ -911,8 +984,8 @@ export default function NotificationsClient({
                           </div>
 
                           {/* Message Body */}
-                          <div className="p-5 text-gray-800 text-sm leading-relaxed whitespace-pre-wrap font-sans">
-                            {msg.message}
+                          <div className="p-5 text-gray-800 text-sm leading-relaxed font-sans">
+                            {renderMailBody(msg.message)}
                           </div>
 
                           {/* Attachment (if any) */}

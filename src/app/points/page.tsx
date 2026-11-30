@@ -1,7 +1,8 @@
 import { cookies } from 'next/headers';
 import { verifyToken, getCachedUser } from '@/lib/auth/jwt';
-import { prisma } from '@/lib/db/prisma';
+import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { Prisma } from '@prisma/client';
+import { buildScopedMemberWhere } from '@/lib/points/scope';
 import PointsClient from './PointsClient';
 
 export const dynamic = 'force-dynamic';
@@ -34,43 +35,19 @@ export default async function PointsPage() {
     );
   }
 
-  // Check if role is manager or admin
-  const isManagerOrAdmin = ['ADMIN', 'CEO', 'SUPER_ADMIN', 'DEPARTMENT_MANAGER', 'TL'].includes(currentUser.role.name);
+  const memberWhere = buildScopedMemberWhere({
+    id: currentUser.id,
+    roleName: currentUser.role.name,
+    departmentId: currentUser.departmentId,
+  });
 
-  let teamMembers: TeamMemberItem[] = [];
-  if (isManagerOrAdmin) {
-    const isGlobal = ['ADMIN', 'CEO', 'SUPER_ADMIN'].includes(currentUser.role.name);
-
-    const buildWhere = (): Prisma.UserWhereInput => {
-      const where: Prisma.UserWhereInput = { status: 'ACTIVE' };
-      if (!isGlobal) {
-        const conditions: Prisma.UserWhereInput[] = [{ managerId: currentUser.id }];
-        if (currentUser.departmentId) {
-          conditions.push({ departmentId: currentUser.departmentId });
-          conditions.push({ department: { parentId: currentUser.departmentId } });
-        }
-        where.OR = conditions;
-      }
-      return where;
-    };
-
-    try {
-      teamMembers = await prisma.user.findMany({
-        where: buildWhere(),
-        select: memberSelect,
-        orderBy: { name: 'asc' }
-      });
-    } catch (e: unknown) {
-      if ((e as { code?: string })?.code === 'P2024') {
-        await new Promise(r => setTimeout(r, 400));
-        teamMembers = await prisma.user.findMany({
-          where: buildWhere(),
-          select: memberSelect,
-          orderBy: { name: 'asc' }
-        });
-      }
-    }
-  }
+  const teamMembers: TeamMemberItem[] = await withDbRetry(() =>
+    prisma.user.findMany({
+      where: memberWhere,
+      select: memberSelect,
+      orderBy: { name: 'asc' },
+    })
+  );
 
   return (
     <PointsClient 

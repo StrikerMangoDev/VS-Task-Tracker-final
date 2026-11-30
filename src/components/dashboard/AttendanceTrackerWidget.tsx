@@ -15,8 +15,7 @@ import {
   RotateCcw, 
   Calendar, 
   Sparkles, 
-  Loader2,
-  X 
+  Loader2
 } from 'lucide-react';
 import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
@@ -756,7 +755,7 @@ export function AttendanceTrackerWidget({
 
   const isSunday = new Date().getDay() === 0;
   const isHolidayModeActive = isSunday && sundayDismissed;
-  const shouldShowCheckInModal = mounted && initialCheckDone && session.status === 'IDLE' && !isHolidayModeActive && !modalDismissed;
+  const shouldShowCheckInModal = mounted && initialCheckDone && session.status === 'IDLE' && !isHolidayModeActive && (!modalDismissed || !isSunday);
 
   const renderContent = () => {
     // 1. STATE: IDLE (Not Checked In)
@@ -794,7 +793,7 @@ export function AttendanceTrackerWidget({
         {shouldShowCheckInModal && mounted && typeof document !== 'undefined' && createPortal(
           <div 
             className="fixed inset-0 z-[9999] overflow-y-auto bg-slate-950/45 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-300"
-            onClick={() => setModalDismissed(true)}
+            onClick={isSunday ? () => setModalDismissed(true) : undefined}
           >
             <div 
               className={cn(
@@ -805,16 +804,6 @@ export function AttendanceTrackerWidget({
               )}
               onClick={(e) => e.stopPropagation()}
             >
-              {/* Close Button (✕) */}
-              <button
-                type="button"
-                onClick={() => setModalDismissed(true)}
-                className="absolute top-4 right-4 sm:top-5 sm:right-5 p-2 rounded-full text-gray-400 hover:text-gray-700 hover:bg-black/5 transition-colors cursor-pointer z-20"
-                aria-label="Close"
-                title="Close"
-              >
-                <X className="h-5 w-5" />
-              </button>
               {/* Decorative ambient gradient backdrop */}
               <div className="absolute -top-24 -left-24 w-48 h-48 bg-amber-400/20 rounded-full blur-3xl pointer-events-none" />
               <div className="absolute -bottom-24 -right-24 w-48 h-48 bg-purple-400/20 rounded-full blur-3xl pointer-events-none" />
@@ -937,16 +926,18 @@ export function AttendanceTrackerWidget({
                   )}
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isSunday) setSundayDismissed(true);
-                    setModalDismissed(true);
-                  }}
-                  className="w-full py-2.5 px-4 rounded-xl text-xs font-bold text-gray-700 hover:text-gray-900 bg-black/5 hover:bg-black/10 border border-black/5 transition-colors cursor-pointer"
-                >
-                  {isSunday ? '🏖️ Continue in Holiday Mode (View Only)' : 'Remind Me Later / View Portal'}
-                </button>
+                {isSunday && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSundayDismissed(true);
+                      setModalDismissed(true);
+                    }}
+                    className="w-full py-2.5 px-4 rounded-xl text-xs font-bold text-gray-700 hover:text-gray-900 bg-black/5 hover:bg-black/10 border border-black/5 transition-colors cursor-pointer"
+                  >
+                    🏖️ Continue in Holiday Mode (View Only)
+                  </button>
+                )}
               </div>
 
               {/* Logout / Switch Account */}

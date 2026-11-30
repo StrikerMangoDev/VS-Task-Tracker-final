@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db/prisma';
+import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession, getCachedUser } from '@/lib/auth/jwt';
 import { format, getDaysInMonth } from 'date-fns';
 import { PointDeduction } from '@prisma/client';
+import { resolveAllowedPointUserIds } from '@/lib/points/scope';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,38 +26,45 @@ export async function GET(req: NextRequest) {
     const totalDays = getDaysInMonth(sampleDate);
     const dailyQuota = Number((100 / totalDays).toFixed(2));
 
-    // If manager requests all records for team view
-    if (fetchAll) {
-      const isManagerOrAdmin = ['ADMIN', 'CEO', 'SUPER_ADMIN', 'DEPARTMENT_MANAGER', 'TL'].includes(session.role);
-      if (!isManagerOrAdmin) {
-        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-      }
+    const allowedUserIds = await resolveAllowedPointUserIds(session);
 
-      const records = await prisma.pointDeduction.findMany({
-        where: { month: currentMonth },
-        orderBy: { createdAt: 'desc' }
-      });
+    // Return scoped point deduction records for calendar and records view
+    if (fetchAll) {
+      const records = await withDbRetry(() =>
+        prisma.pointDeduction.findMany({
+          where: allowedUserIds === null
+            ? { month: currentMonth }
+            : { month: currentMonth, userId: { in: Array.from(allowedUserIds) } },
+          orderBy: { createdAt: 'desc' }
+        })
+      );
 
       const pendingCount = records.filter(r => r.status === 'PENDING').length;
 
-      return NextResponse.json({ 
-        success: true, 
+      return NextResponse.json({
+        success: true,
         month: currentMonth,
         totalDays,
         dailyQuota,
         pendingCount,
-        records 
+        records
       });
     }
 
-    // Single user points inquiry
-    const records = await prisma.pointDeduction.findMany({
-      where: {
-        userId: targetUserId,
-        month: currentMonth
-      },
-      orderBy: { createdAt: 'desc' }
-    });
+    // Single user points inquiry — enforce strict role & department visibility scope
+    if (allowedUserIds !== null && !allowedUserIds.has(targetUserId)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    const records = await withDbRetry(() =>
+      prisma.pointDeduction.findMany({
+        where: {
+          userId: targetUserId,
+          month: currentMonth
+        },
+        orderBy: { createdAt: 'desc' }
+      })
+    );
 
     // Only APPROVED deductions reduce employee score; PENDING are awaiting Super Admin verification
     const approvedRecords = records.filter(r => r.status === 'APPROVED');

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { z } from 'zod';
+import { syncPendingCheckInMailForToday } from '@/lib/attendance-alerts';
 
 const composeSchema = z.object({
   recipientId: z.string().optional(), // single user ID or "ALL" (legacy support)
@@ -28,6 +29,8 @@ export async function GET(request: Request) {
     if (!session) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+
+    await syncPendingCheckInMailForToday().catch(() => {});
 
     const { searchParams } = new URL(request.url);
     const threadId = searchParams.get('threadId');
@@ -148,6 +151,8 @@ export async function POST(request: Request) {
     if (!session) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+
+    await syncPendingCheckInMailForToday().catch(() => {});
 
     const body = await request.json();
     const { 

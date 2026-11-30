@@ -28,6 +28,11 @@ import {
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { useTheme } from '@/lib/theme';
+import {
+  isGlobalPointAdminRole,
+  isGlobalPointViewRole,
+  isManagerPointViewRole,
+} from '@/lib/points/roles';
 import { DailyPointsCalendar } from './DailyPointsCalendar';
 
 interface UserInfo {
@@ -245,8 +250,12 @@ export default function PointsClient({
 
   const currentMonthStr = format(new Date(), 'MMMM yyyy');
 
-  const isManagerOrAdmin = ['ADMIN', 'CEO', 'SUPER_ADMIN', 'DEPARTMENT_MANAGER', 'TL'].includes(currentUser.role);
-  const isGlobalAdmin = ['ADMIN', 'CEO', 'SUPER_ADMIN'].includes(currentUser.role);
+  const isGlobalView = isGlobalPointViewRole(currentUser.role);
+  const isGlobalAdmin = isGlobalPointAdminRole(currentUser.role);
+  const isManagerOrAdmin = isGlobalView || isManagerPointViewRole(currentUser.role);
+  const isTeamMember = !isManagerOrAdmin;
+  const isDataAnalyst = currentUser.role === 'DATA_ANALYST';
+  const storageKey = `mtt_performance_deductions_${currentUser.id}`;
 
   // Authorization check: Only the designated reporting manager (or global admin/CEO) can cut/deduct points
   const canDeductForMember = useCallback((member: TeamMember) => {
@@ -280,12 +289,15 @@ export default function PointsClient({
     return RATING_TIERS.find(t => calculatedScore >= t.min && calculatedScore <= t.max) || RATING_TIERS[4];
   }, [calculatedScore]);
 
-  // Recorded Deductions State (initialized with local storage cache if available)
+  // Recorded Deductions State (initialized with per-user local storage cache if available)
   const [records, setRecords] = useState<DeductionRecord[]>(() => {
     if (typeof window !== 'undefined') {
       try {
-        const stored = localStorage.getItem('mtt_performance_deductions');
-        if (stored) return JSON.parse(stored);
+        const stored = localStorage.getItem(storageKey);
+        if (stored) {
+          const parsed = JSON.parse(stored) as DeductionRecord[];
+          return isTeamMember ? parsed.filter(r => r.memberId === currentUser.id) : parsed;
+        }
       } catch {}
     }
     return [];
@@ -297,14 +309,18 @@ export default function PointsClient({
     let isMounted = true;
     async function syncRecords() {
       try {
-        const res = await fetch('/api/points?all=true');
+        const res = await fetch('/api/points?all=true', { cache: 'no-store' });
         if (!res.ok) return;
         const data = await res.json();
         if (data.records && Array.isArray(data.records) && isMounted) {
-          const mapped: DeductionRecord[] = (data.records as ApiPointRecord[]).map((r) => ({
+          const scopedApiRecords = isTeamMember
+            ? (data.records as ApiPointRecord[]).filter((r) => r.userId === currentUser.id)
+            : (data.records as ApiPointRecord[]);
+
+          const mapped: DeductionRecord[] = scopedApiRecords.map((r) => ({
             id: r.id,
             memberId: r.userId,
-            memberName: teamMembers.find(m => m.id === r.userId)?.name || r.userId,
+            memberName: teamMembers.find(m => m.id === r.userId)?.name || (r.userId === currentUser.id ? currentUser.name : r.userId),
             parameterId: r.parameterId,
             parameterName: r.parameterName,
             pointsDeducted: r.pointsDeducted,
@@ -319,7 +335,7 @@ export default function PointsClient({
           }));
           setRecords(mapped);
           try {
-            localStorage.setItem('mtt_performance_deductions', JSON.stringify(mapped));
+            localStorage.setItem(storageKey, JSON.stringify(mapped));
           } catch {}
         }
       } catch {}
@@ -328,12 +344,12 @@ export default function PointsClient({
     return () => {
       isMounted = false;
     };
-  }, [teamMembers]);
+  }, [teamMembers, currentUser.id, currentUser.name, isTeamMember, storageKey]);
 
   const saveRecords = (newRecords: DeductionRecord[]) => {
     setRecords(newRecords);
     try {
-      localStorage.setItem('mtt_performance_deductions', JSON.stringify(newRecords));
+      localStorage.setItem(storageKey, JSON.stringify(newRecords));
     } catch {}
   };
 
@@ -451,7 +467,8 @@ export default function PointsClient({
   };
 
   // Super Admin check
-  const isSuperAdmin = ['SUPER_ADMIN', 'CEO', 'ADMIN'].includes(currentUser.role);
+  const isSuperAdmin = isGlobalAdmin;
+  const canShowActionColumn = isSuperAdmin || manageableMembers.length > 0;
 
   // Verification Modal State (Replaces native browser alert/confirm)
   const [verifyModal, setVerifyModal] = useState<{
@@ -466,9 +483,13 @@ export default function PointsClient({
 
   const handleDeleteRecord = (id: string) => {
     const rec = records.find(r => r.id === id);
-    if (rec) {
-      setDeleteModalRecord(rec);
+    if (!rec) return;
+    const canDelete = isSuperAdmin || manageableMembers.some(m => m.id === rec.memberId);
+    if (!canDelete) {
+      showToast('Permission Denied: You cannot delete this deduction record.', 'error');
+      return;
     }
+    setDeleteModalRecord(rec);
   };
 
   const executeDeleteRecord = async () => {
@@ -693,7 +714,7 @@ export default function PointsClient({
           <span>Manager Responsibilities & Rules</span>
         </button>
 
-        {isManagerOrAdmin && teamMembers.length > 0 && (
+        {teamMembers.length > 0 && (
           <button
             type="button"
             onClick={() => setActiveTab('team')}
@@ -705,7 +726,11 @@ export default function PointsClient({
             )}
           >
             <UserCheck className="h-4 w-4" />
-            <span>Team Evaluations & Records ({teamMembers.length})</span>
+            <span>
+              {isTeamMember
+                ? `My Point Deductions (${records.length})`
+                : `Team Evaluations & Records (${teamMembers.length})`}
+            </span>
             {pendingRecords.length > 0 && (
               <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-black shrink-0 animate-pulse">
                 {pendingRecords.length} pending
@@ -1107,32 +1132,49 @@ export default function PointsClient({
         </div>
       )}
 
-      {/* TAB 4: TEAM EVALUATIONS & RECORDS (For Manager / Admin) */}
-      {activeTab === 'team' && isManagerOrAdmin && (
+      {/* TAB 4: EVALUATIONS & DEDUCTION RECORDS (Scoped by role) */}
+      {activeTab === 'team' && teamMembers.length > 0 && (
         <div className="space-y-6 animate-in fade-in duration-200">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h2 className="text-lg sm:text-xl font-bold text-gray-900 flex items-center gap-2">
                 <UserCheck className="h-5 w-5 text-indigo-600" />
-                <span>Team Member Performance Points ({currentMonthStr})</span>
+                <span>
+                  {isTeamMember
+                    ? `My Performance Points & Deductions (${currentMonthStr})`
+                    : isDataAnalyst
+                      ? `All Departments Performance Points (${currentMonthStr})`
+                      : `Team Member Performance Points (${currentMonthStr})`}
+                </span>
               </h2>
               <p className="text-xs text-gray-700 font-semibold mt-1">
-                Monitor team point status, review recorded deductions, and manage evaluations as outlined in Section 5.
+                {isTeamMember
+                  ? 'View your monthly point balance, deducted points, cut reasons, and verification status.'
+                  : isDataAnalyst
+                    ? 'Company-wide visibility across all departments showing employee scores, point deductions, and reasons.'
+                    : isManagerPointViewRole(currentUser.role)
+                      ? `Monitor point status and recorded deductions for your department (${currentUser.departmentName}) and yourself.`
+                      : 'Monitor team point status, review recorded deductions, and manage evaluations as outlined in Section 5.'}
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => handleOpenDeductModal(manageableMembers[0]?.id || teamMembers[0]?.id)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all shadow-md shadow-indigo-600/20 cursor-pointer self-start sm:self-auto"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Record Point Deduction</span>
-            </button>
+            {manageableMembers.length > 0 && (
+              <button
+                type="button"
+                onClick={() => handleOpenDeductModal(manageableMembers[0].id)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all shadow-md shadow-indigo-600/20 cursor-pointer self-start sm:self-auto"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Record Point Deduction</span>
+              </button>
+            )}
           </div>
 
           {/* Team Members Score Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          <div className={cn(
+            "grid gap-4",
+            isTeamMember ? "grid-cols-1 max-w-md" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+          )}>
             {teamMembers.map((member) => {
               const currentPts = memberPointMap.get(member.id) ?? 100;
               const memberTier = RATING_TIERS.find(t => currentPts >= t.min && currentPts <= t.max) || RATING_TIERS[4];
@@ -1217,7 +1259,7 @@ export default function PointsClient({
           </div>
 
           {/* Super Admin Verification Alert Banner if pending */}
-          {pendingRecords.length > 0 && (
+          {!isTeamMember && pendingRecords.length > 0 && (
             <div id="pending-approvals" className="p-4 rounded-3xl bg-amber-50/80 backdrop-blur-md border border-amber-300/80 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm scroll-mt-20">
               <div className="flex items-start gap-2.5">
                 <AlertTriangle className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
@@ -1241,7 +1283,11 @@ export default function PointsClient({
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-black text-gray-950 flex items-center gap-2">
                 <FileText className="h-5 w-5 text-indigo-600" />
-                <span>Recorded Deductions History ({records.length})</span>
+                <span>
+                  {isTeamMember
+                    ? `My Point Deduction Records (${records.length})`
+                    : `Recorded Deductions History (${records.length})`}
+                </span>
               </h3>
               <span className="text-xs text-gray-700 font-bold bg-white/80 px-3 py-1 rounded-lg border border-gray-200/80 shadow-2xs">
                 Only Verified deductions subtract points
@@ -1250,7 +1296,9 @@ export default function PointsClient({
 
             {records.length === 0 ? (
               <div className="py-10 text-center text-gray-600 font-bold text-xs bg-white/50 rounded-2xl border border-dashed border-gray-300">
-                No point deductions have been recorded for this month. All team members currently have 100 points.
+                {isTeamMember
+                  ? 'No point deductions have been recorded for you this month. You currently have 100 points.'
+                  : 'No point deductions have been recorded for this month. All visible members currently have 100 points.'}
               </div>
             ) : (
               <div className="overflow-x-auto rounded-2xl border border-white/70 bg-white/60 backdrop-blur-xs">
@@ -1263,11 +1311,15 @@ export default function PointsClient({
                       <th className="py-3.5 px-4 font-black text-gray-950">Reason / Justification</th>
                       <th className="py-3.5 px-4 font-black text-gray-950">Recorded By</th>
                       <th className="py-3.5 px-4 font-black text-gray-950">Status</th>
-                      <th className="py-3.5 px-4 text-center font-black text-gray-950">Action</th>
+                      {canShowActionColumn && (
+                        <th className="py-3.5 px-4 text-center font-black text-gray-950">Action</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-200/70 text-gray-900 bg-white/40">
-                    {records.map((r) => (
+                    {records.map((r) => {
+                      const canDeleteRow = isSuperAdmin || manageableMembers.some(m => m.id === r.memberId);
+                      return (
                       <tr key={r.id} className="hover:bg-white/70 transition-colors">
                         <td className="py-3.5 px-4 text-gray-950 font-bold whitespace-nowrap">{r.date}</td>
                         <td className="py-3.5 px-4 font-black text-gray-950 text-xs">{r.memberName}</td>
@@ -1294,40 +1346,45 @@ export default function PointsClient({
                             </span>
                           )}
                         </td>
-                        <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                          <div className="flex items-center justify-center gap-1.5">
-                            {isSuperAdmin && r.status === 'PENDING' && (
-                              <>
+                        {canShowActionColumn && (
+                          <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                            <div className="flex items-center justify-center gap-1.5">
+                              {isSuperAdmin && r.status === 'PENDING' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleVerifyRecord(r.id, 'APPROVE')}
+                                    className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-black shadow-xs transition-all cursor-pointer flex items-center gap-1"
+                                    title="Approve & Apply Deduction"
+                                  >
+                                    <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleVerifyRecord(r.id, 'REJECT')}
+                                    className="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-black shadow-xs transition-all cursor-pointer flex items-center gap-1"
+                                    title="Deny Deduction (Points will NOT be cut)"
+                                  >
+                                    <XCircle className="h-3.5 w-3.5" /> Deny
+                                  </button>
+                                </>
+                              )}
+                              {canDeleteRow && (
                                 <button
                                   type="button"
-                                  onClick={() => handleVerifyRecord(r.id, 'APPROVE')}
-                                  className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-black shadow-xs transition-all cursor-pointer flex items-center gap-1"
-                                  title="Approve & Apply Deduction"
+                                  onClick={() => handleDeleteRecord(r.id)}
+                                  className="p-1.5 text-gray-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                  title="Delete this record"
                                 >
-                                  <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                                  <Trash2 className="h-4 w-4" />
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleVerifyRecord(r.id, 'REJECT')}
-                                  className="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-black shadow-xs transition-all cursor-pointer flex items-center gap-1"
-                                  title="Deny Deduction (Points will NOT be cut)"
-                                >
-                                  <XCircle className="h-3.5 w-3.5" /> Deny
-                                </button>
-                              </>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteRecord(r.id)}
-                              className="p-1.5 text-gray-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                              title="Delete this record"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </td>
+                              )}
+                            </div>
+                          </td>
+                        )}
                       </tr>
-                    ))}
+                    );
+                    })}
                   </tbody>
                 </table>
               </div>

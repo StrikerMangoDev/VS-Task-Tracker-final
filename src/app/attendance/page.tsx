@@ -4,6 +4,7 @@ import { prisma } from '@/lib/db/prisma';
 import { getActiveUsers, invalidateUsersCache } from '@/lib/db/cache';
 import AttendanceClient, { TeamMember, AttendanceRecord } from './AttendanceClient';
 import { format } from 'date-fns';
+import { syncPendingCheckInMailForToday } from '@/lib/attendance-alerts';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -42,6 +43,8 @@ export default async function AttendancePage() {
   let initialHolidays: { id: string; date: string; name: string; type: string; description: string | null }[] = [];
 
   try {
+    await syncPendingCheckInMailForToday().catch(() => {});
+
     const [allActiveUsers, attendances, depts, holidays] = await Promise.all([
       getActiveUsers(),
       prisma.attendance.findMany({
