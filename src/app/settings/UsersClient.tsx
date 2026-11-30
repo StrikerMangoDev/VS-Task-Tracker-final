@@ -449,7 +449,7 @@ export default function UsersClient({
             
             <div className="space-y-2">
               <label className="text-sm font-medium">Email Address *</label>
-              <Input type="email" placeholder="john@company.com" value={email} onChange={e => setEmail(e.target.value)} className="glass-input text-gray-800" />
+              <Input type="email" placeholder="john@company.com" autoCapitalize="none" autoCorrect="off" value={email} onChange={e => setEmail(e.target.value.toLowerCase())} className="glass-input text-gray-800" />
             </div>
 
             <div className="space-y-2">

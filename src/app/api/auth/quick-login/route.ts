@@ -10,12 +10,14 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const { email } = body;
+    const normalizedEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
 
-    const user = await prisma.user.findUnique({
-      where: { email },
-      include: { role: true }
-    });
+    const user = normalizedEmail
+      ? await prisma.user.findFirst({
+          where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
+          include: { role: true }
+        })
+      : null;
 
     if (!user || user.status !== 'ACTIVE') {
       return NextResponse.json({ error: 'Invalid credentials or inactive user' }, { status: 401 });

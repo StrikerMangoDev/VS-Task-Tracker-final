@@ -13,7 +13,7 @@ import * as z from 'zod';
 import { User, Eye, EyeOff, Mail, Lock, ArrowRight, Zap } from 'lucide-react';
 
 const loginSchema = z.object({
-  email: z.string().email({ message: 'Invalid email address' }),
+  email: z.string().trim().toLowerCase().email({ message: 'Invalid email address' }),
   password: z.string().min(1, { message: 'Password is required' })
 });
 
@@ -45,10 +45,14 @@ export default function LoginClient({ users }: { users: LoginUser[] }) {
     setLoading(true);
     setError(null);
     try {
+      const normalizedPayload = {
+        ...data,
+        email: data.email.trim().toLowerCase(),
+      };
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data)
+        body: JSON.stringify(normalizedPayload)
       });
       
       const json = await res.json();
@@ -128,8 +132,14 @@ export default function LoginClient({ users }: { users: LoginUser[] }) {
                   <Input 
                     id="email" 
                     type="email" 
+                    autoCapitalize="none"
+                    autoCorrect="off"
                     placeholder="me@example.com"
-                    {...register('email')}
+                    {...register('email', {
+                      onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+                        e.target.value = e.target.value.toLowerCase();
+                      }
+                    })}
                     className="pl-10 h-11 text-sm bg-white/30 border-white/50 focus:bg-white/60 text-slate-900 placeholder:text-slate-600 rounded-xl focus-visible:ring-2 focus-visible:ring-[#1B3629]"
                   />
                 </div>

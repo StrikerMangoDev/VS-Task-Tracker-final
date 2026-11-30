@@ -30,7 +30,10 @@ export async function createUser(data: {
   try {
     const session = await requireManagerOrAdmin();
 
-    const existing = await prisma.user.findUnique({ where: { email: data.email } });
+    const normalizedEmail = data.email.trim().toLowerCase();
+    const existing = await prisma.user.findFirst({
+      where: { email: { equals: normalizedEmail, mode: 'insensitive' } }
+    });
     if (existing) {
       return { success: false, error: 'User with this email already exists' };
     }
@@ -75,7 +78,7 @@ export async function createUser(data: {
       data: {
         id: nextUserId,
         name: data.name,
-        email: data.email,
+        email: normalizedEmail,
         phone: data.phone || null,
         passwordHash,
         roleId: data.roleId,

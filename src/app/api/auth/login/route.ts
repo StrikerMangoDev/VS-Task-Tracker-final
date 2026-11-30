@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/db/prisma';
+import { prisma, withDbRetry } from '@/lib/db/prisma';
 import bcrypt from 'bcryptjs';
 import { signToken, setSession } from '@/lib/auth/jwt';
 import { z } from 'zod';
 
 const loginSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().toLowerCase().email(),
   password: z.string().min(1)
 });
 
@@ -47,10 +47,12 @@ export async function POST(request: Request) {
     const body = await request.json();
     const { email, password } = loginSchema.parse(body);
 
-    const user = await prisma.user.findUnique({
-      where: { email },
-      include: { role: true }
-    });
+    const user = await withDbRetry(() =>
+      prisma.user.findFirst({
+        where: { email: { equals: email, mode: 'insensitive' } },
+        include: { role: true }
+      })
+    );
 
     if (!user || user.status !== 'ACTIVE') {
       return NextResponse.json({ error: 'Invalid credentials or inactive user' }, { status: 401 });

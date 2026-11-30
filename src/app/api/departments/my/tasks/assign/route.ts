@@ -178,7 +178,7 @@ export async function POST(request: Request) {
 
         if (timelineType === 'DAILY' || timelineType === 'WEEKLY' || timelineType === 'MONTHLY') {
           // Recurring tasks do not have an ending due date.
-          // They auto-assign during office hours (10:00 AM - 07:00 PM).
+          // They auto-assign during office hours (10:00 AM - 07:15 PM).
           // DAILY tasks assign Monday–Saturday during office hours, excluding Sunday!
           // If created on Sunday, start date moves to Monday 10:00 AM.
           if (timelineType === 'DAILY' && todayDayIdx === 0) {

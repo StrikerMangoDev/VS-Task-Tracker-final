@@ -17,10 +17,10 @@ function stripBreakPausedTag(desc: string | null | undefined): string {
 
 function getCutoffTime(startedAt: Date): Date {
   const cutoff = new Date(startedAt);
-  if (startedAt.getHours() >= 19) {
+  if (startedAt.getHours() > 19 || (startedAt.getHours() === 19 && startedAt.getMinutes() >= 15)) {
     cutoff.setDate(cutoff.getDate() + 1);
   }
-  cutoff.setHours(19, 0, 0, 0);
+  cutoff.setHours(19, 15, 0, 0);
   return cutoff;
 }
 

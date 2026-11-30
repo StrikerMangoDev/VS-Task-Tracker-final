@@ -31,8 +31,10 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
 
   const get7PMCutoff = (startedAt: Date) => {
     const cutoff = new Date(startedAt);
-    if (startedAt.getHours() >= 19) cutoff.setDate(cutoff.getDate() + 1);
-    cutoff.setHours(19, 0, 0, 0);
+    if (startedAt.getHours() > 19 || (startedAt.getHours() === 19 && startedAt.getMinutes() >= 15)) {
+      cutoff.setDate(cutoff.getDate() + 1);
+    }
+    cutoff.setHours(19, 15, 0, 0);
     return cutoff;
   };
 
@@ -422,7 +424,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
               const now = new Date();
               const isSunday = now.getDay() === 0;
               const cutoffToday = new Date();
-              cutoffToday.setHours(19, 0, 0, 0);
+              cutoffToday.setHours(19, 15, 0, 0);
               const isOverdue = !isSunday && now > cutoffToday && currentStatus !== 'COMPLETED' && currentStatus !== 'VERIFIED';
 
               return (
@@ -436,7 +438,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
                   <span className={`px-4 py-2.5 rounded-2xl text-xs md:text-sm font-extrabold border shadow-sm flex items-center gap-2 ${
                     isSunday ? 'bg-gray-100 text-gray-700 border-gray-200' : isOverdue ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-amber-100/90 text-amber-900 border-amber-200'
                   }`}>
-                    {isSunday ? '🏖️ Sunday Off (No Assignment)' : '📅 Due: Today, 07:00 PM (Office End)'}
+                    {isSunday ? '🏖️ Sunday Off (No Assignment)' : '📅 Due: Today, 07:15 PM (Office End)'}
                     {isOverdue && (
                       <span className="text-[10px] bg-rose-600 text-white font-black px-2 py-0.5 rounded-full ml-1 animate-pulse">
                         DUE
@@ -453,7 +455,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
               const scheduledDays = wMatch ? wMatch[1].split(',').map((s: string) => s.trim().toUpperCase()) : [];
               const isTodayScheduled = scheduledDays.length === 0 || scheduledDays.includes(todayCode);
               const cutoffToday = new Date();
-              cutoffToday.setHours(19, 0, 0, 0);
+              cutoffToday.setHours(19, 15, 0, 0);
               const isOverdue = isTodayScheduled && now > cutoffToday && currentStatus !== 'COMPLETED' && currentStatus !== 'VERIFIED';
 
               return (
@@ -467,7 +469,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
                   <span className={`px-4 py-2.5 rounded-2xl text-xs md:text-sm font-extrabold border shadow-sm flex items-center gap-2 ${
                     !isTodayScheduled ? 'bg-gray-100 text-gray-700 border-gray-200' : isOverdue ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-amber-100/90 text-amber-900 border-amber-200'
                   }`}>
-                    {!isTodayScheduled ? '⏸️ Not Scheduled Today' : '📅 Due: Today, 07:00 PM (Office End)'}
+                    {!isTodayScheduled ? '⏸️ Not Scheduled Today' : '📅 Due: Today, 07:15 PM (Office End)'}
                     {isOverdue && (
                       <span className="text-[10px] bg-rose-600 text-white font-black px-2 py-0.5 rounded-full ml-1 animate-pulse">
                         DUE
@@ -489,7 +491,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
               const maxDay = Math.max(startDay, endDay);
               const isTodayScheduled = todayDateNum >= minDay && todayDateNum <= maxDay;
               const cutoffToday = new Date();
-              cutoffToday.setHours(19, 0, 0, 0);
+              cutoffToday.setHours(19, 15, 0, 0);
               const isOverdue = isTodayScheduled && now > cutoffToday && currentStatus !== 'COMPLETED' && currentStatus !== 'VERIFIED';
 
               return (
@@ -503,7 +505,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
                   <span className={`px-4 py-2.5 rounded-2xl text-xs md:text-sm font-extrabold border shadow-sm flex items-center gap-2 ${
                     !isTodayScheduled ? 'bg-gray-100 text-gray-700 border-gray-200' : isOverdue ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-amber-100/90 text-amber-900 border-amber-200'
                   }`}>
-                    {!isTodayScheduled ? '⏸️ Not Scheduled Today' : '📅 Due: Today, 07:00 PM (Office End)'}
+                    {!isTodayScheduled ? '⏸️ Not Scheduled Today' : '📅 Due: Today, 07:15 PM (Office End)'}
                     {isOverdue && (
                       <span className="text-[10px] bg-rose-600 text-white font-black px-2 py-0.5 rounded-full ml-1 animate-pulse">
                         DUE
@@ -2205,8 +2207,8 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       if (t.status === 'IN_PROGRESS' && t.startedAt) {
         const started = new Date(t.startedAt);
         const cutoff = new Date(started);
-        if (started.getHours() >= 19) cutoff.setDate(cutoff.getDate() + 1);
-        cutoff.setHours(19, 0, 0, 0);
+        if (started.getHours() > 19 || (started.getHours() === 19 && started.getMinutes() >= 15)) cutoff.setDate(cutoff.getDate() + 1);
+        cutoff.setHours(19, 15, 0, 0);
         const effectiveEnd = Math.min(performanceNow, cutoff.getTime());
         spent += Math.max(0, Math.floor((effectiveEnd - started.getTime()) / 1000));
       }
@@ -3902,8 +3904,8 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       if (t.status === 'IN_PROGRESS' && t.startedAt) {
         const started = new Date(t.startedAt);
         const cutoff = new Date(started);
-        if (started.getHours() >= 19) cutoff.setDate(cutoff.getDate() + 1);
-        cutoff.setHours(19, 0, 0, 0);
+        if (started.getHours() > 19 || (started.getHours() === 19 && started.getMinutes() >= 15)) cutoff.setDate(cutoff.getDate() + 1);
+        cutoff.setHours(19, 15, 0, 0);
         const effectiveEnd = new Date() > cutoff ? cutoff : new Date();
         spent += Math.max(0, Math.floor((effectiveEnd.getTime() - started.getTime()) / 1000));
       }
@@ -4823,7 +4825,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
 
                                                 {row.timelineType === 'DAILY' && (
                                                   <p className="text-[11px] text-amber-900 bg-amber-50/90 p-2.5 rounded-xl border border-amber-200/80 leading-relaxed font-medium">
-                                                    🔄 Daily task starts today and automatically re-assigns every workday (Mon–Sat, excluding Sundays) during office hours (10:00 AM – 07:00 PM) until deleted.
+                                                    🔄 Daily task starts today and automatically re-assigns every workday (Mon–Sat, excluding Sundays) during office hours (10:00 AM – 07:15 PM) until deleted.
                                                   </p>
                                                 )}
 
@@ -4925,7 +4927,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                                       </div>
                                                     </div>
                                                     <p className="text-[11px] text-purple-900 bg-purple-50/90 p-2.5 rounded-xl border border-purple-200/80 leading-relaxed font-medium mt-2">
-                                                      🗓️ Task will auto-assign and run from Day {row.monthStartDay || row.monthDay || 1} to Day {row.monthEndDay || row.monthStartDay || row.monthDay || 1} of every month during office hours (10:00 AM – 07:00 PM).
+                                                      🗓️ Task will auto-assign and run from Day {row.monthStartDay || row.monthDay || 1} to Day {row.monthEndDay || row.monthStartDay || row.monthDay || 1} of every month during office hours (10:00 AM – 07:15 PM).
                                                     </p>
                                                   </div>
                                                 )}
@@ -4968,13 +4970,13 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                             <span>{(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') ? 'Due Time (Office Hours)' : 'Due Date & Time'} <span className="text-red-500">*</span></span>
                                             {(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') && (
                                               <span className="text-[10px] text-amber-800 font-bold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-300/50">
-                                                ⏰ 07:00 PM
+                                                ⏰ 07:15 PM
                                               </span>
                                             )}
                                           </label>
                                           {(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') ? (
                                             <div className="h-10 px-3.5 bg-amber-500/5 border border-amber-300/60 rounded-xl flex items-center justify-between text-xs font-bold text-amber-900 select-none shadow-xs">
-                                              <span>07:00 PM (Office End)</span>
+                                              <span>07:15 PM (Office End)</span>
                                               <span className="text-[10px] bg-amber-200/70 text-amber-800 font-extrabold px-2 py-0.5 rounded-full">
                                                 {row.timelineType === 'DAILY' ? 'Auto Daily' : row.timelineType === 'WEEKLY' ? 'Auto Weekly' : 'Auto Monthly'}
                                               </span>
@@ -4995,7 +4997,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                         <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50/50 border border-amber-200/80 text-amber-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
                                           <span className="text-base">✨</span>
                                           <span>
-                                            <strong className="font-bold text-amber-950">Daily Recurring Task:</strong> Starting today, this task auto-assigns every workday (Mon–Sat, excluding Sundays) for office hours (10:00 AM – 07:00 PM) until deleted. Neither start date nor due date required.
+                                            <strong className="font-bold text-amber-950">Daily Recurring Task:</strong> Starting today, this task auto-assigns every workday (Mon–Sat, excluding Sundays) for office hours (10:00 AM – 07:15 PM) until deleted. Neither start date nor due date required.
                                           </span>
                                         </div>
                                       )}
@@ -5004,7 +5006,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                         <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-50 to-indigo-50/50 border border-blue-200/80 text-blue-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
                                           <span className="text-base">🗓️</span>
                                           <span>
-                                            <strong className="font-bold text-blue-950">Weekly Recurring Task:</strong> Auto-assigns every week on selected working days ({row.weekDays && row.weekDays.length > 0 ? (row.weekDays.length === 7 ? 'All Days' : row.weekDays.map(d => d.slice(0, 3)).join(', ')) : 'Select Days'}) for office hours (10:00 AM – 07:00 PM) until deleted. Neither start date nor due date required.
+                                            <strong className="font-bold text-blue-950">Weekly Recurring Task:</strong> Auto-assigns every week on selected working days ({row.weekDays && row.weekDays.length > 0 ? (row.weekDays.length === 7 ? 'All Days' : row.weekDays.map(d => d.slice(0, 3)).join(', ')) : 'Select Days'}) for office hours (10:00 AM – 07:15 PM) until deleted. Neither start date nor due date required.
                                           </span>
                                         </div>
                                       )}
@@ -5013,7 +5015,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                         <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-purple-50 to-pink-50/50 border border-purple-200/80 text-purple-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
                                           <span className="text-base">🗓️</span>
                                           <span>
-                                            <strong className="font-bold text-purple-950">Monthly Recurring Task:</strong> Auto-assigns every month between Day {row.monthStartDay || row.monthDay || 1} and Day {row.monthEndDay || row.monthStartDay || row.monthDay || 1} for office hours (10:00 AM – 07:00 PM) until deleted. Neither start date nor due date required.
+                                            <strong className="font-bold text-purple-950">Monthly Recurring Task:</strong> Auto-assigns every month between Day {row.monthStartDay || row.monthDay || 1} and Day {row.monthEndDay || row.monthStartDay || row.monthDay || 1} for office hours (10:00 AM – 07:15 PM) until deleted. Neither start date nor due date required.
                                           </span>
                                         </div>
                                       )}
@@ -7395,15 +7397,15 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                               <td className="p-3 text-center text-xs font-mono text-gray-600 whitespace-nowrap">
                                 {timelineType === 'DAILY' ? (
                                   <span className="font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                                    Daily (07:00 PM)
+                                    Daily (07:15 PM)
                                   </span>
                                 ) : timelineType === 'WEEKLY' ? (
                                   <span className="font-semibold text-indigo-800 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
-                                    Weekly (07:00 PM)
+                                    Weekly (07:15 PM)
                                   </span>
                                 ) : timelineType === 'MONTHLY' ? (
                                   <span className="font-semibold text-purple-800 bg-purple-50 px-2 py-0.5 rounded-md border border-purple-200">
-                                    Monthly (07:00 PM)
+                                    Monthly (07:15 PM)
                                   </span>
                                 ) : (task.dueDate ? format(new Date(task.dueDate), 'dd MMM yyyy, hh:mm a') : 'No Due Date')}
                               </td>
@@ -7435,7 +7437,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                               if (dNum < minD || dNum > maxD) return false;
                                             }
                                             const cutoffToday = new Date();
-                                            cutoffToday.setHours(19, 0, 0, 0);
+                                            cutoffToday.setHours(19, 15, 0, 0);
                                             return now > cutoffToday;
                                           })()
                                         : Boolean(task.dueDate && new Date(task.dueDate) < new Date())
@@ -8082,7 +8084,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
 
                             {editTimelineType === 'DAILY' && (
                               <p className="text-[11px] text-amber-900 bg-amber-50/90 p-2.5 rounded-xl border border-amber-200/80 leading-relaxed font-medium">
-                                🔄 Daily task starts today and automatically re-assigns every workday (Mon–Sat, excluding Sundays) during office hours (10:00 AM – 07:00 PM) until deleted.
+                                🔄 Daily task starts today and automatically re-assigns every workday (Mon–Sat, excluding Sundays) during office hours (10:00 AM – 07:15 PM) until deleted.
                               </p>
                             )}
 
@@ -8178,7 +8180,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                   </div>
                                 </div>
                                 <p className="text-[11px] text-purple-900 bg-purple-50/90 p-2.5 rounded-xl border border-purple-200/80 leading-relaxed font-medium mt-2">
-                                  🗓️ Task will auto-assign and run from Day {editMonthStartDay || editMonthDay || 1} to Day {editMonthEndDay || editMonthStartDay || editMonthDay || 1} of every month during office hours (10:00 AM – 07:00 PM).
+                                  🗓️ Task will auto-assign and run from Day {editMonthStartDay || editMonthDay || 1} to Day {editMonthEndDay || editMonthStartDay || editMonthDay || 1} of every month during office hours (10:00 AM – 07:15 PM).
                                 </p>
                               </div>
                             )}
@@ -8221,13 +8223,13 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                         <span>{(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') ? 'Due Time (Office Hours)' : 'Due Date & Time'} <span className="text-red-500">*</span></span>
                         {(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') && (
                           <span className="text-[10px] text-amber-800 font-bold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-300/50">
-                            ⏰ 07:00 PM
+                            ⏰ 07:15 PM
                           </span>
                         )}
                       </label>
                       {(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') ? (
                         <div className="h-10 px-3.5 bg-amber-500/5 border border-amber-300/60 rounded-xl flex items-center justify-between text-xs font-bold text-amber-900 select-none shadow-xs">
-                          <span>07:00 PM (Office End)</span>
+                          <span>07:15 PM (Office End)</span>
                           <span className="text-[10px] bg-amber-200/70 text-amber-800 font-extrabold px-2 py-0.5 rounded-full">
                             {editTimelineType === 'DAILY' ? 'Auto Daily' : editTimelineType === 'WEEKLY' ? 'Auto Weekly' : 'Auto Monthly'}
                           </span>
@@ -8259,7 +8261,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                     <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50/50 border border-amber-200/80 text-amber-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
                       <span className="text-base">✨</span>
                       <span>
-                        <strong className="font-bold text-amber-950">Daily Recurring Task:</strong> Starting today, this task auto-assigns every workday (Mon–Sat, excluding Sundays) for office hours (10:00 AM – 07:00 PM) until deleted. Neither start date nor due date required.
+                        <strong className="font-bold text-amber-950">Daily Recurring Task:</strong> Starting today, this task auto-assigns every workday (Mon–Sat, excluding Sundays) for office hours (10:00 AM – 07:15 PM) until deleted. Neither start date nor due date required.
                       </span>
                     </div>
                   )}
@@ -8268,7 +8270,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                     <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-50 to-indigo-50/50 border border-blue-200/80 text-blue-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
                       <span className="text-base">🗓️</span>
                       <span>
-                        <strong className="font-bold text-blue-950">Weekly Recurring Task:</strong> Auto-assigns every week on selected working days ({editWeekDays && editWeekDays.length > 0 ? (editWeekDays.length === 7 ? 'All Days' : editWeekDays.map(d => d.slice(0, 3)).join(', ')) : 'Select Days'}) for office hours (10:00 AM – 07:00 PM) until deleted. Neither start date nor due date required.
+                        <strong className="font-bold text-blue-950">Weekly Recurring Task:</strong> Auto-assigns every week on selected working days ({editWeekDays && editWeekDays.length > 0 ? (editWeekDays.length === 7 ? 'All Days' : editWeekDays.map(d => d.slice(0, 3)).join(', ')) : 'Select Days'}) for office hours (10:00 AM – 07:15 PM) until deleted. Neither start date nor due date required.
                       </span>
                     </div>
                   )}
@@ -8277,7 +8279,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                     <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-purple-50 to-pink-50/50 border border-purple-200/80 text-purple-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
                       <span className="text-base">🗓️</span>
                       <span>
-                        <strong className="font-bold text-purple-950">Monthly Recurring Task:</strong> Auto-assigns every month between Day {editMonthStartDay || editMonthDay || 1} and Day {editMonthEndDay || editMonthStartDay || editMonthDay || 1} for office hours (10:00 AM – 07:00 PM) until deleted. Neither start date nor due date required.
+                        <strong className="font-bold text-purple-950">Monthly Recurring Task:</strong> Auto-assigns every month between Day {editMonthStartDay || editMonthDay || 1} and Day {editMonthEndDay || editMonthStartDay || editMonthDay || 1} for office hours (10:00 AM – 07:15 PM) until deleted. Neither start date nor due date required.
                       </span>
                     </div>
                   )}
