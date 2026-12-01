@@ -3,18 +3,12 @@ import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { syncPendingCheckInMailForToday } from '@/lib/attendance-alerts';
+import { getIstDateString, getCalendarDayDiff } from '@/lib/date/ist';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-function getIstDateString(date: Date = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
-}
+const LIVE_PORTAL_ACTIONS = new Set(['CHECK_IN', 'CHECK_OUT', 'START_BREAK', 'END_BREAK']);
 
 function isTransientDbError(err: unknown): boolean {
   const code = (err as { code?: string })?.code;
@@ -131,7 +125,7 @@ export async function GET(request: Request) {
     const records = await withDbRetry(findRecords);
 
     return NextResponse.json(
-      { attendances: records },
+      { attendances: records, serverDate: getIstDateString() },
       { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate' } }
     );
   } catch (error: any) {
@@ -182,19 +176,30 @@ export async function POST(request: Request) {
 
     // Get today's IST date string (YYYY-MM-DD)
     const todayStr = getIstDateString();
+    const diffDays = getCalendarDayDiff(date, todayStr);
+    if (diffDays === null) {
+      return NextResponse.json({ error: 'Invalid date format. Expected YYYY-MM-DD' }, { status: 400 });
+    }
+    const isLivePortalAction = typeof action === 'string' && LIVE_PORTAL_ACTIONS.has(action);
 
     // Permissions
     const isManagerOrAdmin = ['ADMIN', 'CEO', 'DATA_ANALYST', 'SUPER_ADMIN', 'DEPARTMENT_MANAGER', 'TL'].includes(session.role);
 
     // RULE 1: Past dates can only be regularized/marked by Managers & Admin
-    if (date < todayStr && !isManagerOrAdmin) {
+    // Allow completing an already-started live shift or small midnight/clock drift for live portal actions.
+    const allowLivePastDrift =
+      isLivePortalAction &&
+      (diffDays >= -1 || Boolean(existing?.checkInTime && (action === 'CHECK_OUT' || action === 'END_BREAK')));
+    if (diffDays < 0 && !isManagerOrAdmin && !allowLivePastDrift) {
       return NextResponse.json({ 
         error: 'Past attendance cannot be edited by team members. Only managers and admin can regularize past dates.' 
       }, { status: 400 });
     }
 
     // RULE 2: Future dates can only be marked as ABSENT (Leave) or HALF_DAY (Half Day Leave)
-    if (date > todayStr && status === 'PRESENT') {
+    // Live portal actions (check-in / breaks / check-out) allow +1 day tolerance against server/client clock skew.
+    const maxFutureDaysAllowed = isLivePortalAction ? 1 : 0;
+    if (diffDays > maxFutureDaysAllowed && status === 'PRESENT') {
       return NextResponse.json({ 
         error: 'Cannot mark Present for future dates. You can only apply/mark Absent (Leave) or Half Day.' 
       }, { status: 400 });

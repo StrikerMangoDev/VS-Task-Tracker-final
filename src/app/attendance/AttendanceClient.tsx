@@ -58,6 +58,7 @@ import {
   SelectValue 
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import { getIstDateString } from '@/lib/date/ist';
 import { useTheme } from '@/lib/theme';
 
 export interface AttendanceRecord {
@@ -142,7 +143,7 @@ export default function AttendanceClient({
   initialMonth
 }: AttendanceClientProps) {
   const { isSimple } = useTheme();
-  const todayStr = useMemo(() => format(new Date(), 'yyyy-MM-dd'), []);
+  const todayStr = useMemo(() => getIstDateString(), []);
 
   // Holiday List State & Mapping
   const [holidays, setHolidays] = useState<HolidayRecord[]>(initialHolidays || []);
@@ -758,6 +759,7 @@ export default function AttendanceClient({
           userId,
           date: dateStr,
           status,
+          ...(status === 'PRESENT' && dateStr === todayStr && userId === currentUser.id ? { action: 'CHECK_IN' } : {}),
           checkInTime: checkInPayload,
           checkOutTime: checkOutPayload,
           note: note || undefined

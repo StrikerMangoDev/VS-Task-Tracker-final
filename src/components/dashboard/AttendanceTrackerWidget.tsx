@@ -20,6 +20,7 @@ import {
 import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
+import { getIstDateString, getIstAutoCheckoutMs } from '@/lib/date/ist';
 import MangoCheckInCelebration from './MangoCheckInCelebration';
 
 export type AttendanceStatus = 'IDLE' | 'WORKING' | 'ON_BREAK' | 'CHECKED_OUT';
@@ -83,7 +84,7 @@ export function AttendanceTrackerWidget({
   }, []);
 
   const [session, setSession] = useState<AttendanceSession>({
-    date: format(new Date(), 'yyyy-MM-dd'),
+    date: getIstDateString(),
     status: 'IDLE',
     checkInTime: null,
     checkOutTime: null,
@@ -152,10 +153,10 @@ export function AttendanceTrackerWidget({
           durationSeconds: b.durationSeconds || 0
         })) : [];
 
-        // Auto check-out at 7:10 PM (19:10) rule for unstamped records
-        const autoCheckoutMs = new Date(`${todayDate}T19:10:00`).getTime();
+        // Auto check-out at 7:10 PM (19:10) IST rule for unstamped records
+        const autoCheckoutMs = getIstAutoCheckoutMs(todayDate);
         const now = Date.now();
-        const isPastOrExpired = todayDate < format(new Date(), 'yyyy-MM-dd') || now >= autoCheckoutMs;
+        const isPastOrExpired = todayDate < getIstDateString() || now >= autoCheckoutMs;
 
         if (!coTime && isPastOrExpired) {
           coTime = Math.max(cTime, autoCheckoutMs);
@@ -217,7 +218,7 @@ export function AttendanceTrackerWidget({
   // Load from database and localStorage on mount or when userId changes
   useEffect(() => {
     setMounted(true);
-    const todayStr = format(new Date(), 'yyyy-MM-dd');
+    const todayStr = getIstDateString();
     const storageKey = getStorageKey(userId);
 
     // Clean up old legacy non-user-scoped key to avoid pollution across different accounts
@@ -233,7 +234,7 @@ export function AttendanceTrackerWidget({
         if (saved) {
           const parsed: AttendanceSession = JSON.parse(saved);
           if (parsed.date === todayStr && parsed.status && parsed.status !== 'IDLE') {
-            const autoCheckoutMs = new Date(`${todayStr}T19:10:00`).getTime();
+            const autoCheckoutMs = getIstAutoCheckoutMs(todayStr);
             if (Date.now() >= autoCheckoutMs && parsed.status !== 'CHECKED_OUT' && parsed.checkInTime) {
               const inTimeMs = Number(parsed.checkInTime);
               parsed.status = 'CHECKED_OUT';
@@ -292,7 +293,7 @@ export function AttendanceTrackerWidget({
         return;
       }
 
-      const todayStr = format(new Date(), 'yyyy-MM-dd');
+      const todayStr = getIstDateString();
       const storageKey = getStorageKey(userId);
       refreshUserSessionFromDb(userId, todayStr, storageKey);
     };
@@ -304,7 +305,7 @@ export function AttendanceTrackerWidget({
       channel = new BroadcastChannel('vastu-attendance-sync');
       channel.onmessage = (event: MessageEvent<{ type?: string; userId?: string }>) => {
         if (event.data?.type === 'ATTENDANCE_UPDATED' && (!event.data.userId || event.data.userId === userId)) {
-          const todayStr = format(new Date(), 'yyyy-MM-dd');
+          const todayStr = getIstDateString();
           const storageKey = getStorageKey(userId);
           refreshUserSessionFromDb(userId, todayStr, storageKey);
         }
@@ -339,14 +340,14 @@ export function AttendanceTrackerWidget({
     retries = 2
   ): Promise<{
     ok: boolean;
-    attendance?: { userId?: string; checkInTime?: string | null };
+    attendance?: { userId?: string; date?: string; checkInTime?: string | null };
     updatedTasks?: Array<{ id: string; status: string; startedAt: string | null; timeSpent: number; description: string | null }>;
     error?: string;
   }> => {
     if (!userId) {
       return { ok: false, error: 'User session not found. Please refresh and log in again.' };
     }
-    const todayDateStr = format(new Date(), 'yyyy-MM-dd');
+    const todayDateStr = getIstDateString();
     let lastError = 'Failed to sync attendance. Please check your internet connection and try again.';
 
     for (let attempt = 0; attempt <= retries; attempt++) {
@@ -423,9 +424,9 @@ export function AttendanceTrackerWidget({
     const interval = setInterval(() => {
       const now = Date.now();
       setCurrentTime(new Date());
-      const todayDateStr = format(new Date(), 'yyyy-MM-dd');
+      const todayDateStr = getIstDateString();
       const sessionDate = session.date || todayDateStr;
-      const autoCheckoutMs = new Date(`${sessionDate}T19:10:00`).getTime();
+      const autoCheckoutMs = getIstAutoCheckoutMs(sessionDate);
 
       // Auto Check-Out at 7:10 PM (19:10) rule for unstamped active sessions
       if ((session.status === 'WORKING' || session.status === 'ON_BREAK') && session.checkInTime && now >= autoCheckoutMs) {
@@ -530,7 +531,7 @@ export function AttendanceTrackerWidget({
     setCheckInError(null);
     try {
       const now = Date.now();
-      const todayStr = format(new Date(), 'yyyy-MM-dd');
+      const todayStr = getIstDateString();
 
       // Wait for database confirmation before updating localStorage or showing celebration
       const result = await syncAttendanceToApi({
@@ -556,7 +557,7 @@ export function AttendanceTrackerWidget({
         : now;
 
       const nextSession: AttendanceSession = {
-        date: todayStr,
+        date: result.attendance.date || todayStr,
         status: 'WORKING',
         checkInTime: isNaN(confirmedCheckInMs) ? now : confirmedCheckInMs,
         checkOutTime: null,
