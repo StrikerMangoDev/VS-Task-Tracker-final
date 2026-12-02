@@ -186,19 +186,16 @@ export async function POST(request: Request) {
     const isManagerOrAdmin = ['ADMIN', 'CEO', 'DATA_ANALYST', 'SUPER_ADMIN', 'DEPARTMENT_MANAGER', 'TL'].includes(session.role);
 
     // RULE 1: Past dates can only be regularized/marked by Managers & Admin
-    // Allow completing an already-started live shift or small midnight/clock drift for live portal actions.
-    const allowLivePastDrift =
-      isLivePortalAction &&
-      (diffDays >= -1 || Boolean(existing?.checkInTime && (action === 'CHECK_OUT' || action === 'END_BREAK')));
-    if (diffDays < 0 && !isManagerOrAdmin && !allowLivePastDrift) {
+    // Never block active workday actions (check-in / break / check-out) due to server/client clock drift.
+    if (diffDays < 0 && !isManagerOrAdmin && !(isLivePortalAction && diffDays >= -30)) {
       return NextResponse.json({ 
         error: 'Past attendance cannot be edited by team members. Only managers and admin can regularize past dates.' 
       }, { status: 400 });
     }
 
     // RULE 2: Future dates can only be marked as ABSENT (Leave) or HALF_DAY (Half Day Leave)
-    // Live portal actions (check-in / breaks / check-out) allow +1 day tolerance against server/client clock skew.
-    const maxFutureDaysAllowed = isLivePortalAction ? 1 : 0;
+    // Live portal actions (check-in / break / check-out) must not fail when server OS clock lags behind real IST date.
+    const maxFutureDaysAllowed = isLivePortalAction ? 30 : 0;
     if (diffDays > maxFutureDaysAllowed && status === 'PRESENT') {
       return NextResponse.json({ 
         error: 'Cannot mark Present for future dates. You can only apply/mark Absent (Leave) or Half Day.' 
