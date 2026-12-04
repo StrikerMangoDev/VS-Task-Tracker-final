@@ -39,6 +39,14 @@ interface NoticeItem {
   createdAt: string;
 }
 
+type ScheduleMode = 'PERMANENT' | 'DAILY' | 'FUTURE';
+
+function detectNoticeMode(notice: NoticeItem): ScheduleMode {
+  if (notice.dailyStartTime || notice.dailyEndTime) return 'DAILY';
+  if (notice.startsAt || notice.endsAt) return 'FUTURE';
+  return 'PERMANENT';
+}
+
 const STATUS_BADGE_MAP: Record<NoticeLiveStatus, { label: string; style: string; icon: 'live' | 'upcoming' | 'paused' }> = {
   LIVE: {
     label: 'Running Live',
@@ -46,12 +54,12 @@ const STATUS_BADGE_MAP: Record<NoticeLiveStatus, { label: string; style: string;
     icon: 'live',
   },
   UPCOMING: {
-    label: 'Scheduled (Future)',
+    label: 'Future Scheduled',
     style: 'bg-sky-100 text-sky-900 border-sky-300',
     icon: 'upcoming',
   },
   OUTSIDE_WINDOW: {
-    label: 'Scheduled (Time Window)',
+    label: 'Daily Scheduled',
     style: 'bg-amber-100 text-amber-900 border-amber-300',
     icon: 'upcoming',
   },
@@ -71,7 +79,7 @@ export default function NoticeBoardSettings() {
   const [notices, setNotices] = useState<NoticeItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [newMessage, setNewMessage] = useState('');
-  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [scheduleMode, setScheduleMode] = useState<ScheduleMode>('PERMANENT');
   const [startsAtInput, setStartsAtInput] = useState('');
   const [endsAtInput, setEndsAtInput] = useState('');
   const [dailyStartInput, setDailyStartInput] = useState('');
@@ -80,7 +88,7 @@ export default function NoticeBoardSettings() {
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editMessage, setEditMessage] = useState('');
-  const [editScheduleEnabled, setEditScheduleEnabled] = useState(false);
+  const [editScheduleMode, setEditScheduleMode] = useState<ScheduleMode>('PERMANENT');
   const [editStartsAtInput, setEditStartsAtInput] = useState('');
   const [editEndsAtInput, setEditEndsAtInput] = useState('');
   const [editDailyStartInput, setEditDailyStartInput] = useState('');
@@ -116,38 +124,49 @@ export default function NoticeBoardSettings() {
   };
 
   const buildSchedulePayload = (
-    enabled: boolean,
+    mode: ScheduleMode,
     sAt: string,
     eAt: string,
     dStart: string,
     dEnd: string
-  ): {
-    ok: true;
-    startsAt: string | null;
-    endsAt: string | null;
-    dailyStartTime: string | null;
-    dailyEndTime: string | null;
-  } | { ok: false; error: string } => {
-    if (!enabled) {
+  ):
+    | {
+        ok: true;
+        startsAt: string | null;
+        endsAt: string | null;
+        dailyStartTime: string | null;
+        dailyEndTime: string | null;
+      }
+    | { ok: false; error: string } => {
+    if (mode === 'PERMANENT') {
       return { ok: true, startsAt: null, endsAt: null, dailyStartTime: null, dailyEndTime: null };
     }
+
+    if (mode === 'DAILY') {
+      const cleanDStart = dStart.trim() || null;
+      const cleanDEnd = dEnd.trim() || null;
+      if (!cleanDStart || !cleanDEnd) {
+        return { ok: false, error: 'Please select both From Time and To Time for Daily schedule.' };
+      }
+      return {
+        ok: true,
+        startsAt: null,
+        endsAt: null,
+        dailyStartTime: cleanDStart,
+        dailyEndTime: cleanDEnd,
+      };
+    }
+
+    // FUTURE mode
     const startsAt = istInputToIso(sAt);
     const endsAt = istInputToIso(eAt);
+    if (!startsAt && !endsAt) {
+      return { ok: false, error: 'Please select Start Date & Time or End Date & Time.' };
+    }
     if (startsAt && endsAt && new Date(endsAt).getTime() <= new Date(startsAt).getTime()) {
       return { ok: false, error: 'End Date & Time must be after Start Date & Time.' };
     }
-    const cleanDStart = dStart.trim() || null;
-    const cleanDEnd = dEnd.trim() || null;
-    if (Boolean(cleanDStart) !== Boolean(cleanDEnd)) {
-      return { ok: false, error: 'Please select both Daily From Time and To Time.' };
-    }
-    if (!startsAt && !endsAt && !cleanDStart && !cleanDEnd) {
-      return {
-        ok: false,
-        error: 'Please set a Future Start/End Date & Time or a Daily Time Slot, or choose Permanent.',
-      };
-    }
-    return { ok: true, startsAt, endsAt, dailyStartTime: cleanDStart, dailyEndTime: cleanDEnd };
+    return { ok: true, startsAt, endsAt, dailyStartTime: null, dailyEndTime: null };
   };
 
   const handleAddNotice = async (e: React.FormEvent) => {
@@ -159,7 +178,7 @@ export default function NoticeBoardSettings() {
     }
 
     const sched = buildSchedulePayload(
-      scheduleEnabled,
+      scheduleMode,
       startsAtInput,
       endsAtInput,
       dailyStartInput,
@@ -191,7 +210,7 @@ export default function NoticeBoardSettings() {
       }
       setNotices((prev) => [data.notice!, ...prev]);
       setNewMessage('');
-      setScheduleEnabled(false);
+      setScheduleMode('PERMANENT');
       setStartsAtInput('');
       setEndsAtInput('');
       setDailyStartInput('');
@@ -227,12 +246,9 @@ export default function NoticeBoardSettings() {
   };
 
   const startEdit = (notice: NoticeItem) => {
-    const hasSchedule = Boolean(
-      notice.startsAt || notice.endsAt || notice.dailyStartTime || notice.dailyEndTime
-    );
     setEditingId(notice.id);
     setEditMessage(notice.message);
-    setEditScheduleEnabled(hasSchedule);
+    setEditScheduleMode(detectNoticeMode(notice));
     setEditStartsAtInput(formatIstDateTimeInput(notice.startsAt));
     setEditEndsAtInput(formatIstDateTimeInput(notice.endsAt));
     setEditDailyStartInput(notice.dailyStartTime || '');
@@ -247,7 +263,7 @@ export default function NoticeBoardSettings() {
     }
 
     const sched = buildSchedulePayload(
-      editScheduleEnabled,
+      editScheduleMode,
       editStartsAtInput,
       editEndsAtInput,
       editDailyStartInput,
@@ -324,7 +340,7 @@ export default function NoticeBoardSettings() {
               <span>Notice Board</span>
             </CardTitle>
             <p className="text-xs text-black/80 font-bold mt-1">
-              Publish permanent or scheduled running notices (future dates &amp; daily time slots in IST) for all team members.
+              Publish Permanent notices, Daily time-slot notices, or Future date schedules (IST).
             </p>
           </div>
           <div className="flex items-center gap-2 self-start sm:self-auto">
@@ -365,107 +381,128 @@ export default function NoticeBoardSettings() {
               className="h-11 px-5 rounded-xl bg-[#A47148] hover:bg-[#8B5E3C] text-white font-bold flex items-center gap-2 cursor-pointer shrink-0"
             >
               {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-              <span>{isSubmitting ? 'Saving...' : scheduleEnabled ? 'Schedule Notice' : 'Add Notice'}</span>
+              <span>
+                {isSubmitting
+                  ? 'Saving...'
+                  : scheduleMode === 'PERMANENT'
+                    ? 'Add Notice'
+                    : scheduleMode === 'DAILY'
+                      ? 'Save Daily Notice'
+                      : 'Schedule Notice'}
+              </span>
             </Button>
           </div>
 
-          {/* Permanent vs Scheduled Mode Toggle */}
+          {/* 3 Clean Mutually Exclusive Mode Buttons */}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => {
-                setScheduleEnabled(false);
+                setScheduleMode('PERMANENT');
                 setErrorMsg(null);
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                !scheduleEnabled
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                scheduleMode === 'PERMANENT'
                   ? 'bg-[#A47148] text-white border-[#A47148] shadow-2xs'
                   : 'bg-white/80 text-black/80 border-black/15 hover:bg-white'
               }`}
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
-              Run Immediately / Permanent
+              Permanent (Always On)
             </button>
+
             <button
               type="button"
               onClick={() => {
-                setScheduleEnabled(true);
+                setScheduleMode('DAILY');
                 setErrorMsg(null);
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                scheduleEnabled
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                scheduleMode === 'DAILY'
                   ? 'bg-[#A47148] text-white border-[#A47148] shadow-2xs'
                   : 'bg-white/80 text-black/80 border-black/15 hover:bg-white'
               }`}
             >
-              <CalendarClock className="h-3.5 w-3.5" />
-              Schedule (Future Date / Time Slot)
+              <Clock className="h-3.5 w-3.5" />
+              Daily Time Slot
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setScheduleMode('FUTURE');
+                setErrorMsg(null);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                scheduleMode === 'FUTURE'
+                  ? 'bg-[#A47148] text-white border-[#A47148] shadow-2xs'
+                  : 'bg-white/80 text-black/80 border-black/15 hover:bg-white'
+              }`}
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              Future Schedule
             </button>
           </div>
 
-          {scheduleEnabled && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-black/10">
-              {/* Future Start & End Date-Time */}
-              <div className="rounded-xl bg-white/75 border border-black/10 p-3 space-y-2.5">
-                <p className="text-xs font-extrabold text-black flex items-center gap-1.5">
-                  <Calendar className="h-3.5 w-3.5 text-[#A47148]" />
-                  Future Date &amp; Time Range (IST - Optional)
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-black/75">Start From (Date &amp; Time)</label>
-                    <Input
-                      type="datetime-local"
-                      value={startsAtInput}
-                      onChange={(e) => setStartsAtInput(e.target.value)}
-                      className="h-9 bg-white text-xs font-semibold text-black rounded-lg"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-black/75">End At (Date &amp; Time)</label>
-                    <Input
-                      type="datetime-local"
-                      value={endsAtInput}
-                      onChange={(e) => setEndsAtInput(e.target.value)}
-                      className="h-9 bg-white text-xs font-semibold text-black rounded-lg"
-                    />
-                  </div>
+          {/* Only Show Selected Mode Inputs */}
+          {scheduleMode === 'DAILY' && (
+            <div className="rounded-xl bg-white/80 border border-black/10 p-3.5 space-y-2.5">
+              <p className="text-xs font-extrabold text-black flex items-center gap-1.5">
+                <Clock className="h-3.5 w-3.5 text-[#A47148]" />
+                Daily Time Slot (Every day from this time to that time in IST)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-lg">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-black/75">From Time (IST) *</label>
+                  <Input
+                    type="time"
+                    value={dailyStartInput}
+                    onChange={(e) => setDailyStartInput(e.target.value)}
+                    className="h-9 bg-white text-xs font-semibold text-black rounded-lg"
+                  />
                 </div>
-                <p className="text-[10px] text-black/60 font-medium">
-                  Set a future Start date to auto-launch later, and/or End date to auto-stop.
-                </p>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-black/75">To Time (IST) *</label>
+                  <Input
+                    type="time"
+                    value={dailyEndInput}
+                    onChange={(e) => setDailyEndInput(e.target.value)}
+                    className="h-9 bg-white text-xs font-semibold text-black rounded-lg"
+                  />
+                </div>
               </div>
+            </div>
+          )}
 
-              {/* Daily Time Window (From Time -> To Time) */}
-              <div className="rounded-xl bg-white/75 border border-black/10 p-3 space-y-2.5">
-                <p className="text-xs font-extrabold text-black flex items-center gap-1.5">
-                  <Clock className="h-3.5 w-3.5 text-[#A47148]" />
-                  Daily Active Time Slot (Kis Time Se Kis Time Tk)
-                </p>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-black/75">From Time (IST)</label>
-                    <Input
-                      type="time"
-                      value={dailyStartInput}
-                      onChange={(e) => setDailyStartInput(e.target.value)}
-                      className="h-9 bg-white text-xs font-semibold text-black rounded-lg"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-black/75">To Time (IST)</label>
-                    <Input
-                      type="time"
-                      value={dailyEndInput}
-                      onChange={(e) => setDailyEndInput(e.target.value)}
-                      className="h-9 bg-white text-xs font-semibold text-black rounded-lg"
-                    />
-                  </div>
+          {scheduleMode === 'FUTURE' && (
+            <div className="rounded-xl bg-white/80 border border-black/10 p-3.5 space-y-2.5">
+              <p className="text-xs font-extrabold text-black flex items-center gap-1.5">
+                <Calendar className="h-3.5 w-3.5 text-[#A47148]" />
+                Future Date &amp; Time Range (IST)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-black/75">Start From (Date &amp; Time)</label>
+                  <Input
+                    type="datetime-local"
+                    value={startsAtInput}
+                    onChange={(e) => setStartsAtInput(e.target.value)}
+                    className="h-9 bg-white text-xs font-semibold text-black rounded-lg"
+                  />
                 </div>
-                <p className="text-[10px] text-black/60 font-medium">
-                  Optional: Only show the notice between these exact hours each active day.
-                </p>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-black/75">End At (Date &amp; Time)</label>
+                  <Input
+                    type="datetime-local"
+                    value={endsAtInput}
+                    onChange={(e) => setEndsAtInput(e.target.value)}
+                    className="h-9 bg-white text-xs font-semibold text-black rounded-lg"
+                  />
+                </div>
               </div>
+              <p className="text-[10px] text-black/60 font-medium">
+                Set a future Start date to auto-launch later, and/or End date to automatically stop it.
+              </p>
             </div>
           )}
         </form>
@@ -477,7 +514,7 @@ export default function NoticeBoardSettings() {
           </div>
         ) : notices.length === 0 ? (
           <div className="py-10 text-center rounded-2xl bg-white/40 border border-dashed border-black/20 text-xs font-bold text-black/70">
-            No notices added yet. Add or schedule a notice above to display it in the top header.
+            No notices added yet. Add a permanent, daily time-slot, or future scheduled notice above.
           </div>
         ) : (
           <div className="space-y-3">
@@ -534,9 +571,9 @@ export default function NoticeBoardSettings() {
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setEditScheduleEnabled(false)}
+                          onClick={() => setEditScheduleMode('PERMANENT')}
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
-                            !editScheduleEnabled
+                            editScheduleMode === 'PERMANENT'
                               ? 'bg-[#A47148] text-white border-[#A47148]'
                               : 'bg-white text-black/75 border-black/15'
                           }`}
@@ -545,19 +582,53 @@ export default function NoticeBoardSettings() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setEditScheduleEnabled(true)}
+                          onClick={() => setEditScheduleMode('DAILY')}
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
-                            editScheduleEnabled
+                            editScheduleMode === 'DAILY'
                               ? 'bg-[#A47148] text-white border-[#A47148]'
                               : 'bg-white text-black/75 border-black/15'
                           }`}
                         >
-                          Scheduled
+                          Daily Time Slot
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditScheduleMode('FUTURE')}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                            editScheduleMode === 'FUTURE'
+                              ? 'bg-[#A47148] text-white border-[#A47148]'
+                              : 'bg-white text-black/75 border-black/15'
+                          }`}
+                        >
+                          Future Schedule
                         </button>
                       </div>
 
-                      {editScheduleEnabled && (
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                      {editScheduleMode === 'DAILY' && (
+                        <div className="grid grid-cols-2 gap-2.5 max-w-md pt-1">
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold text-black/70">From Time (IST) *</label>
+                            <Input
+                              type="time"
+                              value={editDailyStartInput}
+                              onChange={(e) => setEditDailyStartInput(e.target.value)}
+                              className="h-8 bg-white text-[11px] font-semibold"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold text-black/70">To Time (IST) *</label>
+                            <Input
+                              type="time"
+                              value={editDailyEndInput}
+                              onChange={(e) => setEditDailyEndInput(e.target.value)}
+                              className="h-8 bg-white text-[11px] font-semibold"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {editScheduleMode === 'FUTURE' && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-lg pt-1">
                           <div className="space-y-1">
                             <label className="text-[10px] font-bold text-black/70">Start From (IST)</label>
                             <Input
@@ -573,24 +644,6 @@ export default function NoticeBoardSettings() {
                               type="datetime-local"
                               value={editEndsAtInput}
                               onChange={(e) => setEditEndsAtInput(e.target.value)}
-                              className="h-8 bg-white text-[11px] font-semibold"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-[10px] font-bold text-black/70">From Time (IST)</label>
-                            <Input
-                              type="time"
-                              value={editDailyStartInput}
-                              onChange={(e) => setEditDailyStartInput(e.target.value)}
-                              className="h-8 bg-white text-[11px] font-semibold"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-[10px] font-bold text-black/70">To Time (IST)</label>
-                            <Input
-                              type="time"
-                              value={editDailyEndInput}
-                              onChange={(e) => setEditDailyEndInput(e.target.value)}
                               className="h-8 bg-white text-[11px] font-semibold"
                             />
                           </div>
