@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises';
 import { getUploadSession, uploadErrorResponse } from '@/lib/upload-response';
 import { isUploadFolder, uploadContentType, uploadPath } from '@/lib/uploads';
 
-export async function GET(_request: Request, { params }: { params: Promise<{ folder: string; name: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ folder: string; name: string }> }) {
   if (!(await getUploadSession())) return new Response(null, { status: 401 });
 
   const { folder, name } = await params;
@@ -16,7 +16,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ fol
     const file = await stat(path);
     if (!file.isFile()) return new Response(null, { status: 404 });
 
-    const contentType = uploadContentType(name.toLowerCase());
+    const lowerName = name.toLowerCase();
+    const url = new URL(request.url);
+    const wantsInlinePdf = url.searchParams.get('inline') === '1' && lowerName.endsWith('.pdf');
+    const contentType = wantsInlinePdf ? 'application/pdf' : uploadContentType(lowerName);
     const body = await openAsBlob(path);
     return new Response(body, {
       headers: {

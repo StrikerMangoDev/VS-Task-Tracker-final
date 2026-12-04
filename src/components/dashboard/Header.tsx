@@ -10,6 +10,7 @@ import { useSidebar } from '@/lib/sidebar';
 import { cn } from '@/lib/utils';
 import { AttendanceTrackerWidget } from './AttendanceTrackerWidget';
 import { HeaderPointsBadge } from './HeaderPointsBadge';
+import HeaderNoticeTicker from './HeaderNoticeTicker';
 
 interface HeaderProps {
   user: {
@@ -52,7 +53,7 @@ export default function DashboardHeader({ user }: HeaderProps) {
             : "glass-header rounded-b-[2rem] mx-2"
       )}
     >
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 shrink-0">
         {isCollapsed && (
           <button 
             type="button" 
@@ -69,15 +70,20 @@ export default function DashboardHeader({ user }: HeaderProps) {
             <ChevronRight className="h-4.5 w-4.5 transition-transform group-hover:translate-x-0.5 text-gray-700" />
           </button>
         )}
-        <h1 className="text-base font-bold text-gray-900">Daily Work Portal</h1>
+        <h1 className="text-base font-bold text-gray-900 whitespace-nowrap">Daily Work Portal</h1>
         {user.department && (
-          <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-700">
+          <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-700 whitespace-nowrap">
             {user.department}
           </span>
         )}
       </div>
 
-      <div className="flex items-center gap-2.5">
+      {/* Permanent Running Notice Board Ticker between Portal Title and Timer */}
+      <div className="hidden lg:flex flex-1 min-w-0 mx-3 items-center">
+        <HeaderNoticeTicker />
+      </div>
+
+      <div className="flex items-center gap-2.5 shrink-0">
         {/* Attendance Check In / Break / Check Out Live Tracker */}
         <AttendanceTrackerWidget 
           key={user.id || 'anonymous'} 

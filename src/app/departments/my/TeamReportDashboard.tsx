@@ -3003,9 +3003,15 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
     setEditAssignBy(details.assignBy || defaultAssignBy);
     setEditAssignedToId(task.assignedToId || task.assignedTo?.id || '');
     setEditTarget(details.target !== undefined ? details.target : 0);
-    const initialStart = details.startDate ? format(new Date(details.startDate), "yyyy-MM-dd'T'HH:mm") : (task.startDate ? format(new Date(task.startDate), "yyyy-MM-dd'T'HH:mm") : format(new Date(), "yyyy-MM-dd'T'10:00"));
+    const safeDateLocal = (val: unknown, fallback: string) => {
+      if (!val) return fallback;
+      const d = new Date(String(val));
+      return Number.isNaN(d.getTime()) ? fallback : format(d, "yyyy-MM-dd'T'HH:mm");
+    };
+    const defaultStart = format(new Date(), "yyyy-MM-dd'T'10:00");
+    const initialStart = safeDateLocal(details.startDate, safeDateLocal(task.startDate, defaultStart));
     setEditStartDate(initialStart);
-    setEditDueDate(task.dueDate ? format(new Date(task.dueDate), "yyyy-MM-dd'T'HH:mm") : '');
+    setEditDueDate(safeDateLocal(task.dueDate, ''));
     setEditTimelineType(details.timelineType || 'DAILY');
     setEditWeekDays(details.weekDays?.length > 0 ? details.weekDays : ['MON', 'TUE', 'WED']);
     setEditMonthStartDay(details.monthStartDay || details.monthDay || 1);
@@ -3071,11 +3077,11 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
 
       let updatedDesc = editingTask.description || '';
       const replaceOrAppend = (desc: string, tag: string, val: string) => {
-        const regex = new RegExp(`${tag}:[^|]+`, 'g');
+        const regex = new RegExp(`${tag}:[^|]*`, 'g');
         if (regex.test(desc)) {
-          return desc.replace(regex, `${tag}:${val}`);
+          return desc.replace(regex, () => `${tag}:${val}`);
         }
-        return `${tag}:${val} | ${desc}`;
+        return desc ? `${tag}:${val} | ${desc}` : `${tag}:${val}`;
       };
 
       if (editBrandOrClient) {
@@ -3139,8 +3145,12 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       });
 
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to update task');
+        const rawText = await res.text().catch(() => '');
+        let parsedErr: { error?: string } = {};
+        try {
+          parsedErr = rawText ? (JSON.parse(rawText) as { error?: string }) : {};
+        } catch {}
+        throw new Error(parsedErr.error || `Failed to update task (HTTP ${res.status})`);
       }
 
       const updatedTask = await res.json();

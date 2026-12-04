@@ -2,7 +2,6 @@ import { NextResponse, after } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
-import { format } from 'date-fns';
 import { compareAndRecordTaskChanges, recordTaskHistory } from '@/lib/task-history';
 import { notifyUsersOfTaskAssignment } from '@/lib/task-notifications';
 
@@ -47,7 +46,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       return NextResponse.json({ error: 'No valid fields provided' }, { status: 400 });
     }
 
-    const oldTask = await prisma.task.findUnique({ where: { id } });
+    const oldTask = await withDbRetry(() => prisma.task.findUnique({ where: { id } }));
     if (!oldTask) {
       return NextResponse.json({ error: 'Task not found' }, { status: 404 });
     }
@@ -95,11 +94,31 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     }
 
     if (updateData.startDate) {
-      updateData.startDate = new Date(updateData.startDate);
+      const parsedStart = new Date(updateData.startDate);
+      if (Number.isNaN(parsedStart.getTime())) {
+        return NextResponse.json({ error: 'Invalid start date format' }, { status: 400 });
+      }
+      updateData.startDate = parsedStart;
     }
 
     if (updateData.dueDate) {
-      updateData.dueDate = new Date(updateData.dueDate);
+      const parsedDue = new Date(updateData.dueDate);
+      if (Number.isNaN(parsedDue.getTime())) {
+        return NextResponse.json({ error: 'Invalid due date format' }, { status: 400 });
+      }
+      updateData.dueDate = parsedDue;
+    }
+
+    if (updateData.assignedToId === '') {
+      updateData.assignedToId = null;
+    }
+    if (updateData.assignedToId) {
+      const targetUser = await withDbRetry(() =>
+        prisma.user.findUnique({ where: { id: updateData.assignedToId }, select: { id: true } })
+      );
+      if (!targetUser) {
+        return NextResponse.json({ error: 'Selected assignee does not exist' }, { status: 400 });
+      }
     }
 
     if (updateData.status === 'COMPLETED') {
@@ -115,27 +134,35 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     const isDailySunday = effectiveFreq === 'DAILY' && new Date().getDay() === 0;
 
     if (effectiveAssignedToId && (effectiveDueDate || isRecurring) && !isDailySunday) {
-      const dateStr = isRecurring ? format(new Date(), 'yyyy-MM-dd') : format(new Date(effectiveDueDate), 'yyyy-MM-dd');
-      const absentRecord = await prisma.attendance.findUnique({
-        where: {
-          userId_date: {
-            userId: effectiveAssignedToId,
-            date: dateStr
+      const dateStr = isRecurring
+        ? todayIst
+        : getIstDateString(new Date(effectiveDueDate));
+      const absentRecord = await withDbRetry(() =>
+        prisma.attendance.findUnique({
+          where: {
+            userId_date: {
+              userId: effectiveAssignedToId,
+              date: dateStr
+            }
           }
-        }
-      });
+        })
+      );
       if (absentRecord && absentRecord.status === 'ABSENT') {
-        const u = await prisma.user.findUnique({ where: { id: effectiveAssignedToId }, select: { name: true } });
+        const u = await withDbRetry(() =>
+          prisma.user.findUnique({ where: { id: effectiveAssignedToId }, select: { name: true } })
+        );
         return NextResponse.json({ 
           error: `Cannot assign task to ${u?.name || 'Member'}: Member is marked Absent on ${dateStr}.` 
         }, { status: 400 });
       }
     }
 
-    const currentUser = await prisma.user.findUnique({
-      where: { id: session.userId },
-      select: { id: true, name: true, role: { select: { name: true } } }
-    });
+    const currentUser = await withDbRetry(() =>
+      prisma.user.findUnique({
+        where: { id: session.userId },
+        select: { id: true, name: true, role: { select: { name: true } } }
+      })
+    );
     const userContext = {
       id: session.userId,
       name: currentUser?.name || 'User',
@@ -165,7 +192,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         .trim();
       const newTaskDesc = `${baseNewDesc} | REPLACED_TASK:${oldTask.id}`;
 
-      const { newTask, frozenOldTask } = await prisma.$transaction(async (tx) => {
+      const { newTask, frozenOldTask } = await withDbRetry(() =>
+        prisma.$transaction(async (tx) => {
         const createdNew = await tx.task.create({
           data: {
             title: updateData.title ?? oldTask.title,
@@ -218,7 +246,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         });
 
         return { newTask: createdNew, frozenOldTask: frozenOld };
-      });
+      }));
 
       after(async () => {
         try {
@@ -282,8 +310,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       })
     );
 
-    // Offload history diff recording to non-blocking background task via after()
-    after(async () => {
+    const runHistoryUpdate = async () => {
       try {
         await compareAndRecordTaskChanges(oldTask, updateData, userContext);
         if (isEditingDefinition && (isStoppedOrPastEnded || editScope === 'include_past')) {
@@ -301,7 +328,12 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       } catch (err) {
         console.error('Background task history recording error:', err);
       }
-    });
+    };
+    try {
+      after(runHistoryUpdate);
+    } catch {
+      runHistoryUpdate().catch(() => {});
+    }
 
     if (updateData.status && updateData.status !== oldTask.status) {
       const getStatusDisplay = (status: string) => {
@@ -312,14 +344,16 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       const oldStatusDisplay = getStatusDisplay(oldTask.status);
       const newStatusDisplay = getStatusDisplay(updateData.status);
       
-      const newComment = await prisma.taskComment.create({
-        data: {
-          content: `Changed status from ${oldStatusDisplay} to ${newStatusDisplay}`,
-          taskId: id,
-          userId: session.userId,
-        },
-        include: { user: true }
-      });
+      const newComment = await withDbRetry(() =>
+        prisma.taskComment.create({
+          data: {
+            content: `Changed status from ${oldStatusDisplay} to ${newStatusDisplay}`,
+            taskId: id,
+            userId: session.userId,
+          },
+          include: { user: true }
+        })
+      );
       
       task.comments.push(newComment);
     }
@@ -347,9 +381,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     }
 
     return NextResponse.json(task);
-  } catch (error) {
+  } catch (error: unknown) {
     console.error('Error updating task:', error);
-    return NextResponse.json({ error: 'Failed to update task' }, { status: 500 });
+    const detail = error instanceof Error ? error.message.split('\n')[0].slice(0, 140) : '';
+    return NextResponse.json(
+      { error: detail ? `Failed to update task: ${detail}` : 'Failed to update task' },
+      { status: 500 }
+    );
   }
 }
 

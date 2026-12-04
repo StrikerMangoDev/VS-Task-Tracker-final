@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { prisma, withDbRetry } from '@/lib/db/prisma';
+import { sendWebPushToUsers } from '@/lib/web-push';
 
 export const TASK_ASSIGNED_TITLE_PREFIX = 'New Task Assigned:';
 
@@ -69,13 +70,13 @@ export async function notifyUsersOfTaskAssignment(params: {
   const recipients = await withDbRetry(() =>
     prisma.user.findMany({
       where: { id: { in: uniqueAssigneeIds }, status: 'ACTIVE' },
-      select: { id: true, name: true },
+      select: { id: true, name: true, role: { select: { name: true } } },
     })
   );
-  const recipientNameMap = new Map(recipients.map((r) => [r.id, r.name]));
+  const recipientMap = new Map(recipients.map((r) => [r.id, r]));
 
   const rows = targetItems
-    .filter((item) => recipientNameMap.has(item.assigneeId))
+    .filter((item) => recipientMap.has(item.assigneeId))
     .map((item) => {
       const cleanTitle = (item.taskTitle || 'Untitled Task').trim();
       const title = `${TASK_ASSIGNED_TITLE_PREFIX} ${cleanTitle}`.slice(0, 200);
@@ -83,7 +84,9 @@ export async function notifyUsersOfTaskAssignment(params: {
       const startStr = formatIstDateTime(item.startDate);
       const dueStr = formatIstDateTime(item.dueDate);
       const note = extractReadableNote(item.description);
-      const recipientName = recipientNameMap.get(item.assigneeId) || 'Team Member';
+      const recipientInfo = recipientMap.get(item.assigneeId);
+      const recipientName = recipientInfo?.name || 'Team Member';
+      const batchId = randomUUID();
 
       const detailLines = [
         isReassignment
@@ -99,15 +102,39 @@ export async function notifyUsersOfTaskAssignment(params: {
         'Open your Department Tasks / Team Report in Daily Work Portal to start tracking.',
       ].filter((line): line is string => line !== null);
 
+      const pushBody = [
+        `By ${assignerName}`,
+        timeline,
+        dueStr ? `Due: ${dueStr}` : null,
+      ]
+        .filter(Boolean)
+        .join(' • ');
+
+      const roleName = recipientInfo?.role?.name || '';
+      const targetUrl = ['ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'DATA_ANALYST'].includes(roleName)
+        ? '/admin/departments'
+        : '/departments/my';
+
       return {
-        userId: item.assigneeId,
-        senderId: assignerId,
-        senderName: assignerName || 'Manager',
-        recipientName,
-        toList: recipientName,
-        batchId: randomUUID(),
-        title,
-        message: detailLines.join('\n').slice(0, 4900),
+        row: {
+          userId: item.assigneeId,
+          senderId: assignerId,
+          senderName: assignerName || 'Manager',
+          recipientName,
+          toList: recipientName,
+          batchId,
+          title,
+          message: detailLines.join('\n').slice(0, 4900),
+        },
+        push: {
+          userId: item.assigneeId,
+          payload: {
+            title,
+            body: pushBody,
+            url: targetUrl,
+            tag: `mtt-task-${item.taskId}-${item.assigneeId}`,
+          },
+        },
       };
     });
 
@@ -117,8 +144,12 @@ export async function notifyUsersOfTaskAssignment(params: {
 
   await withDbRetry(() =>
     prisma.notification.createMany({
-      data: rows,
+      data: rows.map((r) => r.row),
     })
+  );
+
+  await Promise.allSettled(
+    rows.map((r) => sendWebPushToUsers([r.push.userId], r.push.payload))
   );
 
   return rows.length;

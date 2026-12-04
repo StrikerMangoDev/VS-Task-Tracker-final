@@ -11,9 +11,10 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { format } from 'date-fns';
 import { 
   User as UserIcon, Lock, Camera, ChevronRight, Building, Users, CalendarDays, ShieldCheck, Settings, Upload, Trash2, Palette, Sparkles,
-  Eye, EyeOff, CheckCircle2, AlertCircle, Loader2
+  Eye, EyeOff, CheckCircle2, AlertCircle, Loader2, Cake
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { cropImageToSquareJpeg } from '@/lib/image-resize';
 import { changeMyPassword } from './actions';
 import DepartmentsClient from '../admin/departments/DepartmentsClient';
 import UsersClient from './UsersClient';
@@ -23,6 +24,7 @@ import ForSettings from './ForSettings';
 import ThemeSettings from '@/components/settings/ThemeSettings';
 import TaskHistoryTab from '@/components/settings/TaskHistoryTab';
 import DailyQuotesSettings from '@/components/settings/DailyQuotesSettings';
+import NoticeBoardSettings from '@/components/settings/NoticeBoardSettings';
 import RecurringTasksTab from '@/components/settings/RecurringTasksTab';
 import { useTheme } from '@/lib/theme';
 
@@ -34,6 +36,13 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
   const [isUploading, setIsUploading] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('Profile');
+
+  // Profile Information Form State
+  const [fullName, setFullName] = useState<string>(user?.name || '');
+  const [phoneNumber, setPhoneNumber] = useState<string>(user?.phone || '');
+  const [dateOfBirth, setDateOfBirth] = useState<string>(user?.dateOfBirth || '');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileStatusMsg, setProfileStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Change Password Modal & Form State
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
@@ -111,61 +120,7 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
 
     setIsUploading(true);
     try {
-      // Smart client-side resize and center crop to 500x500px
-      // Ensures high quality, ultra-fast upload (<100ms) and avoids Vercel's 4.5MB serverless payload limit
-      let uploadFile: File = originalFile;
-      if (originalFile.type.startsWith('image/')) {
-        try {
-          uploadFile = await new Promise<File>((resolve) => {
-            const reader = new FileReader();
-            reader.onload = (event) => {
-              const img = new Image();
-              img.onload = () => {
-                try {
-                  const minDim = Math.min(img.width, img.height);
-                  const startX = (img.width - minDim) / 2;
-                  const startY = (img.height - minDim) / 2;
-                  const targetDim = Math.min(minDim, 500);
-
-                  const canvas = document.createElement('canvas');
-                  canvas.width = targetDim;
-                  canvas.height = targetDim;
-                  const ctx = canvas.getContext('2d');
-                  if (!ctx) {
-                    resolve(originalFile);
-                    return;
-                  }
-
-                  ctx.drawImage(img, startX, startY, minDim, minDim, 0, 0, targetDim, targetDim);
-
-                  canvas.toBlob(
-                    (blob) => {
-                      if (blob) {
-                        const file = new File([blob], originalFile.name.replace(/\.[^.]+$/, '.jpg'), {
-                          type: 'image/jpeg',
-                        });
-                        resolve(file);
-                      } else {
-                        resolve(originalFile);
-                      }
-                    },
-                    'image/jpeg',
-                    0.88
-                  );
-                } catch {
-                  resolve(originalFile);
-                }
-              };
-              img.onerror = () => resolve(originalFile);
-              img.src = event.target?.result as string;
-            };
-            reader.onerror = () => resolve(originalFile);
-            reader.readAsDataURL(originalFile);
-          });
-        } catch {
-          uploadFile = originalFile;
-        }
-      }
+      const uploadFile = await cropImageToSquareJpeg(originalFile);
 
       const formData = new FormData();
       formData.append('file', uploadFile);
@@ -180,6 +135,7 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
 
       setAvatarUrl(data.avatarUrl);
       setPopoverOpen(false);
+      window.dispatchEvent(new Event('birthdays-updated'));
       router.refresh();
     } catch (err: any) {
       console.error(err);
@@ -203,6 +159,7 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
       setAvatarUrl(null);
       setPopoverOpen(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
+      window.dispatchEvent(new Event('birthdays-updated'));
       router.refresh();
     } catch (err: any) {
       console.error(err);
@@ -212,10 +169,44 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
     }
   };
 
+  const handleSaveProfile = async () => {
+    setProfileStatusMsg(null);
+    if (!fullName.trim()) {
+      setProfileStatusMsg({ type: 'error', text: 'Full Name is required.' });
+      return;
+    }
+
+    setSavingProfile(true);
+    try {
+      const res = await fetch('/api/user/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: fullName.trim(),
+          phone: phoneNumber.trim() || null,
+          dateOfBirth: dateOfBirth.trim() || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to save profile changes');
+      }
+
+      setProfileStatusMsg({ type: 'success', text: 'Profile updated successfully.' });
+      window.dispatchEvent(new Event('birthdays-updated'));
+      router.refresh();
+    } catch (err: unknown) {
+      setProfileStatusMsg({ type: 'error', text: err instanceof Error ? err.message : 'Failed to save changes.' });
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
   const userRoleName = (user?.role?.name || '').toUpperCase();
   const userDeptName = (user?.department?.name || '').toLowerCase();
 
   const isSuperAdminOrGlobal = ['SUPER_ADMIN', 'ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'].includes(userRoleName);
+  const isNoticeAdmin = ['SUPER_ADMIN', 'ADMIN', 'SUPERADMIN', 'CEO'].includes(userRoleName);
   const isSocialMediaManager = (userRoleName === 'DEPARTMENT_MANAGER' || userRoleName === 'MANAGER') && userDeptName.includes('social');
   const isSEODepartment = userDeptName.includes('seo');
   const canAccessSocialMediaTabs = isSuperAdminOrGlobal || isSocialMediaManager;
@@ -232,6 +223,9 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
   const availableTabs = [...baseTabs];
   if (isSuperAdminOrGlobal) {
     availableTabs.push('Daily Quotes');
+  }
+  if (isNoticeAdmin) {
+    availableTabs.push('Notice Board');
   }
   if (isSEODepartment) {
     availableTabs.push('For');
@@ -383,7 +377,11 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
                 <div className="flex-1 grid grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <Label className="text-xs font-bold text-black">Full Name <span className="text-red-500">*</span></Label>
-                    <Input defaultValue={user?.name} className="h-9 glass-input text-black font-bold focus-visible:ring-[#D4AF37]" />
+                    <Input
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      className="h-9 glass-input text-black font-bold focus-visible:ring-[#D4AF37]"
+                    />
                   </div>
                   <div className="space-y-2">
                     <Label className="text-xs font-bold text-black">Email <span className="text-red-500">*</span></Label>
@@ -391,7 +389,24 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
                   </div>
                   <div className="space-y-2">
                     <Label className="text-xs font-bold text-black">Phone Number</Label>
-                    <Input defaultValue="+91 98765 43211" className="h-9 glass-input text-black font-bold focus-visible:ring-[#D4AF37]" />
+                    <Input
+                      value={phoneNumber}
+                      placeholder="+91 98765 43211"
+                      onChange={(e) => setPhoneNumber(e.target.value)}
+                      className="h-9 glass-input text-black font-bold focus-visible:ring-[#D4AF37]"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-xs font-bold text-black flex items-center gap-1.5">
+                      <Cake className="h-3.5 w-3.5 text-[#A47148]" />
+                      <span>Date of Birth (D.O.B)</span>
+                    </Label>
+                    <Input
+                      type="date"
+                      value={dateOfBirth}
+                      onChange={(e) => setDateOfBirth(e.target.value)}
+                      className="h-9 glass-input text-black font-bold focus-visible:ring-[#D4AF37]"
+                    />
                   </div>
                   <div className="col-span-2 grid grid-cols-3 gap-4">
                     <div className="space-y-2">
@@ -415,6 +430,22 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
                       rows={2} 
                     />
                   </div>
+                  {profileStatusMsg && (
+                    <div
+                      className={`col-span-2 flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold ${
+                        profileStatusMsg.type === 'success'
+                          ? 'bg-emerald-50/90 text-emerald-800 border border-emerald-200'
+                          : 'bg-red-50/90 text-red-700 border border-red-200'
+                      }`}
+                    >
+                      {profileStatusMsg.type === 'success' ? (
+                        <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      ) : (
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                      )}
+                      <span>{profileStatusMsg.text}</span>
+                    </div>
+                  )}
                   <div className="col-span-2 flex items-center justify-between mt-2 pt-2 border-t border-black/10">
                     <Button 
                       type="button"
@@ -425,7 +456,14 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
                       <Lock className="h-4 w-4 text-[#A47148]" />
                       <span>Change Password</span>
                     </Button>
-                    <Button className="bg-[#A47148] hover:bg-[#8B5E3C] text-white font-bold cursor-pointer">Save Changes</Button>
+                    <Button
+                      type="button"
+                      disabled={savingProfile}
+                      onClick={handleSaveProfile}
+                      className="bg-[#A47148] hover:bg-[#8B5E3C] text-white font-bold cursor-pointer"
+                    >
+                      {savingProfile ? 'Saving...' : 'Save Changes'}
+                    </Button>
                   </div>
                 </div>
               </div>
@@ -672,6 +710,13 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
             <DailyQuotesSettings 
               currentUserName={user?.name} 
             />
+          </div>
+        )}
+
+        {/* Render Notice Board Tab Content (Admin only) */}
+        {activeTab === 'Notice Board' && isNoticeAdmin && (
+          <div className="col-span-12">
+            <NoticeBoardSettings />
           </div>
         )}
 

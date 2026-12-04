@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import Busboy from 'busboy';
 
-export type UploadFolder = 'avatars' | 'chat' | 'mail';
+export type UploadFolder = 'avatars' | 'chat' | 'mail' | 'department-hub';
 
 const MiB = 1024 * 1024;
 const imageTypes: Record<string, string> = {
@@ -26,7 +26,7 @@ export class UploadError extends Error {
 }
 
 export function isUploadFolder(folder: string): folder is UploadFolder {
-  return folder === 'avatars' || folder === 'chat' || folder === 'mail';
+  return folder === 'avatars' || folder === 'chat' || folder === 'mail' || folder === 'department-hub';
 }
 
 export function uploadPath(folder: UploadFolder, name: string) {

@@ -27,7 +27,9 @@ model User {
   roleId         String
   role           Role         @relation(fields: [roleId], references: [id])
   
-  avatarUrl      String?
+  avatarUrl         String?
+  dateOfBirth       String?
+  birthdayAvatarUrl String?
   
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
@@ -38,6 +40,8 @@ model User {
   taskComments   TaskComment[]
   chatMessages   ChatMessage[]
   attendances    Attendance[]
+  pushSubscriptions PushSubscription[]
+  hubResources   DepartmentHubResource[] @relation("HubResourceCreator")
 
   @@index([departmentId])
   @@index([roleId])
@@ -71,6 +75,7 @@ model Department {
   modules     Module[]
   reports     DailyReport[]
   tasks       Task[]       @relation("DepartmentTasks")
+  hubResources DepartmentHubResource[]
 }
 
 model Module {
@@ -395,4 +400,58 @@ model Holiday {
 
   @@index([date])
   @@index([type])
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model Notice {
+  id             String    @id @default(uuid())
+  message        String
+  isActive       Boolean   @default(true)
+  startsAt       DateTime?
+  endsAt         DateTime?
+  dailyStartTime String?
+  dailyEndTime   String?
+  createdById    String?
+  createdByName  String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([isActive, createdAt(sort: Desc)])
+}
+
+model DepartmentHubResource {
+  id           String     @id @default(uuid())
+  title        String
+  description  String?
+  resourceType String     // 'DOCUMENT' | 'VIDEO_LINK'
+  category     String     // 'KPI_KRA' | 'TRAINING_DOC' | 'TRAINING_VIDEO' | 'SCRIPT' | 'SOP_GUIDELINE' | 'OTHER'
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+
+  fileUrl      String?
+  fileName     String?
+  fileSize     Int?
+  fileExt      String?
+  videoUrl     String?
+
+  createdById  String
+  createdBy    User       @relation("HubResourceCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([departmentId])
+  @@index([category])
+  @@index([createdAt(sort: Desc)])
 }

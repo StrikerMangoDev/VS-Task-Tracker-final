@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { z } from 'zod';
 import { syncPendingCheckInMailForToday } from '@/lib/attendance-alerts';
+import { sendWebPushToUsers } from '@/lib/web-push';
 
 const composeSchema = z.object({
   recipientId: z.string().optional(), // single user ID or "ALL" (legacy support)
@@ -228,6 +229,16 @@ export async function POST(request: Request) {
 
       if (records.length > 0) {
         await prisma.notification.createMany({ data: records });
+        const preview = (message || '').trim().slice(0, 120) || (fileName ? `Attachment: ${fileName}` : '');
+        await sendWebPushToUsers(
+          allUsers.map(u => u.id),
+          {
+            title: `New Mail: ${title.trim()}`.slice(0, 140),
+            body: preview ? `From ${sender.name}: ${preview}` : `From ${sender.name}`,
+            url: '/notifications',
+            tag: `mtt-mail-${batchId}`,
+          }
+        );
       }
 
       return NextResponse.json({ success: true, count: records.length, threadId: threadIdToUse, batchId });
@@ -317,6 +328,14 @@ export async function POST(request: Request) {
 
     if (allRecords.length > 0) {
       await prisma.notification.createMany({ data: allRecords });
+      const pushTargets = Array.from(new Set(allRecords.map(r => r.userId as string))).filter(id => id !== sender.id);
+      const preview = (message || '').trim().slice(0, 120) || (fileName ? `Attachment: ${fileName}` : '');
+      await sendWebPushToUsers(pushTargets, {
+        title: `New Mail: ${title.trim()}`.slice(0, 140),
+        body: preview ? `From ${sender.name}: ${preview}` : `From ${sender.name}`,
+        url: '/notifications',
+        tag: `mtt-mail-${batchId}`,
+      });
     }
 
     return NextResponse.json({ success: true, count: allRecords.length, threadId: threadIdToUse, batchId });

@@ -1,14 +1,15 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { User as UserIcon, Building2, ShieldCheck, Mail, Search, Users, UserPlus, Power, PowerOff, Trash2, Edit, KeyRound, Eye, EyeOff } from 'lucide-react';
+import { User as UserIcon, Building2, ShieldCheck, Mail, Search, Users, UserPlus, Power, PowerOff, Trash2, Edit, KeyRound, Eye, EyeOff, Cake, Upload } from 'lucide-react';
 import { createUser, updateUserStatus, deleteUser, updateUser } from './actions';
 import { useRouter } from 'next/navigation';
+import { cropImageToSquareJpeg } from '@/lib/image-resize';
 
 export default function UsersClient({ 
   initialUsers, 
@@ -46,6 +47,11 @@ export default function UsersClient({
   const [editingUserId, setEditingUserId] = useState('');
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
+  const [editDateOfBirth, setEditDateOfBirth] = useState('');
+  const [editUserAvatarUrl, setEditUserAvatarUrl] = useState<string | null>(null);
+  const [editBirthdayAvatarUrl, setEditBirthdayAvatarUrl] = useState<string | null>(null);
+  const [uploadingBirthdayPic, setUploadingBirthdayPic] = useState(false);
+  const editBirthdayFileRef = useRef<HTMLInputElement>(null);
   const [editPassword, setEditPassword] = useState('');
   const [showEditPassword, setShowEditPassword] = useState(false);
   const [editRoleId, setEditRoleId] = useState('');
@@ -70,6 +76,10 @@ export default function UsersClient({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
+  const [createBirthdayFile, setCreateBirthdayFile] = useState<File | null>(null);
+  const [createBirthdayPreview, setCreateBirthdayPreview] = useState<string | null>(null);
+  const createBirthdayFileRef = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState('');
   const [roleId, setRoleId] = useState('');
   const [departmentId, setDepartmentId] = useState('unassigned');
@@ -139,6 +149,9 @@ export default function UsersClient({
     setEditingUserId(user.id);
     setEditName(user.name || '');
     setEditPhone(user.phone || '');
+    setEditDateOfBirth(user.dateOfBirth || '');
+    setEditUserAvatarUrl(user.avatarUrl || null);
+    setEditBirthdayAvatarUrl(user.birthdayAvatarUrl || null);
     setEditPassword('');
     setShowEditPassword(false);
     const rId = user.roleId || user.role?.id || '';
@@ -202,6 +215,7 @@ export default function UsersClient({
     const res = await updateUser(editingUserId, {
       name: editName.trim(),
       phone: editPhone.trim() || undefined,
+      dateOfBirth: editDateOfBirth.trim() || null,
       roleId: editRoleId,
       departmentId: finalDeptId,
       password: editPassword.trim() || undefined,
@@ -211,14 +225,80 @@ export default function UsersClient({
     if (res.success) {
       setIsEditOpen(false);
       setEditingUserId('');
+      setEditDateOfBirth('');
+      setEditUserAvatarUrl(null);
+      setEditBirthdayAvatarUrl(null);
       setEditPassword('');
       setShowEditPassword(false);
       setEditManagerId('unassigned');
+      window.dispatchEvent(new Event('birthdays-updated'));
       router.refresh();
     } else {
       alert("Error: " + res.error);
     }
     setEditLoading(false);
+  };
+
+  const handleUploadEmployeeBirthdayPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const originalFile = e.target.files?.[0];
+    if (!originalFile || !editingUserId) return;
+
+    if (originalFile.size > 50 * 1024 * 1024) {
+      alert('File size exceeds 50MB limit.');
+      return;
+    }
+
+    setUploadingBirthdayPic(true);
+    try {
+      const uploadFile = await cropImageToSquareJpeg(originalFile);
+      const formData = new FormData();
+      formData.append('file', uploadFile);
+
+      const res = await fetch(
+        `/api/user/avatar?targetUserId=${encodeURIComponent(editingUserId)}&type=birthday`,
+        { method: 'POST', body: formData }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to upload birthday photo');
+
+      setEditBirthdayAvatarUrl(data.birthdayAvatarUrl || null);
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.id === editingUserId ? { ...u, birthdayAvatarUrl: data.birthdayAvatarUrl || null } : u
+        )
+      );
+      window.dispatchEvent(new Event('birthdays-updated'));
+      router.refresh();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Error uploading employee birthday photo');
+    } finally {
+      setUploadingBirthdayPic(false);
+      if (editBirthdayFileRef.current) editBirthdayFileRef.current.value = '';
+    }
+  };
+
+  const handleRemoveEmployeeBirthdayPhoto = async () => {
+    if (!editingUserId) return;
+    setUploadingBirthdayPic(true);
+    try {
+      const res = await fetch(
+        `/api/user/avatar?targetUserId=${encodeURIComponent(editingUserId)}&type=birthday`,
+        { method: 'DELETE' }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to remove birthday photo');
+
+      setEditBirthdayAvatarUrl(null);
+      setUsers((prev) =>
+        prev.map((u) => (u.id === editingUserId ? { ...u, birthdayAvatarUrl: null } : u))
+      );
+      window.dispatchEvent(new Event('birthdays-updated'));
+      router.refresh();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Error removing employee birthday photo');
+    } finally {
+      setUploadingBirthdayPic(false);
+    }
   };
 
   const filteredUsers = users.filter((u: any) => 
@@ -247,6 +327,7 @@ export default function UsersClient({
       name, 
       email, 
       phone, 
+      dateOfBirth: dateOfBirth.trim() || null,
       password, 
       roleId, 
       departmentId: finalDeptId,
@@ -254,15 +335,33 @@ export default function UsersClient({
     });
     
     if (res.success) {
+      if (createBirthdayFile && res.user?.id) {
+        try {
+          const uploadFile = await cropImageToSquareJpeg(createBirthdayFile);
+          const formData = new FormData();
+          formData.append('file', uploadFile);
+          await fetch(
+            `/api/user/avatar?targetUserId=${encodeURIComponent(res.user.id)}&type=birthday`,
+            { method: 'POST', body: formData }
+          );
+        } catch (err) {
+          console.error('Optional birthday photo upload failed:', err);
+        }
+      }
       setIsOpen(false);
       setName('');
       setEmail('');
       setPhone('');
+      setDateOfBirth('');
+      setCreateBirthdayFile(null);
+      setCreateBirthdayPreview(null);
+      if (createBirthdayFileRef.current) createBirthdayFileRef.current.value = '';
       setPassword('');
       setRoleId('');
       setDepartmentId('unassigned');
       setSubDepartmentId('unassigned');
       setManagerId('unassigned');
+      window.dispatchEvent(new Event('birthdays-updated'));
       router.refresh();
     } else {
       alert("Error: " + res.error);
@@ -437,7 +536,7 @@ export default function UsersClient({
 
       {/* Create User Modal */}
       <Dialog open={isOpen} onOpenChange={setIsOpen}>
-        <DialogContent className="max-w-md bg-[#FBF5EA]/30 backdrop-blur-md border border-[#FBF5EA]/40">
+        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto bg-[#FBF5EA]/95 backdrop-blur-md border border-[#FBF5EA]/40">
           <DialogHeader>
             <DialogTitle>Add New User</DialogTitle>
           </DialogHeader>
@@ -452,17 +551,87 @@ export default function UsersClient({
               <Input type="email" placeholder="john@company.com" autoCapitalize="none" autoCorrect="off" value={email} onChange={e => setEmail(e.target.value.toLowerCase())} className="glass-input text-gray-800" />
             </div>
 
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Phone Number</label>
-              <Input 
-                placeholder="Enter 10 digit number" 
-                value={phone} 
-                maxLength={10}
-                onChange={e => {
-                  const val = e.target.value.replace(/\D/g, '');
-                  if (val.length <= 10) setPhone(val);
-                }} 
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <label className="text-sm font-medium">Phone Number</label>
+                <Input 
+                  placeholder="Enter 10 digit number" 
+                  value={phone} 
+                  maxLength={10}
+                  onChange={e => {
+                    const val = e.target.value.replace(/\D/g, '');
+                    if (val.length <= 10) setPhone(val);
+                  }} 
+                />
+              </div>
+              <div className="space-y-2">
+                <label className="text-sm font-medium flex items-center gap-1.5">
+                  <Cake className="h-3.5 w-3.5 text-[#CC9630]" /> Date of Birth
+                </label>
+                <Input
+                  type="date"
+                  value={dateOfBirth}
+                  onChange={(e) => setDateOfBirth(e.target.value)}
+                  className="glass-input text-gray-800"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2 rounded-lg border border-[#CC9630]/30 bg-white/50 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-gray-800">Admin Birthday Fallback Pic</p>
+                  <p className="text-[11px] text-gray-500">Shown if user has no profile pic on their birthday.</p>
+                </div>
+                <input
+                  ref={createBirthdayFileRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] || null;
+                    setCreateBirthdayFile(file);
+                    if (file) {
+                      const reader = new FileReader();
+                      reader.onload = () => setCreateBirthdayPreview(reader.result as string);
+                      reader.readAsDataURL(file);
+                    } else {
+                      setCreateBirthdayPreview(null);
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => createBirthdayFileRef.current?.click()}
+                  className="h-8 text-xs shrink-0"
+                >
+                  <Upload className="h-3.5 w-3.5 mr-1.5" />
+                  {createBirthdayFile ? 'Change' : 'Upload Pic'}
+                </Button>
+              </div>
+              {createBirthdayPreview && (
+                <div className="flex items-center justify-between pt-2 border-t border-black/10">
+                  <div className="flex items-center gap-2">
+                    <img src={createBirthdayPreview} alt="Preview" className="h-9 w-9 rounded-full object-cover border border-[#CC9630]/40" />
+                    <span className="text-xs font-medium text-gray-700 truncate max-w-[180px]">{createBirthdayFile?.name}</span>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 text-xs text-red-600 hover:bg-red-50"
+                    onClick={() => {
+                      setCreateBirthdayFile(null);
+                      setCreateBirthdayPreview(null);
+                      if (createBirthdayFileRef.current) createBirthdayFileRef.current.value = '';
+                    }}
+                  >
+                    Remove
+                  </Button>
+                </div>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -596,7 +765,7 @@ export default function UsersClient({
 
       {/* Edit User Modal */}
       <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
-        <DialogContent className="max-w-md bg-[#FBF5EA]/95 backdrop-blur-md border border-[#FBF5EA]/40">
+        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto bg-[#FBF5EA]/95 backdrop-blur-md border border-[#FBF5EA]/40">
           <DialogHeader>
             <DialogTitle>Edit User</DialogTitle>
           </DialogHeader>
@@ -606,17 +775,91 @@ export default function UsersClient({
               <Input placeholder="John Doe" value={editName} onChange={e => setEditName(e.target.value)} className="glass-input text-gray-800" />
             </div>
 
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Phone Number</label>
-              <Input 
-                placeholder="Enter 10 digit number" 
-                value={editPhone} 
-                maxLength={10}
-                onChange={e => {
-                  const val = e.target.value.replace(/\D/g, '');
-                  if (val.length <= 10) setEditPhone(val);
-                }} 
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <label className="text-sm font-medium">Phone Number</label>
+                <Input 
+                  placeholder="Enter 10 digit number" 
+                  value={editPhone} 
+                  maxLength={10}
+                  onChange={e => {
+                    const val = e.target.value.replace(/\D/g, '');
+                    if (val.length <= 10) setEditPhone(val);
+                  }} 
+                />
+              </div>
+              <div className="space-y-2">
+                <label className="text-sm font-medium flex items-center gap-1.5">
+                  <Cake className="h-3.5 w-3.5 text-[#CC9630]" /> Date of Birth
+                </label>
+                <Input
+                  type="date"
+                  value={editDateOfBirth}
+                  onChange={(e) => setEditDateOfBirth(e.target.value)}
+                  className="glass-input text-gray-800"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2 rounded-lg border border-[#CC9630]/35 bg-white/60 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {editUserAvatarUrl || editBirthdayAvatarUrl ? (
+                    <img
+                      src={editUserAvatarUrl || editBirthdayAvatarUrl || ''}
+                      alt={editName || 'Employee'}
+                      className="h-10 w-10 rounded-full object-cover border border-[#CC9630]/50 shrink-0"
+                    />
+                  ) : (
+                    <div className="h-10 w-10 rounded-full bg-amber-100 text-amber-800 font-bold text-xs flex items-center justify-center shrink-0">
+                      {(editName || 'U').slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-gray-800">Admin Birthday Fallback Pic</p>
+                    <p className="text-[11px] text-gray-500 leading-tight">
+                      {editUserAvatarUrl
+                        ? 'Using their own profile pic (fallback stored if they remove it).'
+                        : editBirthdayAvatarUrl
+                          ? 'Admin fallback pic will show on their birthday.'
+                          : 'Upload a pic if they have no profile pic.'}
+                    </p>
+                  </div>
+                </div>
+                <input
+                  ref={editBirthdayFileRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={handleUploadEmployeeBirthdayPhoto}
+                />
+                <div className="flex items-center gap-1 shrink-0">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={uploadingBirthdayPic}
+                    onClick={() => editBirthdayFileRef.current?.click()}
+                    className="h-8 text-xs"
+                  >
+                    <Upload className="h-3.5 w-3.5 mr-1" />
+                    {uploadingBirthdayPic ? '...' : editBirthdayAvatarUrl ? 'Change' : 'Upload'}
+                  </Button>
+                  {editBirthdayAvatarUrl && (
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      disabled={uploadingBirthdayPic}
+                      onClick={handleRemoveEmployeeBirthdayPhoto}
+                      title="Remove Admin Birthday Pic"
+                      className="h-8 w-8 text-red-600 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="space-y-2">

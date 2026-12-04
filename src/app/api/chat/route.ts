@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { z } from 'zod';
+import { sendWebPushToUsers } from '@/lib/web-push';
 
 const chatQuerySchema = z.object({
   group: z.string().optional(),
@@ -224,6 +225,66 @@ export async function POST(request: Request) {
         }
       }
     });
+
+    // Dispatch closed-tab Web Push alerts to chat recipients
+    const previewBody =
+      (text || '').trim().slice(0, 140) ||
+      (fileName ? `Sent attachment: ${fileName}` : 'Sent a message');
+
+    if (directUserId) {
+      if (directUserId !== user.id) {
+        await sendWebPushToUsers([directUserId], {
+          title: `Chat: ${user.name}`,
+          body: previewBody,
+          url: '/chat',
+          tag: `mtt-chat-${message.id}`,
+        });
+      }
+    } else if (targetGroup === 'management') {
+      const mgmtUsers = await prisma.user.findMany({
+        where: {
+          id: { not: user.id },
+          status: 'ACTIVE',
+          role: { name: { in: ['DEPARTMENT_MANAGER', 'DATA_ANALYST', 'ADMIN', 'CEO'] } },
+        },
+        select: { id: true },
+      });
+      await sendWebPushToUsers(
+        mgmtUsers.map((u) => u.id),
+        {
+          title: `Management Chat: ${user.name}`,
+          body: previewBody,
+          url: '/chat',
+          tag: `mtt-chat-${message.id}`,
+        }
+      );
+    } else if (targetGroup === 'team') {
+      const { relatedDepartmentIds } = await getRelatedDepartmentInfo(user.departmentId);
+      const teamUsers = await prisma.user.findMany({
+        where: {
+          id: { not: user.id },
+          status: 'ACTIVE',
+          ...(departmentId && relatedDepartmentIds.length > 0
+            ? {
+                OR: [
+                  { departmentId: { in: relatedDepartmentIds } },
+                  { role: { name: { in: ['ADMIN', 'CEO'] } } },
+                ],
+              }
+            : {}),
+        },
+        select: { id: true },
+      });
+      await sendWebPushToUsers(
+        teamUsers.map((u) => u.id),
+        {
+          title: `Team Chat: ${user.name}`,
+          body: previewBody,
+          url: '/chat',
+          tag: `mtt-chat-${message.id}`,
+        }
+      );
+    }
 
     return NextResponse.json({ message });
   } catch (error) {

@@ -22,6 +22,8 @@ export async function createUser(data: {
   name: string; 
   email: string; 
   phone?: string; 
+  dateOfBirth?: string | null;
+  birthdayAvatarUrl?: string | null;
   password?: string; 
   roleId: string; 
   departmentId?: string;
@@ -80,6 +82,8 @@ export async function createUser(data: {
         name: data.name,
         email: normalizedEmail,
         phone: data.phone || null,
+        dateOfBirth: data.dateOfBirth?.trim() ? data.dateOfBirth.trim() : null,
+        birthdayAvatarUrl: data.birthdayAvatarUrl || null,
         passwordHash,
         roleId: data.roleId,
         departmentId: targetDeptId,
@@ -136,6 +140,8 @@ export async function deleteUser(userId: string) {
 export async function updateUser(userId: string, data: {
   name: string;
   phone?: string;
+  dateOfBirth?: string | null;
+  birthdayAvatarUrl?: string | null;
   roleId: string;
   departmentId?: string;
   password?: string;
@@ -175,6 +181,14 @@ export async function updateUser(userId: string, data: {
       departmentId: targetDeptId,
       managerId: (data.managerId && data.managerId !== 'unassigned' && data.managerId !== 'none') ? data.managerId : null,
     };
+
+    if (data.dateOfBirth !== undefined) {
+      updateData.dateOfBirth = data.dateOfBirth?.trim() ? data.dateOfBirth.trim() : null;
+    }
+
+    if (data.birthdayAvatarUrl !== undefined) {
+      updateData.birthdayAvatarUrl = data.birthdayAvatarUrl || null;
+    }
 
     if (data.password && data.password.trim()) {
       if (data.password.length < 6) {

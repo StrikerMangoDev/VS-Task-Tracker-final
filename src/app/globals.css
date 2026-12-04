@@ -1157,3 +1157,25 @@ body.theme-luxury .glass-input,
   color: #000000 !important;
   font-weight: 700 !important;
 }
+
+@keyframes mtt-notice-run {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
+}
+
+.mtt-notice-track {
+  display: inline-block;
+  white-space: nowrap;
+  padding-left: 100%;
+  animation-name: mtt-notice-run;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.mtt-notice-ticker:hover .mtt-notice-track {
+  animation-play-state: paused;
+}

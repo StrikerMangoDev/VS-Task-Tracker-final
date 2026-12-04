@@ -10,7 +10,7 @@ export function proxy(request: NextRequest) {
   const token = request.cookies.get('auth_token')?.value;
   const isAuthPage = request.nextUrl.pathname.startsWith('/login');
   const isAuthApi = request.nextUrl.pathname.startsWith('/api/auth/login');
-  const isStaticAsset = /\.(?:png|jpg|jpeg|gif|webp|svg|ico)$/i.test(request.nextUrl.pathname);
+  const isStaticAsset = /\.(?:png|jpg|jpeg|gif|webp|svg|ico|js|webmanifest)$/i.test(request.nextUrl.pathname);
   
   if (isStaticAsset) {
     return NextResponse.next();
@@ -84,6 +84,6 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|api/(?:chat/upload|notifications/upload|user/avatar)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|api/(?:chat/upload|notifications/upload|user/avatar|department-hub/upload)$).*)',
   ]
 };
