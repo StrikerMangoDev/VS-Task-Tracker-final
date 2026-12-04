@@ -79,22 +79,22 @@ export default function HeaderNoticeTicker() {
   return (
     <div
       className={cn(
-        'mtt-notice-ticker flex items-center gap-2 rounded-xl px-2.5 py-1.5 min-w-0 overflow-hidden',
+        'mtt-notice-ticker w-full flex items-center gap-2.5 rounded-2xl px-3.5 py-2 min-w-0 overflow-hidden',
         isSimple
-          ? 'bg-amber-50 border border-amber-300/80 text-amber-950'
+          ? 'bg-amber-50 border border-amber-300/90 text-amber-950 shadow-2xs'
           : isLuxury
-            ? 'bg-white/65 border border-amber-300/80 text-gray-900 shadow-2xs backdrop-blur-md'
-            : 'bg-white/45 border border-white/60 text-gray-900 backdrop-blur-md'
+            ? 'bg-white/75 border border-amber-300/85 text-black shadow-xs backdrop-blur-md'
+            : 'bg-white/55 border border-white/70 text-black shadow-xs backdrop-blur-md'
       )}
       title={liveNotices.map((n) => n.message).join(' | ')}
     >
-      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500 text-white text-[10px] font-black uppercase tracking-wider shrink-0">
-        <Megaphone className="h-3 w-3" />
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500 text-white text-[11px] font-black uppercase tracking-wider shrink-0 shadow-2xs">
+        <Megaphone className="h-3.5 w-3.5" />
         <span className="hidden xl:inline">Notice</span>
       </span>
       <div className="flex-1 min-w-0 overflow-hidden">
         <span
-          className="mtt-notice-track text-xs font-bold text-gray-900"
+          className="mtt-notice-track text-sm xl:text-[15px] font-extrabold tracking-[0.01em] text-black leading-snug"
           style={{ animationDuration: `${durationSec}s` }}
         >
           {combinedText}
