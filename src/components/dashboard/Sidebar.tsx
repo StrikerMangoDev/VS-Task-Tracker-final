@@ -133,11 +133,16 @@ export default function Sidebar({
         fetchUnread();
       }
     };
+    const handleNotificationsUpdated = () => {
+      fetchUnread();
+    };
     document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('notifications-updated', handleNotificationsUpdated);
 
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('notifications-updated', handleNotificationsUpdated);
     };
   }, [pathname]);
 

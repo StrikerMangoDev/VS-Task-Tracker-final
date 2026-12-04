@@ -263,11 +263,14 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const globalRoles = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'];
-    const isGlobalRole = globalRoles.includes(currentUser.role.name);
-    const isTeamMember = currentUser.role.name === 'TEAM_MEMBER';
+    if (currentUser.role.name !== 'DATA_ANALYST') {
+      return NextResponse.json(
+        { error: 'Forbidden: Only Data Analyst can download reports.' },
+        { status: 403 }
+      );
+    }
 
-    const effectiveDeptId = isGlobalRole && requestedDeptId ? requestedDeptId : (currentUser.departmentId || requestedDeptId);
+    const effectiveDeptId = requestedDeptId || currentUser.departmentId || '';
     const rootDeptObj = effectiveDeptId
       ? await withDbRetry(() =>
           prisma.department.findUnique({
@@ -294,9 +297,7 @@ export async function GET(request: Request) {
     const [members, modules, tasks, holidays] = await withDbRetry(() =>
       Promise.all([
         prisma.user.findMany({
-          where: isTeamMember
-            ? { id: currentUser.id, status: 'ACTIVE' }
-            : { ...(allDeptIds.length > 0 ? { departmentId: { in: allDeptIds } } : {}), status: 'ACTIVE' },
+          where: { ...(allDeptIds.length > 0 ? { departmentId: { in: allDeptIds } } : {}), status: 'ACTIVE' },
           select: { id: true, name: true, role: { select: { name: true } } },
           orderBy: { name: 'asc' },
         }),
@@ -305,14 +306,12 @@ export async function GET(request: Request) {
           select: { id: true, name: true },
         }),
         prisma.task.findMany({
-          where: isTeamMember
-            ? { assignedToId: currentUser.id }
-            : {
-                OR: [
-                  ...(allDeptIds.length > 0 ? [{ departmentId: { in: allDeptIds } }] : []),
-                  { assignedToId: currentUser.id },
-                ],
-              },
+          where: {
+            OR: [
+              ...(allDeptIds.length > 0 ? [{ departmentId: { in: allDeptIds } }] : []),
+              { assignedToId: currentUser.id },
+            ],
+          },
           include: { assignedTo: { select: { id: true, name: true } } },
           orderBy: { createdAt: 'desc' },
         }),

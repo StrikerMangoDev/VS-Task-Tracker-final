@@ -5,6 +5,7 @@ import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { format } from 'date-fns';
 import { recordTaskHistory } from '@/lib/task-history';
+import { notifyUsersOfTaskAssignment } from '@/lib/task-notifications';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -321,6 +322,22 @@ export async function POST(request: Request) {
     if (historyEntries.length > 0) {
       await withDbRetry(() => prisma.taskHistory.createMany({ data: historyEntries }));
     }
+
+    await notifyUsersOfTaskAssignment({
+      items: createdTasks.map((t) => ({
+        taskId: t.id,
+        taskTitle: t.title,
+        assigneeId: t.assignedToId,
+        timelineType: t.frequency,
+        startDate: t.startDate,
+        dueDate: t.dueDate,
+        description: t.description,
+      })),
+      assignerId: session.userId,
+      assignerName: creator?.name || 'Manager',
+    }).catch((notifyErr) => {
+      console.error('Task assignment notification error:', notifyErr);
+    });
 
     revalidatePath('/admin/departments');
     revalidatePath('/departments/my');

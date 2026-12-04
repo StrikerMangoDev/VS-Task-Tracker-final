@@ -7,6 +7,7 @@ import Sidebar from '@/components/dashboard/Sidebar';
 import DashboardHeader from '@/components/dashboard/Header';
 import DashboardLayoutClient from '@/components/dashboard/DashboardLayoutClient';
 import PendingApprovalsFloatingWidget from '@/components/dashboard/PendingApprovalsFloatingWidget';
+import TaskAssignmentNotifier from '@/components/dashboard/TaskAssignmentNotifier';
 
 export default async function DashboardLayout({
   children,
@@ -97,6 +98,9 @@ export default async function DashboardLayout({
 
       {/* Floating Pending Approvals Circle for Super Admin (Bottom-Right) */}
       <PendingApprovalsFloatingWidget isSuperAdmin={isSuperAdminUser} />
+
+      {/* Background + Desktop Task Assignment Alerts */}
+      <TaskAssignmentNotifier userId={user.id} userRole={user.role.name} />
     </DashboardLayoutClient>
   );
 }

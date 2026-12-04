@@ -4,6 +4,7 @@ import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { format } from 'date-fns';
 import { compareAndRecordTaskChanges, recordTaskHistory } from '@/lib/task-history';
+import { notifyUsersOfTaskAssignment } from '@/lib/task-notifications';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -239,6 +240,25 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       revalidatePath('/admin/departments');
       revalidatePath('/departments/my');
 
+      if (newTask.assignedToId && newTask.assignedToId !== oldTask.assignedToId) {
+        await notifyUsersOfTaskAssignment({
+          items: [{
+            taskId: newTask.id,
+            taskTitle: newTask.title,
+            assigneeId: newTask.assignedToId,
+            timelineType: newTask.frequency,
+            startDate: newTask.startDate,
+            dueDate: newTask.dueDate,
+            description: newTask.description,
+          }],
+          assignerId: session.userId,
+          assignerName: userContext.name,
+          isReassignment: true,
+        }).catch((notifyErr) => {
+          console.error('Task reassignment notification error:', notifyErr);
+        });
+      }
+
       return NextResponse.json({
         ...newTask,
         splitFromToday: true,
@@ -306,6 +326,25 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
     revalidatePath('/admin/departments');
     revalidatePath('/departments/my');
+
+    if (updateData.assignedToId !== undefined && task.assignedToId && task.assignedToId !== oldTask.assignedToId) {
+      await notifyUsersOfTaskAssignment({
+        items: [{
+          taskId: task.id,
+          taskTitle: task.title,
+          assigneeId: task.assignedToId,
+          timelineType: task.frequency,
+          startDate: task.startDate,
+          dueDate: task.dueDate,
+          description: task.description,
+        }],
+        assignerId: session.userId,
+        assignerName: userContext.name,
+        isReassignment: true,
+      }).catch((notifyErr) => {
+        console.error('Task reassignment notification error:', notifyErr);
+      });
+    }
 
     return NextResponse.json(task);
   } catch (error) {

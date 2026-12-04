@@ -1338,6 +1338,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
 
   const isAdmin = currentUserRole === 'ADMIN' || currentUserRole === 'SUPER_ADMIN';
   const isManager = currentUserRole === 'DEPARTMENT_MANAGER' || currentUserRole === 'ADMIN' || currentUserRole === 'SUPER_ADMIN' || currentUserRole === 'CEO' || currentUserRole === 'DATA_ANALYST';
+  const isDataAnalyst = currentUserRole === 'DATA_ANALYST';
 
   const isPastOrStoppedTask = (task: { dueDate?: string | Date | null; description?: string | null; frequency?: string }) => {
     const todayIst = new Intl.DateTimeFormat('en-CA', {
@@ -1463,6 +1464,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
   };
 
   const handleDownloadReportPdf = async () => {
+    if (!isDataAnalyst) return;
     setIsDownloadingReport(true);
     try {
       const { from, to } = getSelectedReportRange();
@@ -4311,17 +4313,19 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
           >
             <Calendar className={cn("mr-1.5 h-3.5 w-3.5", isSimple ? "text-white" : "text-[#2A2B2E]")} /> Show Performance on Calendar
           </Button>
-          <Button
-            onClick={() => setDownloadReportOpen(true)}
-            className={cn(
-              "h-9 font-semibold shadow-sm px-3 text-xs sm:text-sm flex items-center",
-              isSimple
-                ? "bg-slate-800 hover:bg-slate-900 text-white rounded-lg"
-                : "bg-[#2A2B2E] hover:bg-[#1E1F22] text-[#F5E0A8] border border-[#CC9630]/50"
-            )}
-          >
-            <Download className="mr-1.5 h-3.5 w-3.5" /> Download Report
-          </Button>
+          {isDataAnalyst && (
+            <Button
+              onClick={() => setDownloadReportOpen(true)}
+              className={cn(
+                "h-9 font-semibold shadow-sm px-3 text-xs sm:text-sm flex items-center",
+                isSimple
+                  ? "bg-slate-800 hover:bg-slate-900 text-white rounded-lg"
+                  : "bg-[#2A2B2E] hover:bg-[#1E1F22] text-[#F5E0A8] border border-[#CC9630]/50"
+              )}
+            >
+              <Download className="mr-1.5 h-3.5 w-3.5" /> Download Report
+            </Button>
+          )}
           <Dialog open={assignDialogOpen} onOpenChange={(open) => {
             setAssignDialogOpen(open);
             if (open) {
@@ -5090,7 +5094,8 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
           </Dialog>
         </div>
 
-        {/* Download 2-Page PDF Report Modal */}
+        {/* Download 2-Page PDF Report Modal (Data Analyst only) */}
+        {isDataAnalyst && (
         <Dialog open={downloadReportOpen} onOpenChange={setDownloadReportOpen}>
           <DialogContent className="!max-w-md w-[94vw] rounded-3xl bg-white/95 backdrop-blur-xl border border-gray-200 shadow-2xl p-6 text-gray-800">
             <DialogHeader className="pb-2 border-b border-gray-100">
@@ -5287,6 +5292,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
             </DialogFooter>
           </DialogContent>
         </Dialog>
+        )}
 
         {/* Performance Calendar Modal */}
         <Dialog open={perfCalendarOpen} onOpenChange={setPerfCalendarOpen}>
