@@ -33,7 +33,8 @@ import {
   Check,
   HelpCircle,
   LogOut,
-  Upload
+  Upload,
+  MapPin
 } from 'lucide-react';
 import HolidayUploadModal, { HolidayRecord } from '@/components/dashboard/HolidayUploadModal';
 import { Button } from '@/components/ui/button';
@@ -59,6 +60,7 @@ import {
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { getIstDateString } from '@/lib/date/ist';
+import { buildGoogleMapsUrl, formatShortLocation, getBrowserLocation } from '@/lib/location';
 import { useTheme } from '@/lib/theme';
 
 export interface AttendanceRecord {
@@ -67,7 +69,13 @@ export interface AttendanceRecord {
   date: string; // YYYY-MM-DD
   status: 'PRESENT' | 'HALF_DAY' | 'ABSENT';
   checkInTime?: string | Date | null;
+  checkInLat?: number | null;
+  checkInLng?: number | null;
+  checkInAddress?: string | null;
   checkOutTime?: string | Date | null;
+  checkOutLat?: number | null;
+  checkOutLng?: number | null;
+  checkOutAddress?: string | null;
   currentBreakType?: string | null;
   currentBreakStart?: string | Date | null;
   breaks?: any;
@@ -745,6 +753,16 @@ export default function AttendanceClient({
       const defaultPastIn = new Date(`${dateStr}T04:30:00.000Z`); // 10:00 AM IST
       const defaultPastOut = new Date(`${dateStr}T13:40:00.000Z`); // 07:10 PM IST
 
+      const isSelfTodayCheckIn =
+        status === 'PRESENT' && dateStr === todayStr && userId === currentUser.id;
+      let checkInLoc: { lat: number; lng: number } | null = null;
+      if (isSelfTodayCheckIn) {
+        checkInLoc = await getBrowserLocation({ required: true });
+        if (!checkInLoc) {
+          throw new Error('Location access is required to check in. Please allow location and try again.');
+        }
+      }
+
       const checkInPayload = status === 'PRESENT' 
         ? (isPast ? defaultPastIn.toISOString() : now.toISOString()) 
         : undefined;
@@ -759,7 +777,8 @@ export default function AttendanceClient({
           userId,
           date: dateStr,
           status,
-          ...(status === 'PRESENT' && dateStr === todayStr && userId === currentUser.id ? { action: 'CHECK_IN' } : {}),
+          ...(isSelfTodayCheckIn ? { action: 'CHECK_IN' } : {}),
+          ...(checkInLoc ? { checkInLat: checkInLoc.lat, checkInLng: checkInLoc.lng } : {}),
           checkInTime: checkInPayload,
           checkOutTime: checkOutPayload,
           note: note || undefined
@@ -869,14 +888,21 @@ export default function AttendanceClient({
         const parsed = JSON.parse(saved);
         if (parsed && parsed.date === todayStr && parsed.status && parsed.status !== 'IDLE') {
           return {
+            ...rec,
             id: rec?.id || 'live-today',
             userId: currentUser.id,
             date: todayStr,
             status: rec?.status || (parsed.status === 'IDLE' ? 'ABSENT' : 'PRESENT'),
             checkInTime: (parsed.checkInTime ? new Date(parsed.checkInTime).toISOString() : null) || rec?.checkInTime,
+            checkInLat: parsed.checkInLat ?? rec?.checkInLat ?? null,
+            checkInLng: parsed.checkInLng ?? rec?.checkInLng ?? null,
+            checkInAddress: parsed.checkInAddress ?? rec?.checkInAddress ?? null,
             checkOutTime: (parsed.status === 'CHECKED_OUT' && parsed.checkOutTime)
               ? new Date(parsed.checkOutTime).toISOString()
               : rec?.checkOutTime,
+            checkOutLat: (parsed.status === 'CHECKED_OUT' ? parsed.checkOutLat : null) ?? rec?.checkOutLat ?? null,
+            checkOutLng: (parsed.status === 'CHECKED_OUT' ? parsed.checkOutLng : null) ?? rec?.checkOutLng ?? null,
+            checkOutAddress: (parsed.status === 'CHECKED_OUT' ? parsed.checkOutAddress : null) ?? rec?.checkOutAddress ?? null,
             currentBreakType: parsed.currentBreak?.type || rec?.currentBreakType,
             currentBreakStart: parsed.currentBreak?.startTime ? new Date(parsed.currentBreak.startTime).toISOString() : rec?.currentBreakStart,
             breaks: (Array.isArray(parsed.breaks) && parsed.breaks.length > 0) ? parsed.breaks : rec?.breaks,
@@ -1046,12 +1072,56 @@ export default function AttendanceClient({
                 </span>
               )}
 
+              {myTodayRecord?.status !== 'ABSENT' && formatShortLocation(myTodayRecord?.checkInAddress, myTodayRecord?.checkInLat, myTodayRecord?.checkInLng) && (() => {
+                const text = formatShortLocation(myTodayRecord?.checkInAddress, myTodayRecord?.checkInLat, myTodayRecord?.checkInLng);
+                const mapHref = buildGoogleMapsUrl(myTodayRecord?.checkInLat, myTodayRecord?.checkInLng);
+                return mapHref ? (
+                  <a
+                    href={mapHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={`Check-In Location: ${text} (Open in Maps)`}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50/90 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-[11px] font-semibold max-w-[260px]"
+                  >
+                    <MapPin className="h-3 w-3 text-emerald-600 shrink-0" />
+                    <span className="truncate">In: {text}</span>
+                  </a>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50/90 text-emerald-900 border border-emerald-200 text-[11px] font-semibold max-w-[260px]">
+                    <MapPin className="h-3 w-3 text-emerald-600 shrink-0" />
+                    <span className="truncate">In: {text}</span>
+                  </span>
+                );
+              })()}
+
               {myTodayRecord?.checkOutTime && myTodayRecord.status !== 'ABSENT' && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 text-slate-800 border border-slate-200 text-[11px] font-mono font-bold" suppressHydrationWarning>
                   <LogOut className="h-3 w-3 text-slate-600" />
                   Check Out: {formatTimeOnly(myTodayRecord.checkOutTime)}
                 </span>
               )}
+
+              {myTodayRecord?.status !== 'ABSENT' && formatShortLocation(myTodayRecord?.checkOutAddress, myTodayRecord?.checkOutLat, myTodayRecord?.checkOutLng) && (() => {
+                const text = formatShortLocation(myTodayRecord?.checkOutAddress, myTodayRecord?.checkOutLat, myTodayRecord?.checkOutLng);
+                const mapHref = buildGoogleMapsUrl(myTodayRecord?.checkOutLat, myTodayRecord?.checkOutLng);
+                return mapHref ? (
+                  <a
+                    href={mapHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={`Check-Out Location: ${text} (Open in Maps)`}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-[11px] font-semibold max-w-[260px]"
+                  >
+                    <MapPin className="h-3 w-3 text-slate-600 shrink-0" />
+                    <span className="truncate">Out: {text}</span>
+                  </a>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 text-slate-800 border border-slate-300 text-[11px] font-semibold max-w-[260px]">
+                    <MapPin className="h-3 w-3 text-slate-600 shrink-0" />
+                    <span className="truncate">Out: {text}</span>
+                  </span>
+                );
+              })()}
             </div>
           </div>
 
@@ -1847,14 +1917,21 @@ export default function AttendanceClient({
                           const parsed = JSON.parse(saved);
                           if (parsed && parsed.date === todayStr && parsed.status && parsed.status !== 'IDLE') {
                             record = {
+                              ...rawRecord,
                               id: rawRecord?.id || 'live-today',
                               userId: member.id,
                               date: todayStr,
                               status: rawRecord?.status || (parsed.status === 'IDLE' ? 'ABSENT' : 'PRESENT'),
                               checkInTime: (parsed.checkInTime ? new Date(parsed.checkInTime).toISOString() : null) || rawRecord?.checkInTime,
+                              checkInLat: parsed.checkInLat ?? rawRecord?.checkInLat ?? null,
+                              checkInLng: parsed.checkInLng ?? rawRecord?.checkInLng ?? null,
+                              checkInAddress: parsed.checkInAddress ?? rawRecord?.checkInAddress ?? null,
                               checkOutTime: (parsed.status === 'CHECKED_OUT' && parsed.checkOutTime)
                                 ? new Date(parsed.checkOutTime).toISOString()
                                 : rawRecord?.checkOutTime,
+                              checkOutLat: (parsed.status === 'CHECKED_OUT' ? parsed.checkOutLat : null) ?? rawRecord?.checkOutLat ?? null,
+                              checkOutLng: (parsed.status === 'CHECKED_OUT' ? parsed.checkOutLng : null) ?? rawRecord?.checkOutLng ?? null,
+                              checkOutAddress: (parsed.status === 'CHECKED_OUT' ? parsed.checkOutAddress : null) ?? rawRecord?.checkOutAddress ?? null,
                               currentBreakType: parsed.status === 'ON_BREAK' ? parsed.currentBreak?.type : rawRecord?.currentBreakType,
                               currentBreakStart: (parsed.status === 'ON_BREAK' && parsed.currentBreak?.startTime)
                                 ? new Date(parsed.currentBreak.startTime).toISOString()
@@ -1972,24 +2049,60 @@ export default function AttendanceClient({
                             </span>
                           )}
                         </td>
-                        <td className="py-1.5 px-2 text-center min-w-[115px]" suppressHydrationWarning>
+                        <td className="py-1.5 px-2 text-center min-w-[165px]" suppressHydrationWarning>
                           {!isAbsent && (record?.checkInTime || record?.checkOutTime) ? (
                             <div className="flex flex-col items-center justify-center gap-1" suppressHydrationWarning>
-                              {/* Check In Time (Top) */}
+                              {/* Check In Time & Location (Top) */}
                               {record?.checkInTime ? (
-                                <div className="inline-flex items-center gap-1 px-2 py-0.2 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200 text-[10.5px] font-bold font-mono shadow-2xs" title="Check In Time" suppressHydrationWarning>
-                                  <Clock className="h-2.5 w-2.5 text-emerald-600 shrink-0" />
-                                  <span suppressHydrationWarning>{formatTimeOnly(record.checkInTime)}</span>
+                                <div className="flex flex-col items-center gap-0.5">
+                                  <div className="inline-flex items-center gap-1 px-2 py-0.2 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200 text-[10.5px] font-bold font-mono shadow-2xs" title="Check In Time" suppressHydrationWarning>
+                                    <Clock className="h-2.5 w-2.5 text-emerald-600 shrink-0" />
+                                    <span suppressHydrationWarning>{formatTimeOnly(record.checkInTime)}</span>
+                                  </div>
+                                  {formatShortLocation(record.checkInAddress, record.checkInLat, record.checkInLng) && (() => {
+                                    const inText = formatShortLocation(record.checkInAddress, record.checkInLat, record.checkInLng);
+                                    const inMapUrl = buildGoogleMapsUrl(record.checkInLat, record.checkInLng);
+                                    return inMapUrl ? (
+                                      <a
+                                        href={inMapUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title={`Check-In: ${inText} (View Map)`}
+                                        className="inline-flex items-center gap-0.5 text-[9.5px] font-semibold text-emerald-800 hover:underline max-w-[200px]"
+                                      >
+                                        <MapPin className="h-2.5 w-2.5 text-emerald-600 shrink-0" />
+                                        <span className="truncate">{inText}</span>
+                                      </a>
+                                    ) : null;
+                                  })()}
                                 </div>
                               ) : (
                                 <span className="text-gray-400 font-mono text-[10.5px]">--:--</span>
                               )}
 
-                              {/* Check Out Time / Auto Check Out / Active (Bottom) */}
+                              {/* Check Out Time & Location / Auto Check Out / Active (Bottom) */}
                               {record?.checkOutTime ? (
-                                <div className="inline-flex items-center gap-1 px-2 py-0.2 rounded-md bg-slate-100 text-slate-800 border border-slate-200 text-[10.5px] font-bold font-mono shadow-2xs" title="Check Out Time" suppressHydrationWarning>
-                                  <LogOut className="h-2.5 w-2.5 text-slate-600 shrink-0" />
-                                  <span suppressHydrationWarning>{formatTimeOnly(record.checkOutTime)}</span>
+                                <div className="flex flex-col items-center gap-0.5">
+                                  <div className="inline-flex items-center gap-1 px-2 py-0.2 rounded-md bg-slate-100 text-slate-800 border border-slate-200 text-[10.5px] font-bold font-mono shadow-2xs" title="Check Out Time" suppressHydrationWarning>
+                                    <LogOut className="h-2.5 w-2.5 text-slate-600 shrink-0" />
+                                    <span suppressHydrationWarning>{formatTimeOnly(record.checkOutTime)}</span>
+                                  </div>
+                                  {formatShortLocation(record.checkOutAddress, record.checkOutLat, record.checkOutLng) && (() => {
+                                    const outText = formatShortLocation(record.checkOutAddress, record.checkOutLat, record.checkOutLng);
+                                    const outMapUrl = buildGoogleMapsUrl(record.checkOutLat, record.checkOutLng);
+                                    return outMapUrl ? (
+                                      <a
+                                        href={outMapUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title={`Check-Out: ${outText} (View Map)`}
+                                        className="inline-flex items-center gap-0.5 text-[9.5px] font-semibold text-slate-700 hover:underline max-w-[200px]"
+                                      >
+                                        <MapPin className="h-2.5 w-2.5 text-slate-500 shrink-0" />
+                                        <span className="truncate">{outText}</span>
+                                      </a>
+                                    ) : null;
+                                  })()}
                                 </div>
                               ) : workInfo.isAutoCheckedOut ? (
                                 <div className="inline-flex items-center gap-1 px-2 py-0.2 rounded-md bg-slate-100 text-slate-800 border border-slate-200 text-[10.5px] font-bold font-mono shadow-2xs" title="Auto Checked Out at 7:10 PM" suppressHydrationWarning>

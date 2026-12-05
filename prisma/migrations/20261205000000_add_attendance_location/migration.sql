@@ -1,0 +1,7 @@
+-- AlterTable
+ALTER TABLE "Attendance" ADD COLUMN "checkInLat" DOUBLE PRECISION;
+ALTER TABLE "Attendance" ADD COLUMN "checkInLng" DOUBLE PRECISION;
+ALTER TABLE "Attendance" ADD COLUMN "checkInAddress" TEXT;
+ALTER TABLE "Attendance" ADD COLUMN "checkOutLat" DOUBLE PRECISION;
+ALTER TABLE "Attendance" ADD COLUMN "checkOutLng" DOUBLE PRECISION;
+ALTER TABLE "Attendance" ADD COLUMN "checkOutAddress" TEXT;

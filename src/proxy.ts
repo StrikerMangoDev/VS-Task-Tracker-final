@@ -1,6 +1,33 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { verifyToken } from './lib/auth/jwt';
+import {
+  getAuthCookieOptions,
+  shouldRefreshToken,
+  signToken,
+  verifyTokenWithMeta,
+} from './lib/auth/jwt';
+
+function attachRefreshedCookie(
+  request: NextRequest,
+  response: NextResponse,
+  payload: ReturnType<typeof verifyTokenWithMeta>
+) {
+  if (!payload || !shouldRefreshToken(payload)) {
+    return response;
+  }
+  const isHttps =
+    request.nextUrl.protocol === 'https:' ||
+    request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() === 'https' ||
+    process.env.NODE_ENV === 'production';
+
+  const freshToken = signToken({
+    userId: payload.userId,
+    role: payload.role,
+    departmentId: payload.departmentId ?? null,
+  });
+  response.cookies.set('auth_token', freshToken, getAuthCookieOptions(isHttps));
+  return response;
+}
 
 export function proxy(request: NextRequest) {
   if (request.method === 'GET' && request.nextUrl.pathname === '/api/cron/keep-alive') {
@@ -11,11 +38,11 @@ export function proxy(request: NextRequest) {
   const isAuthPage = request.nextUrl.pathname.startsWith('/login');
   const isAuthApi = request.nextUrl.pathname.startsWith('/api/auth/login');
   const isStaticAsset = /\.(?:png|jpg|jpeg|gif|webp|svg|ico|js|webmanifest)$/i.test(request.nextUrl.pathname);
-  
+
   if (isStaticAsset) {
     return NextResponse.next();
   }
-  
+
   if (!token && !isAuthPage && !isAuthApi) {
     if (request.nextUrl.pathname.startsWith('/api/')) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -25,7 +52,7 @@ export function proxy(request: NextRequest) {
 
   if (token) {
     // SECURITY: Properly verify the JWT signature instead of just decoding the payload
-    const payload = verifyToken(token);
+    const payload = verifyTokenWithMeta(token);
 
     if (!payload || !payload.userId || !payload.userId.startsWith('MTT-')) {
       // Token is invalid, expired, or has obsolete ID
@@ -51,23 +78,43 @@ export function proxy(request: NextRequest) {
         return response;
       }
       if (['CEO', 'ADMIN', 'SUPER_ADMIN', 'DATA_ANALYST'].includes(payload.role)) {
-        return NextResponse.redirect(new URL('/admin/departments', request.url));
+        return attachRefreshedCookie(
+          request,
+          NextResponse.redirect(new URL('/admin/departments', request.url)),
+          payload
+        );
       }
-      return NextResponse.redirect(new URL('/departments/my', request.url));
+      return attachRefreshedCookie(
+        request,
+        NextResponse.redirect(new URL('/departments/my', request.url)),
+        payload
+      );
     }
-    
+
     // Basic RBAC for routes
     const path = request.nextUrl.pathname;
     if (path.startsWith('/ceo')) {
-      return NextResponse.redirect(new URL('/admin/departments', request.url));
+      return attachRefreshedCookie(
+        request,
+        NextResponse.redirect(new URL('/admin/departments', request.url)),
+        payload
+      );
     }
 
     if (path.startsWith('/admin') && !['ADMIN', 'SUPER_ADMIN', 'CEO', 'DATA_ANALYST'].includes(payload.role)) {
-      return NextResponse.redirect(new URL('/departments/my', request.url));
+      return attachRefreshedCookie(
+        request,
+        NextResponse.redirect(new URL('/departments/my', request.url)),
+        payload
+      );
     }
-    
+
     if (path.startsWith('/verification')) {
-      return NextResponse.redirect(new URL('/admin/departments', request.url));
+      return attachRefreshedCookie(
+        request,
+        NextResponse.redirect(new URL('/admin/departments', request.url)),
+        payload
+      );
     }
 
     if (path.startsWith('/dashboard') && !['DEPARTMENT_MANAGER', 'TL', 'ADMIN', 'SUPER_ADMIN', 'TEAM_MEMBER', 'CEO'].includes(payload.role)) {
@@ -75,8 +122,14 @@ export function proxy(request: NextRequest) {
     }
 
     if (path.startsWith('/tasks')) {
-      return NextResponse.redirect(new URL('/departments/my', request.url));
+      return attachRefreshedCookie(
+        request,
+        NextResponse.redirect(new URL('/departments/my', request.url)),
+        payload
+      );
     }
+
+    return attachRefreshedCookie(request, NextResponse.next(), payload);
   }
 
   return NextResponse.next();

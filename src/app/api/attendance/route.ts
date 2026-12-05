@@ -4,6 +4,8 @@ import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { syncPendingCheckInMailForToday } from '@/lib/attendance-alerts';
 import { getIstDateString, getCalendarDayDiff } from '@/lib/date/ist';
+import { isValidCoordinatePair } from '@/lib/location';
+import { reverseGeocodeLocation } from '@/lib/server-location';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -151,6 +153,13 @@ export async function POST(request: Request) {
       note, 
       checkInTime, 
       checkOutTime, 
+      checkInLat,
+      checkInLng,
+      checkInAddress,
+      checkOutLat,
+      checkOutLng,
+      checkOutAddress,
+      isAutoCheckout,
       currentBreakType, 
       currentBreakStart, 
       breaks,
@@ -237,6 +246,30 @@ export async function POST(request: Request) {
     ];
 
     if (action === 'CHECK_OUT') {
+      const parsedOutLat = checkOutLat !== undefined && checkOutLat !== null ? Number(checkOutLat) : null;
+      const parsedOutLng = checkOutLng !== undefined && checkOutLng !== null ? Number(checkOutLng) : null;
+      const hasValidOutLoc = isValidCoordinatePair(parsedOutLat, parsedOutLng);
+
+      if (!isAutoCheckout && !hasValidOutLoc) {
+        return NextResponse.json(
+          { error: 'Location access is required to check out. Please allow browser location and try again.' },
+          { status: 400 }
+        );
+      }
+
+      if (hasValidOutLoc) {
+        const resolvedOutAddress =
+          typeof checkOutAddress === 'string' && checkOutAddress.trim()
+            ? checkOutAddress.trim()
+            : await reverseGeocodeLocation(parsedOutLat!, parsedOutLng!);
+        createData.checkOutLat = parsedOutLat;
+        createData.checkOutLng = parsedOutLng;
+        createData.checkOutAddress = resolvedOutAddress;
+        updateData.checkOutLat = parsedOutLat;
+        updateData.checkOutLng = parsedOutLng;
+        updateData.checkOutAddress = resolvedOutAddress;
+      }
+
       let cTime: Date;
       if (checkInTime) {
         cTime = new Date(checkInTime);
@@ -274,6 +307,17 @@ export async function POST(request: Request) {
       const hasActiveCheckIn = Boolean(
         existing?.checkInTime && !existing?.checkOutTime && existing?.status !== 'ABSENT'
       );
+      const parsedInLat = checkInLat !== undefined && checkInLat !== null ? Number(checkInLat) : null;
+      const parsedInLng = checkInLng !== undefined && checkInLng !== null ? Number(checkInLng) : null;
+      const hasValidInLoc = isValidCoordinatePair(parsedInLat, parsedInLng);
+
+      if (!hasActiveCheckIn && !hasValidInLoc) {
+        return NextResponse.json(
+          { error: 'Location access is required to check in. Please allow browser location and try again.' },
+          { status: 400 }
+        );
+      }
+
       const cTime = hasActiveCheckIn
         ? new Date(existing!.checkInTime!)
         : (checkInTime ? new Date(checkInTime) : new Date());
@@ -283,6 +327,26 @@ export async function POST(request: Request) {
       updateData.status = 'PRESENT';
       createData.checkOutTime = null;
       updateData.checkOutTime = null; // Clear checkOutTime on re-check-in
+      createData.checkOutLat = null;
+      updateData.checkOutLat = null;
+      createData.checkOutLng = null;
+      updateData.checkOutLng = null;
+      createData.checkOutAddress = null;
+      updateData.checkOutAddress = null;
+
+      if (!hasActiveCheckIn && hasValidInLoc) {
+        const resolvedInAddress =
+          typeof checkInAddress === 'string' && checkInAddress.trim()
+            ? checkInAddress.trim()
+            : await reverseGeocodeLocation(parsedInLat!, parsedInLng!);
+        createData.checkInLat = parsedInLat;
+        createData.checkInLng = parsedInLng;
+        createData.checkInAddress = resolvedInAddress;
+        updateData.checkInLat = parsedInLat;
+        updateData.checkInLng = parsedInLng;
+        updateData.checkInAddress = resolvedInAddress;
+      }
+
       if (!hasActiveCheckIn) {
         createData.currentBreakType = null;
         updateData.currentBreakType = null;

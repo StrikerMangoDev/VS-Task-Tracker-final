@@ -3,6 +3,9 @@ import { cookies } from 'next/headers';
 import { cache } from 'react';
 import { prisma } from '@/lib/db/prisma';
 
+export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; // 30 days
+export const SESSION_REFRESH_AFTER_SECONDS = 60 * 60 * 12; // Slide/refresh token if older than 12 hours
+
 function getJwtSecret(): string {
   const secret = process.env.JWT_SECRET;
   if (!secret?.trim()) {
@@ -35,34 +38,62 @@ export interface TokenPayload {
   departmentId?: string | null;
 }
 
-export function signToken(payload: TokenPayload): string {
-  return jwt.sign(payload, getJwtSecret(), { expiresIn: '1d' });
+export interface VerifiedTokenPayload extends TokenPayload {
+  iat?: number;
+  exp?: number;
 }
 
-export function verifyToken(token: string): TokenPayload | null {
+export function getAuthCookieOptions(secureOverride?: boolean) {
+  return {
+    httpOnly: true,
+    secure: secureOverride ?? (process.env.NODE_ENV === 'production'),
+    sameSite: 'lax' as const,
+    path: '/',
+    maxAge: SESSION_MAX_AGE_SECONDS,
+  };
+}
+
+export function signToken(payload: TokenPayload): string {
+  return jwt.sign(
+    {
+      userId: payload.userId,
+      role: payload.role,
+      departmentId: payload.departmentId ?? null,
+    },
+    getJwtSecret(),
+    { expiresIn: '30d' }
+  );
+}
+
+export function verifyTokenWithMeta(token: string): VerifiedTokenPayload | null {
   try {
-    return jwt.verify(token, getJwtSecret()) as TokenPayload;
+    return jwt.verify(token, getJwtSecret()) as VerifiedTokenPayload;
   } catch {
     return null;
   }
+}
+
+export function verifyToken(token: string): TokenPayload | null {
+  return verifyTokenWithMeta(token);
+}
+
+export function shouldRefreshToken(payload: VerifiedTokenPayload): boolean {
+  if (!payload.iat) return false;
+  const nowSec = Math.floor(Date.now() / 1000);
+  return nowSec - payload.iat >= SESSION_REFRESH_AFTER_SECONDS;
 }
 
 export async function getSession(): Promise<TokenPayload | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get('auth_token')?.value;
   if (!token) return null;
-  
+
   return verifyToken(token);
 }
 
 export async function setSession(token: string) {
   const cookieStore = await cookies();
-  cookieStore.set('auth_token', token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    maxAge: 60 * 60 * 24 // 1 day
-  });
+  cookieStore.set('auth_token', token, getAuthCookieOptions());
 }
 
 export async function clearSession() {

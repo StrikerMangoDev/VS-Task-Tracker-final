@@ -337,7 +337,13 @@ model Attendance {
   date       String   // "YYYY-MM-DD"
   status            String    // "PRESENT", "HALF_DAY", "ABSENT"
   checkInTime       DateTime?
+  checkInLat        Float?
+  checkInLng        Float?
+  checkInAddress    String?
   checkOutTime      DateTime?
+  checkOutLat       Float?
+  checkOutLng       Float?
+  checkOutAddress   String?
   currentBreakType  String?
   currentBreakStart DateTime?
   breaks            Json?     @default("[]")
