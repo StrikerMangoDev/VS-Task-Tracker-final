@@ -355,9 +355,9 @@ export default function AttendanceClient({
   const pendingTeamLeaves = useMemo(() => {
     if (!isManagerOrAdmin) return [];
     return leaveRequests
-      .filter((lr) => lr.status === 'PENDING')
+      .filter((lr) => lr.status === 'PENDING' && lr.userId !== currentUser.id)
       .sort((a, b) => a.date.localeCompare(b.date));
-  }, [leaveRequests, isManagerOrAdmin]);
+  }, [leaveRequests, isManagerOrAdmin, currentUser.id]);
 
   // Loading state
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -967,14 +967,13 @@ export default function AttendanceClient({
         body: JSON.stringify({ id: leaveId, decision })
       });
       const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to update leave decision');
-      }
-
       if (data.leaveRequest) {
         setLeaveRequests((prev) =>
           prev.map((item) => (item.id === data.leaveRequest.id ? data.leaveRequest : item))
         );
+      }
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to update leave decision');
       }
       if (data.attendance) {
         setAttendances((prev) => ({

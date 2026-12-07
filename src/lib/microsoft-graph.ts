@@ -13,6 +13,18 @@ export interface LeaveOutlookEmailPayload {
   rejectUrl: string;
 }
 
+export interface LeaveDecisionOutlookEmailPayload {
+  senderEmail: string;
+  applicantEmail: string;
+  applicantName: string;
+  ccEmails?: string[];
+  decision: 'APPROVED' | 'REJECTED';
+  approverName: string;
+  leaveDate: string;
+  leaveType: 'ABSENT' | 'HALF_DAY';
+  decisionNote?: string | null;
+}
+
 export interface GraphMailResult {
   sent: boolean;
   configured: boolean;
@@ -88,7 +100,11 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function buildLeaveApprovalEmailHtml(payload: LeaveOutlookEmailPayload): string {
+function buildLeaveCardShellHtml(
+  payload: LeaveOutlookEmailPayload,
+  actionSectionHtml: string,
+  footerText: string
+): string {
   const typeLabel = payload.leaveType === 'HALF_DAY' ? 'Half Day Leave' : 'Full Day Leave';
   const leavePhrase = payload.leaveType === 'HALF_DAY' ? 'half-day leave' : 'leave';
   const safeName = escapeHtml(payload.senderName);
@@ -122,30 +138,76 @@ function buildLeaveApprovalEmailHtml(payload: LeaveOutlookEmailPayload): string 
           <span style="font-size: 12px; color: #6e5534;">${safeDept} • ${safeEmail}</span>
         </p>
 
-        <div style="background: #faf4e8; border: 1px solid #ead8b8; border-radius: 10px; padding: 12px 16px; margin-bottom: 18px; font-size: 13px;">
+        <div style="background: #faf4e8; border: 1px solid #ead8b8; border-radius: 10px; padding: 12px 16px; margin-bottom: ${actionSectionHtml ? '18px' : '4px'}; font-size: 13px;">
           <strong>Leave Summary:</strong> ${typeLabel} &nbsp;|&nbsp; <strong>Date:</strong> ${safeDate}
         </div>
-
-        <p style="margin: 0 0 12px; font-size: 13px; color: #4a4a4a;">Click one of the buttons below directly from Outlook to respond:</p>
-        <div style="margin: 14px 0 6px;">
-          <a href="${escapeHtml(payload.approveUrl)}" style="display: inline-block; background: #059669; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 14px; padding: 11px 22px; border-radius: 8px; margin-right: 10px;">
-            &#10004; Approve Leave
-          </a>
-          <a href="${escapeHtml(payload.rejectUrl)}" style="display: inline-block; background: #e11d48; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 14px; padding: 11px 22px; border-radius: 8px;">
-            &#10006; Not Approved / Reject
-          </a>
-        </div>
+        ${actionSectionHtml}
       </div>
       <div style="background: #f5efe4; padding: 12px 24px; font-size: 11px; color: #7a6852;">
-        Sent via Microsoft 365 Outlook from ${safeEmail}
+        ${escapeHtml(footerText)}
       </div>
     </div>
   `;
 }
 
+function buildLeaveApprovalEmailHtml(payload: LeaveOutlookEmailPayload): string {
+  // Clean formal application only — no Approve/Reject buttons in employee's own Sent Items
+  return buildLeaveCardShellHtml(
+    payload,
+    '',
+    `Sent via Microsoft 365 Outlook from ${payload.senderEmail}`
+  );
+}
+
+function buildLeaveActionEmailHtml(payload: LeaveOutlookEmailPayload): string {
+  const actionBlock = `
+    <p style="margin: 0 0 12px; font-size: 12px; color: #5c5449;"><strong>Approver Action (To / CC only):</strong> Click below to respond:</p>
+    <div style="margin: 14px 0 6px;">
+      <a href="${escapeHtml(payload.approveUrl)}" style="display: inline-block; background: #059669; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 14px; padding: 11px 22px; border-radius: 8px; margin-right: 10px;">
+        &#10004; Approve Leave
+      </a>
+      <a href="${escapeHtml(payload.rejectUrl)}" style="display: inline-block; background: #e11d48; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 14px; padding: 11px 22px; border-radius: 8px;">
+        &#10006; Not Approved / Reject
+      </a>
+    </div>
+  `;
+  return buildLeaveCardShellHtml(
+    payload,
+    actionBlock,
+    `Mango Tree Daily Work Portal • Leave Approval Request for ${payload.senderName}`
+  );
+}
+
+async function postGraphSendMail(
+  accessToken: string,
+  mailboxEmail: string,
+  messagePayload: Record<string, unknown>
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetch(
+    `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(mailboxEmail)}/sendMail`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(messagePayload),
+      signal: AbortSignal.timeout(10_000),
+    }
+  );
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    return {
+      ok: false,
+      error: `Microsoft Graph sendMail failed (${res.status}): ${errText.slice(0, 200)}`,
+    };
+  }
+  return { ok: true };
+}
+
 /**
- * Sends a Leave Request approval email directly from the employee's Microsoft 365 Outlook mailbox
- * using Microsoft Graph application permissions (Mail.Send).
+ * 1) Sends the clean formal Leave Application letter from the employee's own Outlook (no buttons in Sent Items).
+ * 2) Sends the Approver Action card (with Approve / Reject buttons) ONLY to To & CC approvers (saveToSentItems: false).
  */
 export async function sendLeaveApprovalOutlookEmail(
   payload: LeaveOutlookEmailPayload
@@ -187,18 +249,155 @@ export async function sendLeaveApprovalOutlookEmail(
   try {
     const accessToken = await getGraphAccessToken();
     const typeLabel = payload.leaveType === 'HALF_DAY' ? 'Half Day Leave' : 'Full Day Leave';
-    const subject = `Leave Application: ${payload.senderName} - ${formatLeaveDisplayDate(payload.leaveDate)} (${typeLabel})`;
+    const readableDate = formatLeaveDisplayDate(payload.leaveDate);
+    const subject = `Leave Application: ${payload.senderName} - ${readableDate} (${typeLabel})`;
 
-    const graphBody = {
+    // 1. Clean application email from the employee's own Outlook (no Approve/Reject buttons in Sent Items)
+    const letterRes = await postGraphSendMail(accessToken, payload.senderEmail, {
       message: {
         subject,
         body: {
           contentType: 'HTML',
           content: buildLeaveApprovalEmailHtml(payload),
         },
-        toRecipients: recipients.map((address) => ({
-          emailAddress: { address },
-        })),
+        toRecipients: recipients.map((address) => ({ emailAddress: { address } })),
+        ...(ccRecipients.length > 0
+          ? { ccRecipients: ccRecipients.map((address) => ({ emailAddress: { address } })) }
+          : {}),
+        replyTo: [{ emailAddress: { address: payload.senderEmail, name: payload.senderName } }],
+      },
+      saveToSentItems: true,
+    });
+
+    if (!letterRes.ok) {
+      return { sent: false, configured: true, error: letterRes.error };
+    }
+
+    // 2. Action buttons email sent ONLY to To & CC approvers (excluding the applicant, with saveToSentItems: false)
+    const senderLower = payload.senderEmail.trim().toLowerCase();
+    const actionTo = recipients.filter((e) => e.toLowerCase() !== senderLower);
+    const actionCc = ccRecipients.filter((e) => e.toLowerCase() !== senderLower);
+    const allActionRecipients = [...actionTo, ...actionCc];
+    const actionMailbox = allActionRecipients[0];
+
+    if (actionMailbox && allActionRecipients.length > 0) {
+      await postGraphSendMail(accessToken, actionMailbox, {
+        message: {
+          subject: `Action Required — ${subject}`,
+          body: {
+            contentType: 'HTML',
+            content: buildLeaveActionEmailHtml(payload),
+          },
+          toRecipients: (actionTo.length > 0 ? actionTo : [allActionRecipients[0]]).map((address) => ({
+            emailAddress: { address },
+          })),
+          ...(actionTo.length > 0 && actionCc.length > 0
+            ? { ccRecipients: actionCc.map((address) => ({ emailAddress: { address } })) }
+            : {}),
+          replyTo: [{ emailAddress: { address: payload.senderEmail, name: payload.senderName } }],
+        },
+        saveToSentItems: false,
+      }).catch(() => {});
+    }
+
+    return { sent: true, configured: true };
+  } catch (err: unknown) {
+    return {
+      sent: false,
+      configured: true,
+      error: err instanceof Error ? err.message : 'Failed to send Outlook email via Microsoft Graph',
+    };
+  }
+}
+
+function buildLeaveDecisionEmailHtml(payload: LeaveDecisionOutlookEmailPayload): string {
+  const isApproved = payload.decision === 'APPROVED';
+  const typeLabel = payload.leaveType === 'HALF_DAY' ? 'Half Day Leave' : 'Full Day Leave';
+  const leavePhrase = payload.leaveType === 'HALF_DAY' ? 'half-day leave' : 'leave';
+  const safeName = escapeHtml(payload.applicantName);
+  const safeApprover = escapeHtml(payload.approverName);
+  const safeDate = escapeHtml(formatLeaveDisplayDate(payload.leaveDate));
+  const safeNote = payload.decisionNote?.trim() ? escapeHtml(payload.decisionNote.trim()) : '';
+
+  const accentBg = isApproved ? '#059669' : '#e11d48';
+  const badgeText = isApproved ? 'APPROVED (FINAL)' : 'REJECTED (FINAL)';
+  const statusBoxBg = isApproved ? '#ecfdf5' : '#fff1f2';
+  const statusBoxBorder = isApproved ? '#a7f3d0' : '#fecdd3';
+  const statusBoxText = isApproved ? '#065f46' : '#9f1239';
+
+  return `
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #fffdf8; border: 1px solid #e6d5b8; border-radius: 14px; overflow: hidden;">
+      <div style="background: ${accentBg}; padding: 18px 24px; color: #ffffff;">
+        <div style="display: inline-block; background: rgba(255,255,255,0.22); padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: 0.8px;">
+          ${badgeText}
+        </div>
+        <h2 style="margin: 8px 0 0; font-size: 19px;">Leave Request ${isApproved ? 'Approved' : 'Rejected'} — ${safeName}</h2>
+      </div>
+      <div style="padding: 24px; color: #1f2421; font-size: 14px; line-height: 1.65;">
+        <p style="margin: 0 0 14px;">Dear ${safeName},</p>
+        <p style="margin: 0 0 14px;">
+          Your ${leavePhrase} request for <strong>${safeDate}</strong> has been <strong>${isApproved ? 'Approved' : 'Rejected'}</strong> by <strong>${safeApprover}</strong>.
+        </p>
+        ${safeNote ? `<p style="margin: 0 0 14px;"><strong>Remarks:</strong> ${safeNote}</p>` : ''}
+        <div style="background: ${statusBoxBg}; border: 1px solid ${statusBoxBorder}; color: ${statusBoxText}; border-radius: 10px; padding: 14px 16px; margin: 16px 0; font-size: 13px;">
+          <strong>Status: ${isApproved ? '&#10004; APPROVED' : '&#10006; REJECTED'}</strong> (${typeLabel} on ${safeDate})<br />
+          <span style="font-size: 12px;">This request is now finalized &amp; locked. It cannot be approved or rejected again.</span>
+        </div>
+        <p style="margin: 0;">Best Regards,<br /><strong>${safeApprover}</strong></p>
+      </div>
+      <div style="background: #f5efe4; padding: 12px 24px; font-size: 11px; color: #7a6852;">
+        Mango Tree Daily Work Portal • Final Leave Decision Notification
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Sends a final Outlook confirmation email (with no action buttons) to the employee + HR/CC list
+ * once a leave request has been Approved or Rejected.
+ */
+export async function sendLeaveDecisionOutlookEmail(
+  payload: LeaveDecisionOutlookEmailPayload
+): Promise<GraphMailResult> {
+  if (!isMicrosoftGraphConfigured()) {
+    return {
+      sent: false,
+      configured: false,
+      error: 'Microsoft Graph is not configured.',
+    };
+  }
+
+  const toEmail = payload.applicantEmail.trim();
+  const sender = payload.senderEmail.trim() || toEmail;
+  if (!toEmail || !sender) {
+    return { sent: false, configured: true, error: 'Missing email address for confirmation mail.' };
+  }
+
+  const toKey = toEmail.toLowerCase();
+  const ccSet = new Map<string, string>();
+  for (const e of payload.ccEmails || []) {
+    const cleaned = e.trim();
+    const key = cleaned.toLowerCase();
+    if (cleaned && key !== toKey && !ccSet.has(key)) {
+      ccSet.set(key, cleaned);
+    }
+  }
+  const ccRecipients = Array.from(ccSet.values());
+
+  try {
+    const accessToken = await getGraphAccessToken();
+    const typeLabel = payload.leaveType === 'HALF_DAY' ? 'Half Day Leave' : 'Full Day Leave';
+    const isApproved = payload.decision === 'APPROVED';
+    const subject = `Leave ${isApproved ? 'Approved' : 'Rejected'}: ${payload.applicantName} - ${formatLeaveDisplayDate(payload.leaveDate)} (${typeLabel})`;
+
+    const graphBody = {
+      message: {
+        subject,
+        body: {
+          contentType: 'HTML',
+          content: buildLeaveDecisionEmailHtml(payload),
+        },
+        toRecipients: [{ emailAddress: { address: toEmail } }],
         ...(ccRecipients.length > 0
           ? {
               ccRecipients: ccRecipients.map((address) => ({
@@ -206,20 +405,12 @@ export async function sendLeaveApprovalOutlookEmail(
               })),
             }
           : {}),
-        replyTo: [
-          {
-            emailAddress: {
-              address: payload.senderEmail,
-              name: payload.senderName,
-            },
-          },
-        ],
       },
       saveToSentItems: true,
     };
 
     const res = await fetch(
-      `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(payload.senderEmail)}/sendMail`,
+      `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(sender)}/sendMail`,
       {
         method: 'POST',
         headers: {
@@ -236,7 +427,7 @@ export async function sendLeaveApprovalOutlookEmail(
       return {
         sent: false,
         configured: true,
-        error: `Microsoft Graph sendMail failed (${res.status}): ${errText.slice(0, 200)}`,
+        error: `Microsoft Graph decision mail failed (${res.status}): ${errText.slice(0, 200)}`,
       };
     }
 
@@ -245,7 +436,7 @@ export async function sendLeaveApprovalOutlookEmail(
     return {
       sent: false,
       configured: true,
-      error: err instanceof Error ? err.message : 'Failed to send Outlook email via Microsoft Graph',
+      error: err instanceof Error ? err.message : 'Failed to send leave decision confirmation mail',
     };
   }
 }

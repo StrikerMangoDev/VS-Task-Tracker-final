@@ -82,9 +82,19 @@ function renderHtmlPage(params: {
   });
 }
 
+function resolvePublicOrigin(request: Request): string {
+  const configured = process.env.APP_BASE_URL?.trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  const fwdHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  const fwdProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || 'https';
+  if (fwdHost) return `${fwdProto}://${fwdHost}`;
+  return new URL(request.url).origin;
+}
+
 /**
  * GET /api/leave-requests/respond?token=...&decision=APPROVED|REJECTED
- * Called directly when Manager / Admin clicks Approve or Reject inside Outlook email.
+ * Called when HR / Gautam / Reporting Manager clicks Approve or Reject inside Outlook email.
+ * Requires portal session and strictly blocks self-approval by the applicant.
  */
 export async function GET(request: Request) {
   try {
@@ -100,6 +110,24 @@ export async function GET(request: Request) {
         accentColor: '#6b7280',
         badgeText: 'Error',
       });
+    }
+
+    const nextPath = `/api/leave-requests/respond?token=${encodeURIComponent(token)}&decision=${encodeURIComponent(rawDecision)}`;
+    const loginRedirectUrl = new URL(`/login?redirect=${encodeURIComponent(nextPath)}`, resolvePublicOrigin(request));
+
+    const session = await getSession();
+    if (!session) {
+      return NextResponse.redirect(loginRedirectUrl);
+    }
+
+    const actor = await withDbRetry(() =>
+      prisma.user.findUnique({
+        where: { id: session.userId },
+        select: { id: true, name: true, email: true, role: { select: { name: true } } },
+      })
+    );
+    if (!actor) {
+      return NextResponse.redirect(loginRedirectUrl);
     }
 
     const leave = await withDbRetry(() =>
@@ -122,12 +150,44 @@ export async function GET(request: Request) {
       });
     }
 
+    // SECURITY: Strictly block the applicant from approving or rejecting their own leave request
+    if (actor.id === leave.userId) {
+      return renderHtmlPage({
+        title: 'Self-Approval Blocked',
+        heading: 'Self-Approval Not Allowed',
+        message: 'You cannot approve or reject your own leave request. Only HR (hr@mangotreetechnology.com), Gautam (gautam@mangotreetechnology.com), or your Reporting Manager can authorize this request.',
+        accentColor: '#dc2626',
+        badgeText: 'Access Denied',
+        applicantName: leave.user.name,
+        leaveDate: leave.date,
+        leaveType: leave.leaveType === 'HALF_DAY' ? 'Half Day Leave' : 'Full Day Leave',
+      });
+    }
+
+    const actorRoleUpper = (actor.role?.name || session.role || '').toUpperCase();
+    const isDesignatedApprover = Boolean(
+      actor.email && DESIGNATED_APPROVER_EMAILS.has(actor.email.trim().toLowerCase())
+    );
+    const canApprove =
+      APPROVER_ROLES.has(actorRoleUpper) || isDesignatedApprover || leave.approverId === actor.id;
+
+    if (!canApprove) {
+      return renderHtmlPage({
+        title: 'Access Denied',
+        heading: 'You Do Not Have Access',
+        message: 'Only HR, Management, or the Reporting Manager can approve or reject leave requests.',
+        accentColor: '#dc2626',
+        badgeText: 'Forbidden',
+      });
+    }
+
     const decision: LeaveDecision = rawDecision;
     const result = await applyLeaveDecision({
       leaveRequestId: leave.id,
       decision,
-      actorUserId: leave.approverId,
-      actorName: leave.approver?.name || 'Manager / Admin (Outlook)',
+      actorUserId: actor.id,
+      actorName: actor.name,
+      actorEmail: actor.email,
     });
 
     if (!result) {
@@ -140,17 +200,30 @@ export async function GET(request: Request) {
       });
     }
 
+    if (result.selfApprovalBlocked) {
+      return renderHtmlPage({
+        title: 'Self-Approval Blocked',
+        heading: 'Self-Approval Not Allowed',
+        message: 'You cannot approve or reject your own leave request.',
+        accentColor: '#dc2626',
+        badgeText: 'Access Denied',
+      });
+    }
+
     const finalStatus = result.leaveRequest.status;
     const typeLabel =
       result.leaveRequest.leaveType === 'HALF_DAY' ? 'Half Day Leave' : 'Full Day Leave';
 
     if (result.alreadyDecided) {
+      const decider = result.leaveRequest.approver?.name;
       return renderHtmlPage({
         title: `Already ${finalStatus}`,
-        heading: `Already ${finalStatus === 'APPROVED' ? 'Approved' : 'Rejected'}`,
-        message: `This leave request was already marked as ${finalStatus}. No duplicate changes were made.`,
+        heading: `Already ${finalStatus === 'APPROVED' ? 'Approved' : 'Rejected'} (Locked)`,
+        message: `This leave request was already marked as ${finalStatus}${
+          decider ? ` by ${decider}` : ''
+        }. It is finalized and cannot be approved or rejected again.`,
         accentColor: finalStatus === 'APPROVED' ? '#059669' : '#e11d48',
-        badgeText: finalStatus,
+        badgeText: `${finalStatus} • LOCKED`,
         applicantName: result.leaveRequest.user.name,
         leaveDate: result.leaveRequest.date,
         leaveType: typeLabel,
@@ -162,10 +235,10 @@ export async function GET(request: Request) {
       heading: finalStatus === 'APPROVED' ? 'Leave Request Approved' : 'Leave Request Rejected',
       message:
         finalStatus === 'APPROVED'
-          ? 'The employee has been notified on the portal and their attendance calendar has been updated.'
-          : 'The employee has been notified that their leave request was not approved.',
+          ? 'Approved! A confirmation email has been sent to the employee & HR/CC, and this leave is now locked against further changes.'
+          : 'Rejected! A confirmation email has been sent to the employee & HR/CC, and this leave is now locked against further changes.',
       accentColor: finalStatus === 'APPROVED' ? '#059669' : '#e11d48',
-      badgeText: finalStatus === 'APPROVED' ? 'Approved' : 'Rejected',
+      badgeText: finalStatus === 'APPROVED' ? 'Approved • Locked' : 'Rejected • Locked',
       applicantName: result.leaveRequest.user.name,
       leaveDate: result.leaveRequest.date,
       leaveType: typeLabel,
@@ -231,11 +304,30 @@ export async function POST(request: Request) {
       decision: parsed.data.decision,
       actorUserId: session.userId,
       actorName: actor?.name || 'Manager / Admin',
+      actorEmail: actor?.email || null,
       decisionNote: parsed.data.decisionNote || null,
     });
 
     if (!result) {
       return NextResponse.json({ error: 'Leave request not found' }, { status: 404 });
+    }
+
+    if (result.selfApprovalBlocked) {
+      return NextResponse.json(
+        { error: 'You cannot approve or reject your own leave request.' },
+        { status: 403 }
+      );
+    }
+
+    if (result.alreadyDecided) {
+      return NextResponse.json(
+        {
+          error: `This leave request is already ${result.leaveRequest.status.toLowerCase()} and cannot be changed again.`,
+          alreadyDecided: true,
+          leaveRequest: result.leaveRequest,
+        },
+        { status: 409 }
+      );
     }
 
     return NextResponse.json({

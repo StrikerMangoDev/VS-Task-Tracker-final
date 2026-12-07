@@ -47,9 +47,10 @@ export async function applyLeaveDecision(params: {
   decision: LeaveDecision;
   actorUserId?: string | null;
   actorName?: string | null;
+  actorEmail?: string | null;
   decisionNote?: string | null;
 }) {
-  const { leaveRequestId, decision, actorUserId, actorName, decisionNote } = params;
+  const { leaveRequestId, decision, actorUserId, actorName, actorEmail, decisionNote } = params;
 
   const existing = await withDbRetry(() =>
     prisma.leaveRequest.findUnique({
@@ -65,8 +66,12 @@ export async function applyLeaveDecision(params: {
     return null;
   }
 
+  if (actorUserId && actorUserId === existing.userId) {
+    return { leaveRequest: existing, attendance: null, alreadyDecided: false, selfApprovalBlocked: true as const };
+  }
+
   if (existing.status === 'APPROVED' || existing.status === 'REJECTED') {
-    return { leaveRequest: existing, attendance: null, alreadyDecided: true };
+    return { leaveRequest: existing, attendance: null, alreadyDecided: true, selfApprovalBlocked: false as const };
   }
 
   const resolvedActorName = actorName?.trim() || existing.approver?.name || 'Approver';
@@ -92,14 +97,22 @@ export async function applyLeaveDecision(params: {
 
   const txResult = await withDbRetry(() =>
     prisma.$transaction(async (tx) => {
-      const updatedLeave = await tx.leaveRequest.update({
-        where: { id: existing.id },
+      const lockUpdate = await tx.leaveRequest.updateMany({
+        where: { id: existing.id, status: 'PENDING' },
         data: {
           status: decision,
           approverId: actorUserId ?? existing.approverId,
           decisionNote: decisionNote?.trim() || null,
           decidedAt: new Date(),
         },
+      });
+
+      if (lockUpdate.count === 0) {
+        return null;
+      }
+
+      const updatedLeave = await tx.leaveRequest.findUniqueOrThrow({
+        where: { id: existing.id },
         include: {
           user: { select: { id: true, name: true, email: true } },
           approver: { select: { id: true, name: true, email: true } },
@@ -151,6 +164,24 @@ export async function applyLeaveDecision(params: {
     })
   );
 
+  if (!txResult) {
+    const latest = await withDbRetry(() =>
+      prisma.leaveRequest.findUnique({
+        where: { id: existing.id },
+        include: {
+          user: { select: { id: true, name: true, email: true } },
+          approver: { select: { id: true, name: true, email: true } },
+        },
+      })
+    );
+    return {
+      leaveRequest: latest || existing,
+      attendance: null,
+      alreadyDecided: true,
+      selfApprovalBlocked: false as const,
+    };
+  }
+
   sendWebPushToUsers([existing.userId], {
     title: notifTitle,
     body: notifMessage,
@@ -158,9 +189,31 @@ export async function applyLeaveDecision(params: {
     tag: `leave-decision-${existing.id}`,
   }).catch(() => {});
 
+  // Send final confirmation email (with APPROVED / REJECTED badge and no action buttons) to applicant + HR/CC list
+  const ccList = (existing.approverEmail || '')
+    .split(',')
+    .map((e) => e.trim())
+    .filter(Boolean);
+  import('@/lib/microsoft-graph')
+    .then(({ sendLeaveDecisionOutlookEmail }) =>
+      sendLeaveDecisionOutlookEmail({
+        senderEmail: actorEmail?.trim() || existing.approver?.email || existing.user.email,
+        applicantEmail: existing.user.email,
+        applicantName: existing.user.name,
+        ccEmails: ccList,
+        decision,
+        approverName: resolvedActorName,
+        leaveDate: existing.date,
+        leaveType: existing.leaveType === 'HALF_DAY' ? 'HALF_DAY' : 'ABSENT',
+        decisionNote: decisionNote?.trim() || null,
+      })
+    )
+    .catch(() => {});
+
   return {
     leaveRequest: txResult.updatedLeave,
     attendance: txResult.attendanceRecord,
     alreadyDecided: false,
+    selfApprovalBlocked: false as const,
   };
 }

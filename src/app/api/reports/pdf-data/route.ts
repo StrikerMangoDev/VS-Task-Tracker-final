@@ -124,7 +124,11 @@ function parseTaskMeta(task: {
   const taskName = (nameMatch ? nameMatch[1].trim() : '') || task.title;
   const timelineType = (timelineMatch ? timelineMatch[1].trim() : task.frequency || 'DAILY').toUpperCase();
 
-  const startObj = startMatch ? new Date(startMatch[1]) : (task.startDate ? new Date(task.startDate) : new Date(task.createdAt));
+  const startObj = task.startDate
+    ? new Date(task.startDate)
+    : startMatch
+      ? new Date(startMatch[1])
+      : new Date(task.createdAt);
   const startDateStr = !isNaN(startObj.getTime()) ? getIstDateString(startObj) : getIstDateString(new Date(task.createdAt));
   const dueDateStr = task.dueDate ? getIstDateString(new Date(task.dueDate)) : null;
 
@@ -189,8 +193,58 @@ function parseTaskMeta(task: {
   };
 }
 
+function resolveTaskStatusInfo(
+  task: { status: string; completedAt: Date | null },
+  meta: ParsedTaskMeta,
+  todayStr: string
+): {
+  bucket: 'COMPLETED' | 'DUE_COMPLETE' | 'IN_PROGRESS' | 'PENDING';
+  isDone: boolean;
+  isInProgress: boolean;
+  isOverdue: boolean;
+  label: string;
+} {
+  const statusUpper = (task.status || 'ASSIGNED').toUpperCase();
+  const isDone = statusUpper === 'COMPLETED' || statusUpper === 'VERIFIED';
+
+  if (isDone) {
+    const completedStr = task.completedAt ? getIstDateString(new Date(task.completedAt)) : null;
+    const isDueComplete = Boolean(meta.dueDateStr && completedStr && completedStr > meta.dueDateStr);
+    return {
+      bucket: isDueComplete ? 'DUE_COMPLETE' : 'COMPLETED',
+      isDone: true,
+      isInProgress: false,
+      isOverdue: false,
+      label: isDueComplete ? 'Due Complete' : 'Completed',
+    };
+  }
+
+  const isOverdue = Boolean(meta.dueDateStr && meta.dueDateStr < todayStr);
+  const isInProgress = statusUpper === 'IN_PROGRESS' || statusUpper === 'PAUSED' || statusUpper === 'WORKING';
+
+  if (isInProgress) {
+    return {
+      bucket: 'IN_PROGRESS',
+      isDone: false,
+      isInProgress: true,
+      isOverdue,
+      label: isOverdue ? 'In Progress (Overdue)' : 'In Progress',
+    };
+  }
+
+  return {
+    bucket: 'PENDING',
+    isDone: false,
+    isInProgress: false,
+    isOverdue,
+    label: isOverdue ? 'Pending (Overdue)' : 'Pending',
+  };
+}
+
 function doesTaskMatchRange(
   meta: ParsedTaskMeta,
+  taskStatus: string,
+  completedAt: Date | null | undefined,
   rangeDates: string[],
   holidaySet: Set<string>,
   fromStr: string,
@@ -198,8 +252,25 @@ function doesTaskMatchRange(
 ): boolean {
   const isRecurring = meta.timelineType === 'DAILY' || meta.timelineType === 'WEEKLY' || meta.timelineType === 'MONTHLY';
   if (!isRecurring) {
+    if (meta.stoppedFromStr && meta.stoppedFromStr <= fromStr) {
+      return false;
+    }
     const endStr = meta.dueDateStr || meta.startDateStr;
-    return !(meta.startDateStr > toStr || endStr < fromStr);
+    if (!(meta.startDateStr > toStr || endStr < fromStr)) {
+      return true;
+    }
+    const isDone = taskStatus === 'COMPLETED' || taskStatus === 'VERIFIED';
+    if (!isDone) {
+      // Incomplete overdue custom/one-time tasks remain pending across subsequent report ranges until completed
+      return meta.startDateStr <= toStr;
+    }
+    if (completedAt) {
+      const completedIst = getIstDateString(new Date(completedAt));
+      if (completedIst >= fromStr && completedIst <= toStr) {
+        return true;
+      }
+    }
+    return false;
   }
 
   const minMonth = Math.min(meta.monthStartDay, meta.monthEndDay);
@@ -294,7 +365,7 @@ export async function GET(request: Request) {
     const rootDept = familyDepts.find((d) => !d.parentId) || rootDeptObj || currentUser.department;
     const departmentName = rootDept?.name || 'Department';
 
-    const [members, modules, tasks, holidays] = await withDbRetry(() =>
+    const [members, modules, holidays] = await withDbRetry(() =>
       Promise.all([
         prisma.user.findMany({
           where: { ...(allDeptIds.length > 0 ? { departmentId: { in: allDeptIds } } : {}), status: 'ACTIVE' },
@@ -305,16 +376,6 @@ export async function GET(request: Request) {
           where: { ...(allDeptIds.length > 0 ? { departmentId: { in: allDeptIds } } : {}), isActive: true },
           select: { id: true, name: true },
         }),
-        prisma.task.findMany({
-          where: {
-            OR: [
-              ...(allDeptIds.length > 0 ? [{ departmentId: { in: allDeptIds } }] : []),
-              { assignedToId: currentUser.id },
-            ],
-          },
-          include: { assignedTo: { select: { id: true, name: true } } },
-          orderBy: { createdAt: 'desc' },
-        }),
         prisma.holiday.findMany({
           where: { date: { gte: fromStr, lte: toStr }, type: 'HOLIDAY' },
           select: { date: true },
@@ -323,10 +384,21 @@ export async function GET(request: Request) {
     );
 
     const memberIds = members.map((m) => m.id);
-    const attendances =
-      memberIds.length > 0
-        ? await withDbRetry(() =>
-            prisma.attendance.findMany({
+    const [tasks, attendances] = await withDbRetry(() =>
+      Promise.all([
+        prisma.task.findMany({
+          where: {
+            OR: [
+              ...(allDeptIds.length > 0 ? [{ departmentId: { in: allDeptIds } }] : []),
+              ...(memberIds.length > 0 ? [{ assignedToId: { in: memberIds } }] : []),
+              { assignedToId: currentUser.id },
+            ],
+          },
+          include: { assignedTo: { select: { id: true, name: true } } },
+          orderBy: { createdAt: 'desc' },
+        }),
+        memberIds.length > 0
+          ? prisma.attendance.findMany({
               where: {
                 userId: { in: memberIds },
                 date: { gte: fromStr, lte: toStr },
@@ -340,8 +412,9 @@ export async function GET(request: Request) {
                 breaks: true,
               },
             })
-          )
-        : [];
+          : Promise.resolve([]),
+      ])
+    );
 
     const rangeDates = enumerateDateStrings(fromStr, toStr);
     const holidaySet = new Set(holidays.map((h) => h.date));
@@ -368,7 +441,7 @@ export async function GET(request: Request) {
           return false;
         }
         const meta = parseTaskMeta(t);
-        return doesTaskMatchRange(meta, rangeDates, holidaySet, fromStr, toStr);
+        return doesTaskMatchRange(meta, t.status, t.completedAt, rangeDates, holidaySet, fromStr, toStr);
       })
       .map((t) => ({ task: t, meta: parseTaskMeta(t) }));
 
@@ -431,6 +504,8 @@ export async function GET(request: Request) {
     let recurringCount = 0;
     let customCount = 0;
     let completedCount = 0;
+    let dueCompletedCount = 0;
+    let inProgressCount = 0;
     let pendingCount = 0;
     let dueCount = 0;
     let totalTarget = 0;
@@ -440,14 +515,16 @@ export async function GET(request: Request) {
     let totalSalesAmount = 0;
     let totalSalesTarget = 0;
 
-    const moduleMap = new Map<string, { name: string; target: number; achieved: number; pending: number }>();
-    modules.forEach((mod) => moduleMap.set(mod.id, { name: mod.name, target: 0, achieved: 0, pending: 0 }));
+    const moduleMap = new Map<string, { name: string; target: number; achieved: number; inProgress: number; pending: number }>();
+    modules.forEach((mod) => moduleMap.set(mod.id, { name: mod.name, target: 0, achieved: 0, inProgress: 0, pending: 0 }));
 
     const memberStats = new Map<
       string,
       {
         assigned: number;
         completed: number;
+        dueCompleted: number;
+        inProgress: number;
         pending: number;
         target: number;
         achieved: number;
@@ -461,6 +538,8 @@ export async function GET(request: Request) {
       memberStats.set(m.id, {
         assigned: 0,
         completed: 0,
+        dueCompleted: 0,
+        inProgress: 0,
         pending: 0,
         target: 0,
         achieved: 0,
@@ -481,17 +560,24 @@ export async function GET(request: Request) {
       if (isRec) recurringCount++;
       else customCount++;
 
-      const isDone = task.status === 'COMPLETED' || task.status === 'VERIFIED';
-      if (isDone) {
+      const statusInfo = resolveTaskStatusInfo(task, meta, todayStr);
+      if (statusInfo.isDone) {
         completedCount++;
+        if (statusInfo.bucket === 'DUE_COMPLETE') {
+          dueCompletedCount++;
+        }
         if (completedHighlights.length < 4) {
-          completedHighlights.push(`${meta.taskName}: ${meta.achieved}/${meta.target} completed`);
+          completedHighlights.push(`${meta.taskName}: ${statusInfo.label} (${meta.achieved}/${meta.target})`);
         }
       } else {
-        pendingCount++;
-        if (meta.dueDateStr && meta.dueDateStr < todayStr) dueCount++;
+        if (statusInfo.isInProgress) {
+          inProgressCount++;
+        } else {
+          pendingCount++;
+        }
+        if (statusInfo.isOverdue) dueCount++;
         if (pendingHighlights.length < 4) {
-          pendingHighlights.push(`${meta.taskName}: pending (${meta.achieved}/${meta.target})`);
+          pendingHighlights.push(`${meta.taskName}: ${statusInfo.label} (${meta.achieved}/${meta.target})`);
         }
       }
 
@@ -505,8 +591,14 @@ export async function GET(request: Request) {
       const ms = task.assignedToId ? memberStats.get(task.assignedToId) : undefined;
       if (ms) {
         ms.assigned++;
-        if (isDone) ms.completed++;
-        else ms.pending++;
+        if (statusInfo.isDone) {
+          ms.completed++;
+          if (statusInfo.bucket === 'DUE_COMPLETE') ms.dueCompleted++;
+        } else if (statusInfo.isInProgress) {
+          ms.inProgress++;
+        } else {
+          ms.pending++;
+        }
         ms.target += meta.target;
         ms.achieved += meta.achieved;
         ms.callsTarget += meta.callsTarget;
@@ -519,7 +611,10 @@ export async function GET(request: Request) {
       if (modEntry) {
         modEntry.target += meta.target;
         modEntry.achieved += meta.achieved;
-        if (!isDone) modEntry.pending++;
+        if (!statusInfo.isDone) {
+          if (statusInfo.isInProgress) modEntry.inProgress++;
+          else modEntry.pending++;
+        }
       }
 
       const groupMatch = (task.description || '').match(/TASK_GROUP:([^|\s]+)/);
@@ -557,6 +652,8 @@ export async function GET(request: Request) {
         absentDays: att.absent,
         assignedTasks: st.assigned,
         completedTasks: st.completed,
+        dueCompletedTasks: st.dueCompleted,
+        inProgressTasks: st.inProgress,
         pendingTasks: st.pending,
         target: st.target,
         achieved: st.achieved,
@@ -579,6 +676,7 @@ export async function GET(request: Request) {
       target: m.target,
       achieved: m.achieved,
       pct: m.target > 0 ? Math.min(100, Math.round((m.achieved / m.target) * 100)) : 0,
+      inProgress: m.inProgress,
       pending: m.pending,
     }));
 
@@ -779,12 +877,13 @@ export async function GET(request: Request) {
         it.completed ? `[Done] ${it.text} - by ${it.completedByName || task.assignedTo?.name || 'Member'}` : `[Pending] ${it.text}`
       );
 
+      const statusInfo = resolveTaskStatusInfo(task, meta, todayStr);
       keyTasks.push({
         title: meta.taskName,
         taskType: meta.taskType,
         timeline: meta.timelineType,
         assignees: assigneeNames,
-        status: task.status,
+        status: statusInfo.label,
         countLabel: `${meta.achieved} / ${meta.target}`,
         checklistLines,
         remark: meta.remark || '-',
@@ -822,6 +921,8 @@ export async function GET(request: Request) {
         recurringTasks: recurringCount,
         customTasks: customCount,
         completedTasks: completedCount,
+        dueCompletedTasks: dueCompletedCount,
+        inProgressTasks: inProgressCount,
         pendingTasks: pendingCount,
         dueTasks: dueCount,
         completionRate,
@@ -857,7 +958,9 @@ export async function GET(request: Request) {
       },
       blockers: blockersList,
       actionNotes: [
-        pendingCount > 0 ? `Review & close ${pendingCount} pending tasks in next cycle.` : 'All assigned tasks completed in period.',
+        inProgressCount + pendingCount > 0
+          ? `Review ${inProgressCount} in-progress and ${pendingCount} pending tasks in next cycle.`
+          : 'All assigned tasks completed in period.',
       ],
     };
 

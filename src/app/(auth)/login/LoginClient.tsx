@@ -37,6 +37,13 @@ export default function LoginClient({ users }: { users: LoginUser[] }) {
   });
 
   const handleRoute = (role: string) => {
+    if (typeof window !== 'undefined') {
+      const redirectTo = new URLSearchParams(window.location.search).get('redirect');
+      if (redirectTo && redirectTo.startsWith('/') && !redirectTo.startsWith('//')) {
+        window.location.assign(redirectTo);
+        return;
+      }
+    }
     if (role === 'CEO' || role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'DATA_ANALYST') router.push('/admin/departments');
     else router.push('/departments/my');
   };

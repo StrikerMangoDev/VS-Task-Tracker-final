@@ -13,6 +13,8 @@ export interface PdfMemberSummaryRow {
   absentDays: number;
   assignedTasks: number;
   completedTasks: number;
+  dueCompletedTasks?: number;
+  inProgressTasks?: number;
   pendingTasks: number;
   target: number;
   achieved: number;
@@ -29,6 +31,7 @@ export interface PdfModuleSummaryRow {
   target: number;
   achieved: number;
   pct: number;
+  inProgress?: number;
   pending: number;
 }
 
@@ -78,6 +81,8 @@ export interface PdfReportData {
     recurringTasks: number;
     customTasks: number;
     completedTasks: number;
+    dueCompletedTasks?: number;
+    inProgressTasks?: number;
     pendingTasks: number;
     dueTasks: number;
     completionRate: number;
@@ -287,7 +292,7 @@ export async function buildDepartmentReportPdfDoc(data: PdfReportData): Promise<
         {
           label: 'TASKS COMPLETED',
           val: `${data.kpis.completedTasks} / ${data.kpis.totalTasks}`,
-          sub: `${data.kpis.completionRate}% Done | ${data.kpis.dueTasks} Due`,
+          sub: `${data.kpis.dueCompletedTasks ?? 0} Due Complete | ${data.kpis.inProgressTasks ?? 0} InProg | ${data.kpis.pendingTasks} Pend`,
           topColor: [217, 119, 6] as [number, number, number],
           bgColor: [255, 250, 240] as [number, number, number],
         },
@@ -310,14 +315,14 @@ export async function buildDepartmentReportPdfDoc(data: PdfReportData): Promise<
         {
           label: 'COMPLETED & VERIFIED',
           val: `${data.kpis.completedTasks}`,
-          sub: `${data.kpis.completionRate}% Completion Rate`,
+          sub: `${data.kpis.completionRate}% Done | ${data.kpis.dueCompletedTasks ?? 0} Due Complete`,
           topColor: [22, 163, 74] as [number, number, number],
           bgColor: [243, 250, 246] as [number, number, number],
         },
         {
-          label: 'PENDING / OVERDUE',
-          val: `${data.kpis.pendingTasks}`,
-          sub: `${data.kpis.dueTasks} Overdue / Late`,
+          label: 'IN PROGRESS / PENDING',
+          val: `${data.kpis.inProgressTasks ?? 0} / ${data.kpis.pendingTasks}`,
+          sub: `${data.kpis.inProgressTasks ?? 0} In Progress | ${data.kpis.pendingTasks} Pending | ${data.kpis.dueTasks} Due`,
           topColor: [217, 119, 6] as [number, number, number],
           bgColor: [255, 250, 240] as [number, number, number],
         },
@@ -349,8 +354,8 @@ export async function buildDepartmentReportPdfDoc(data: PdfReportData): Promise<
 
     doc.setTextColor(75, 85, 99);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.5);
-    doc.text(toAsciiSafe(c.sub).slice(0, 32), cx + 3, curY + 16);
+    doc.setFontSize(6);
+    doc.text(toAsciiSafe(c.sub).slice(0, 42), cx + 3, curY + 16);
   });
 
   curY += kpiH + 6;
@@ -358,16 +363,20 @@ export async function buildDepartmentReportPdfDoc(data: PdfReportData): Promise<
   // Team-Wise Summary Table
   curY = drawSectionHeading(doc, 'Team-Wise Summary', curY);
   const memberHead = isSales
-    ? [['Member', 'Role', 'P / HD / AB', 'Tasks', 'Calls (Ach/Tgt)', 'Sales Amt', 'Work Hrs', 'Score']]
-    : [['Team Member', 'Role', 'Att (P/HD/AB)', 'Assigned', 'Done', 'Pending', 'Output (Ach/Tgt)', 'Work Hrs', 'Score']];
+    ? [['Member', 'Role', 'P/HD/AB', 'Done (Due)', 'InProg / Pend', 'Calls (Ach/Tgt)', 'Sales Amt', 'Work Hrs', 'Score']]
+    : [['Team Member', 'Role', 'P/HD/AB', 'Asg', 'Done (Due)', 'In Progress', 'Pending', 'Output', 'Work Hrs', 'Score']];
 
-  const memberBody = data.memberRows.slice(0, 10).map((m) =>
-    isSales
+  const memberBody = data.memberRows.slice(0, 10).map((m) => {
+    const dueComp = m.dueCompletedTasks ?? 0;
+    const doneLabel = dueComp > 0 ? `${m.completedTasks} (${dueComp} Due)` : `${m.completedTasks}`;
+    const inProg = m.inProgressTasks ?? 0;
+    return isSales
       ? [
           toAsciiSafe(m.name),
           toAsciiSafe(m.role),
-          `${m.presentDays} / ${m.halfDays} / ${m.absentDays}`,
-          `${m.completedTasks}/${m.assignedTasks}`,
+          `${m.presentDays}/${m.halfDays}/${m.absentDays}`,
+          `${doneLabel}/${m.assignedTasks}`,
+          `${inProg} / ${m.pendingTasks}`,
           `${m.callsAchieved}/${m.callsTarget}`,
           `${formatCompactMoney(m.amountAchieved)}`,
           formatWorkHours(m.workSeconds),
@@ -376,21 +385,22 @@ export async function buildDepartmentReportPdfDoc(data: PdfReportData): Promise<
       : [
           toAsciiSafe(m.name),
           toAsciiSafe(m.role),
-          `${m.presentDays} / ${m.halfDays} / ${m.absentDays}`,
+          `${m.presentDays}/${m.halfDays}/${m.absentDays}`,
           `${m.assignedTasks}`,
-          `${m.completedTasks}`,
+          doneLabel,
+          `${inProg}`,
           `${m.pendingTasks}`,
-          `${m.achieved} / ${m.target}`,
+          `${m.achieved}/${m.target}`,
           formatWorkHours(m.workSeconds),
           `${m.scorePct}%`,
-        ]
-  );
+        ];
+  });
 
   if (memberBody.length === 0) {
     memberBody.push(
       isSales
-        ? ['No member activity in range', '-', '0 / 0 / 0', '0/0', '0/0', 'Rs.0', '0h 00m', '0%']
-        : ['No member activity in range', '-', '0 / 0 / 0', '0', '0', '0', '0 / 0', '0h 00m', '0%']
+        ? ['No member activity in range', '-', '0/0/0', '0/0', '0 / 0', '0/0', 'Rs.0', '0h 00m', '0%']
+        : ['No member activity in range', '-', '0/0/0', '0', '0', '0', '0', '0/0', '0h 00m', '0%']
     );
   }
 
@@ -400,8 +410,8 @@ export async function buildDepartmentReportPdfDoc(data: PdfReportData): Promise<
     body: memberBody,
     margin: { left: 10, right: 10 },
     theme: 'grid',
-    styles: { fontSize: 7.4, cellPadding: 1.8, textColor: [31, 41, 55], lineColor: [229, 231, 235] },
-    headStyles: { fillColor: [243, 239, 230], textColor: [63, 47, 18], fontStyle: 'bold', fontSize: 7.1 },
+    styles: { fontSize: 6.9, cellPadding: 1.5, textColor: [31, 41, 55], lineColor: [229, 231, 235] },
+    headStyles: { fillColor: [243, 239, 230], textColor: [63, 47, 18], fontStyle: 'bold', fontSize: 6.7 },
     alternateRowStyles: { fillColor: [252, 252, 253] },
   });
 
@@ -424,7 +434,7 @@ export async function buildDepartmentReportPdfDoc(data: PdfReportData): Promise<
       doc.setTextColor(107, 114, 128);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(6.9);
-      doc.text(`Target: ${mod.target} | Achieved: ${mod.achieved} | Pending Tasks: ${mod.pending}`, 13, curY + 8.3);
+      doc.text(`Target: ${mod.target} | Achieved: ${mod.achieved} | In Progress: ${mod.inProgress ?? 0} | Pending: ${mod.pending}`, 13, curY + 8.3);
 
       doc.setTextColor(mod.pct >= 80 ? 22 : 180, mod.pct >= 80 ? 101 : 83, mod.pct >= 80 ? 52 : 9);
       doc.setFont('helvetica', 'bold');
@@ -460,8 +470,8 @@ export async function buildDepartmentReportPdfDoc(data: PdfReportData): Promise<
         titleCol: [22, 101, 52] as [number, number, number],
       },
       {
-        title: 'Pending / Delayed',
-        items: data.highlights.pending.length > 0 ? data.highlights.pending : ['No pending tasks in selected range.'],
+        title: 'In Progress / Pending',
+        items: data.highlights.pending.length > 0 ? data.highlights.pending : ['No in-progress or pending tasks in selected range.'],
         bg: [255, 251, 235] as [number, number, number],
         border: [253, 230, 138] as [number, number, number],
         titleCol: [146, 64, 14] as [number, number, number],
