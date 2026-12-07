@@ -148,7 +148,7 @@ export async function GET(request: Request) {
     );
   } catch (error) {
     console.error('Error fetching department hub resources:', error);
-    return NextResponse.json({ error: 'Failed to load Department Hub resources' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to load Knowledge Hub resources' }, { status: 500 });
   }
 }
 
@@ -161,7 +161,7 @@ export async function POST(request: Request) {
 
     if (!isHubAdminRole(session.role)) {
       return NextResponse.json(
-        { error: 'Forbidden: Only Admin can add Department Hub resources' },
+        { error: 'Forbidden: Only Admin can add Knowledge Hub resources' },
         { status: 403 }
       );
     }

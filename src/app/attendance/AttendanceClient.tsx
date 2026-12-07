@@ -34,7 +34,8 @@ import {
   HelpCircle,
   LogOut,
   Upload,
-  MapPin
+  MapPin,
+  Mail
 } from 'lucide-react';
 import HolidayUploadModal, { HolidayRecord } from '@/components/dashboard/HolidayUploadModal';
 import { Button } from '@/components/ui/button';
@@ -122,6 +123,34 @@ export const getMemberSubDepartment = (member: TeamMember): string | null => {
   return null;
 };
 
+export interface LeaveRequestItem {
+  id: string;
+  userId: string;
+  approverId?: string | null;
+  approverEmail?: string | null;
+  date: string; // YYYY-MM-DD
+  leaveType: 'ABSENT' | 'HALF_DAY' | string;
+  reason?: string | null;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | string;
+  decisionNote?: string | null;
+  decidedAt?: string | null;
+  emailSentAt?: string | null;
+  emailError?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  user?: {
+    id: string;
+    name: string;
+    email?: string | null;
+    department?: { name: string } | null;
+  } | null;
+  approver?: {
+    id: string;
+    name: string;
+    email?: string | null;
+  } | null;
+}
+
 interface AttendanceClientProps {
   currentUser: {
     id: string;
@@ -137,6 +166,7 @@ interface AttendanceClientProps {
   teamMembers: TeamMember[];
   initialAttendances: AttendanceRecord[];
   initialHolidays?: HolidayRecord[];
+  initialLeaveRequests?: LeaveRequestItem[];
   initialMonth: string; // YYYY-MM
 }
 
@@ -148,6 +178,7 @@ export default function AttendanceClient({
   teamMembers,
   initialAttendances,
   initialHolidays = [],
+  initialLeaveRequests = [],
   initialMonth
 }: AttendanceClientProps) {
   const { isSimple } = useTheme();
@@ -296,6 +327,38 @@ export default function AttendanceClient({
     return map;
   });
 
+  // Leave Requests State & Lookup Map
+  const [leaveRequests, setLeaveRequests] = useState<LeaveRequestItem[]>(initialLeaveRequests || []);
+  const [leaveFeedback, setLeaveFeedback] = useState<{ type: 'success' | 'info' | 'error'; message: string } | null>(null);
+  const [decidingLeaveId, setDecidingLeaveId] = useState<string | null>(null);
+
+  const leaveRequestMap = useMemo(() => {
+    const map = new Map<string, LeaveRequestItem>();
+    for (const lr of leaveRequests) {
+      if (lr?.userId && lr?.date && !map.has(`${lr.userId}_${lr.date}`)) {
+        map.set(`${lr.userId}_${lr.date}`, lr);
+      }
+    }
+    return map;
+  }, [leaveRequests]);
+
+  const getLeaveRequest = (userId: string, dateStr: string) =>
+    leaveRequestMap.get(`${userId}_${dateStr}`);
+
+  const myPlannedLeaves = useMemo(() => {
+    return leaveRequests
+      .filter((lr) => lr.userId === currentUser.id)
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 6);
+  }, [leaveRequests, currentUser.id]);
+
+  const pendingTeamLeaves = useMemo(() => {
+    if (!isManagerOrAdmin) return [];
+    return leaveRequests
+      .filter((lr) => lr.status === 'PENDING')
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }, [leaveRequests, isManagerOrAdmin]);
+
   // Loading state
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -374,6 +437,22 @@ export default function AttendanceClient({
     }
   };
 
+  // Fetch leave requests (so Outlook approve/reject status reflects live)
+  const fetchLeaveRequests = async () => {
+    try {
+      const res = await fetch(`/api/leave-requests?_t=${Date.now()}`, {
+        cache: 'no-store'
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && Array.isArray(data.leaveRequests)) {
+        setLeaveRequests(data.leaveRequests);
+      }
+    } catch (err) {
+      console.warn('Network issue fetching leave requests:', err);
+    }
+  };
+
   // Listen to attendance updates from header or other components
   useEffect(() => {
     const handleSessionUpdate = (e: any) => {
@@ -404,13 +483,15 @@ export default function AttendanceClient({
     };
   }, [currentMonthDate]);
 
-  // Sync fresh attendances on mount and on window focus (fallback periodic sync every 5 minutes)
+  // Sync fresh attendances and leave statuses on mount and on window focus (fallback periodic sync every 5 minutes)
   useEffect(() => {
     fetchMonthAttendances(currentMonthDate);
+    fetchLeaveRequests();
 
     const onFocus = () => {
       if (!document.hidden) {
         fetchMonthAttendances(currentMonthDate);
+        fetchLeaveRequests();
       }
     };
     window.addEventListener('focus', onFocus);
@@ -419,6 +500,7 @@ export default function AttendanceClient({
     const interval = setInterval(() => {
       if (!document.hidden) {
         fetchMonthAttendances(currentMonthDate);
+        fetchLeaveRequests();
       }
     }, 300000);
 
@@ -808,11 +890,120 @@ export default function AttendanceClient({
     }
   };
 
+  // Plan leave for an upcoming date (creates PENDING LeaveRequest + sends Outlook approval mail)
+  const submitLeavePlan = async (
+    userId: string,
+    dateStr: string,
+    leaveType: 'ABSENT' | 'HALF_DAY',
+    reason: string
+  ) => {
+    setIsSubmitting(true);
+    setLeaveFeedback(null);
+    try {
+      const res = await fetch('/api/leave-requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId,
+          date: dateStr,
+          leaveType,
+          reason: reason.trim() || undefined
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to submit leave plan');
+      }
+
+      if (data.leaveRequest) {
+        setLeaveRequests((prev) => {
+          const filtered = prev.filter((item) => item.id !== data.leaveRequest.id);
+          return [data.leaveRequest, ...filtered];
+        });
+      }
+
+      const formattedDay = (() => {
+        try {
+          return format(parseISO(dateStr), 'dd MMM yyyy');
+        } catch {
+          return dateStr;
+        }
+      })();
+
+      if (data.emailSent) {
+        setLeaveFeedback({
+          type: 'success',
+          message: `Leave plan saved for ${formattedDay} and Outlook approval email sent from ${currentUser.email || 'your account'}!`
+        });
+      } else if (!data.emailConfigured) {
+        setLeaveFeedback({
+          type: 'info',
+          message: `Leave plan saved for ${formattedDay} (Pending Approval). In-portal notification sent; configure Microsoft Graph keys in .env to enable Outlook email sending.`
+        });
+      } else {
+        setLeaveFeedback({
+          type: 'info',
+          message: `Leave plan saved for ${formattedDay} (Pending Approval). Outlook email could not be delivered (${data.emailError || 'mail error'}), so your manager was notified in the portal.`
+        });
+      }
+
+      setDialogOpen(false);
+    } catch (err: unknown) {
+      console.error(err);
+      alert(err instanceof Error ? err.message : 'Failed to submit leave plan');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // In-portal Approve / Reject handler for Managers & Admins
+  const handleLeaveDecision = async (leaveId: string, decision: 'APPROVED' | 'REJECTED') => {
+    setDecidingLeaveId(leaveId);
+    setLeaveFeedback(null);
+    try {
+      const res = await fetch('/api/leave-requests/respond', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: leaveId, decision })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to update leave decision');
+      }
+
+      if (data.leaveRequest) {
+        setLeaveRequests((prev) =>
+          prev.map((item) => (item.id === data.leaveRequest.id ? data.leaveRequest : item))
+        );
+      }
+      if (data.attendance) {
+        setAttendances((prev) => ({
+          ...prev,
+          [`${data.attendance.userId}_${data.attendance.date}`]: data.attendance
+        }));
+      }
+
+      setLeaveFeedback({
+        type: 'success',
+        message: `Leave request ${decision === 'APPROVED' ? 'approved' : 'rejected'} successfully.`
+      });
+    } catch (err: unknown) {
+      console.error(err);
+      alert(err instanceof Error ? err.message : 'Failed to process leave request');
+    } finally {
+      setDecidingLeaveId(null);
+    }
+  };
+
   // Open date details modal from calendar
   const handleOpenDateModal = (dateStr: string) => {
     setActiveDateStr(dateStr);
     const existing = getRecord(selectedUserId, dateStr);
-    if (existing) {
+    const existingLeave = dateStr > todayStr ? getLeaveRequest(selectedUserId, dateStr) : undefined;
+    if (existingLeave) {
+      setActiveStatus(existingLeave.leaveType === 'HALF_DAY' ? 'HALF_DAY' : 'ABSENT');
+      setActiveNote(existingLeave.reason || '');
+    } else if (existing) {
       setActiveStatus(existing.status);
       setActiveNote(existing.note || '');
     } else {
@@ -1360,6 +1551,175 @@ export default function AttendanceClient({
           )}
         </div>
       </div>
+
+      {/* ===================== LEAVE STATUS & OUTLOOK APPROVAL BANNER ===================== */}
+      {(leaveFeedback || pendingTeamLeaves.length > 0 || myPlannedLeaves.length > 0) && (
+        <div className="space-y-2.5">
+          {leaveFeedback && (
+            <div className={cn(
+              "rounded-xl px-4 py-2.5 text-xs font-semibold flex items-center justify-between gap-3 border shadow-2xs",
+              leaveFeedback.type === 'success' && "bg-emerald-50 border-emerald-200 text-emerald-900",
+              leaveFeedback.type === 'info' && "bg-blue-50 border-blue-200 text-blue-900",
+              leaveFeedback.type === 'error' && "bg-rose-50 border-rose-200 text-rose-900"
+            )}>
+              <div className="flex items-center gap-2">
+                <Mail className="h-4 w-4 shrink-0" />
+                <span>{leaveFeedback.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLeaveFeedback(null)}
+                className="text-xs font-bold opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {pendingTeamLeaves.length > 0 && (
+            <div className={cn(
+              "rounded-2xl p-3.5 shadow-xs space-y-2.5 transition-all",
+              isSimple
+                ? "bg-amber-50/70 border border-amber-200"
+                : "bg-white/40 backdrop-blur-xl border border-amber-300/60"
+            )}>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-amber-500 text-white text-xs font-black">
+                    {pendingTeamLeaves.length}
+                  </span>
+                  <div>
+                    <h3 className="text-xs font-black text-gray-900 uppercase tracking-wider">
+                      Pending Leave Approvals
+                    </h3>
+                    <p className="text-[11px] text-gray-600">
+                      Approve or reject directly here or via your Outlook notification email.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {pendingTeamLeaves.map((lr) => {
+                  const formattedDate = (() => {
+                    try {
+                      return format(parseISO(lr.date), 'dd MMM yyyy (EEE)');
+                    } catch {
+                      return lr.date;
+                    }
+                  })();
+                  const isBusy = decidingLeaveId === lr.id;
+                  return (
+                    <div
+                      key={lr.id}
+                      className="rounded-xl p-2.5 bg-white/85 border border-amber-200/80 flex items-center justify-between gap-2 shadow-2xs"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs font-black text-gray-900 truncate">
+                            {lr.user?.name || 'Team Member'}
+                          </span>
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800">
+                            {lr.leaveType === 'HALF_DAY' ? 'Half Day' : 'Full Day Leave'}
+                          </span>
+                          <span className="text-[10px] font-bold text-gray-600">
+                            {formattedDate}
+                          </span>
+                        </div>
+                        {lr.reason && (
+                          <p className="text-[11px] text-gray-600 truncate" title={lr.reason}>
+                            Reason: {lr.reason}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={isBusy}
+                          onClick={() => handleLeaveDecision(lr.id, 'APPROVED')}
+                          className="h-7 px-2.5 text-[11px] font-black rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                        >
+                          {isBusy ? '...' : 'Approve'}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={isBusy}
+                          onClick={() => handleLeaveDecision(lr.id, 'REJECTED')}
+                          className="h-7 px-2.5 text-[11px] font-black rounded-lg border-rose-300 text-rose-700 hover:bg-rose-50 cursor-pointer"
+                        >
+                          Reject
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {myPlannedLeaves.length > 0 && (
+            <div className={cn(
+              "rounded-2xl p-3 shadow-xs space-y-2 transition-all",
+              isSimple
+                ? "bg-white border border-[#E8E5DF]"
+                : "bg-white/35 backdrop-blur-xl border border-white/50"
+            )}>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[11px] font-black uppercase tracking-wider text-gray-700 flex items-center gap-1.5">
+                  <CalendarCheck className="h-3.5 w-3.5 text-[#CC9630]" />
+                  My Planned Leave Requests
+                </span>
+                <span className="text-[10px] text-gray-500 font-medium">
+                  Live sync with Outlook & Manager Approvals
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {myPlannedLeaves.map((lr) => {
+                  const formattedDate = (() => {
+                    try {
+                      return format(parseISO(lr.date), 'dd MMM yyyy');
+                    } catch {
+                      return lr.date;
+                    }
+                  })();
+                  const isApproved = lr.status === 'APPROVED';
+                  const isRejected = lr.status === 'REJECTED';
+                  return (
+                    <div
+                      key={lr.id}
+                      onClick={() => {
+                        setSelectedUserId(currentUser.id);
+                        handleOpenDateModal(lr.date);
+                      }}
+                      className={cn(
+                        "px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all",
+                        isApproved && "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100",
+                        isRejected && "bg-rose-50 border-rose-200 text-rose-800 hover:bg-rose-100",
+                        !isApproved && !isRejected && "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100"
+                      )}
+                      title={lr.reason || undefined}
+                    >
+                      <span>{isApproved ? '✅' : isRejected ? '❌' : '⏳'}</span>
+                      <span>
+                        {formattedDate} ({lr.leaveType === 'HALF_DAY' ? 'Half Day' : 'Leave'}):{' '}
+                        {isApproved
+                          ? 'Your leave is Approved'
+                          : isRejected
+                            ? 'Your leave is Rejected'
+                            : 'Pending Approval'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* ===================== VIEW 1: TEAM DAILY SHEET (NOW FIRST & DEFAULT) ===================== */}
       {activeTab === 'team_sheet' && isManagerOrAdmin && (
@@ -2415,6 +2775,7 @@ export default function AttendanceClient({
                 const record = (isDayToday && selectedUserId === currentUser.id && myTodayRecord)
                   ? myTodayRecord
                   : rawRecord;
+                const dayLeave = getLeaveRequest(selectedUserId, dayStr);
                 const workInfo = getMemberWorkingTime(record, isDayToday);
 
                 // Sunday / Holiday check: If user checked in, show work. Otherwise show Holiday.
@@ -2495,6 +2856,21 @@ export default function AttendanceClient({
                           {record.status === 'ABSENT' && <XCircle className="h-2 w-2" />}
                           <span>
                             {record.status === 'PRESENT' ? 'P' : record.status === 'HALF_DAY' ? 'HD' : 'AB'}
+                          </span>
+                        </div>
+                      ) : isDayFuture && dayLeave ? (
+                        <div className={cn(
+                          "px-1.5 py-0.2 rounded-full text-[9px] font-black shadow-2xs flex items-center gap-0.5 shrink-0",
+                          dayLeave.status === 'APPROVED' && "bg-emerald-600 text-white",
+                          dayLeave.status === 'REJECTED' && "bg-rose-600 text-white",
+                          dayLeave.status === 'PENDING' && "bg-amber-500 text-white"
+                        )}>
+                          <span>
+                            {dayLeave.status === 'APPROVED'
+                              ? 'APPROVED'
+                              : dayLeave.status === 'REJECTED'
+                                ? 'REJECTED'
+                                : 'PENDING'}
                           </span>
                         </div>
                       ) : isDayToday ? (
@@ -2592,9 +2968,22 @@ export default function AttendanceClient({
                         </span>
                         <span className="text-[8px] text-blue-600 font-semibold">{isDayToday ? 'Tap to Mark' : 'Optional'}</span>
                       </div>
+                    ) : isDayFuture && dayLeave ? (
+                      <div className={cn(
+                        "my-1 py-1 px-1 text-center rounded-lg border text-[10px] font-bold leading-tight",
+                        dayLeave.status === 'APPROVED' && "bg-emerald-50 text-emerald-800 border-emerald-200",
+                        dayLeave.status === 'REJECTED' && "bg-rose-50 text-rose-700 border-rose-200",
+                        dayLeave.status === 'PENDING' && "bg-amber-50 text-amber-800 border-amber-200"
+                      )}>
+                        {dayLeave.status === 'APPROVED'
+                          ? (dayLeave.leaveType === 'HALF_DAY' ? '✅ Half Day Approved' : '✅ Leave Approved')
+                          : dayLeave.status === 'REJECTED'
+                            ? '❌ Leave Rejected'
+                            : (dayLeave.leaveType === 'HALF_DAY' ? '⏳ Half Day Pending' : '⏳ Leave Pending')}
+                      </div>
                     ) : record && record.status === 'ABSENT' ? (
                       <div className="my-1 py-1 px-1 text-center rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
-                        Absent / Leave
+                        {dayLeave?.status === 'APPROVED' ? '✅ Leave Approved' : 'Absent / Leave'}
                       </div>
                     ) : (
                       <div className={cn(
@@ -2608,8 +2997,10 @@ export default function AttendanceClient({
 
                     {/* Bottom: Note snippet if any */}
                     <div className="text-[9px] text-gray-400 truncate h-3 flex items-center gap-1">
-                      {record?.note ? (
-                        <span className="truncate" title={record.note}>💬 {record.note}</span>
+                      {record?.note || dayLeave?.reason ? (
+                        <span className="truncate" title={record?.note || dayLeave?.reason || undefined}>
+                          💬 {record?.note || dayLeave?.reason}
+                        </span>
                       ) : null}
                     </div>
                   </div>
@@ -2788,14 +3179,40 @@ export default function AttendanceClient({
           ) : (
             /* TODAY OR FUTURE DATE: EDITABLE */
             <div className="space-y-4 py-2">
-              {activeDateStr > todayStr && (
-                <div className="p-3 rounded-2xl bg-blue-50 border border-blue-200 text-xs text-blue-800 flex items-start gap-2">
-                  <AlertCircle className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
-                  <span>
-                    Advance Attendance: You can apply for <strong>Absent (Full Day Leave)</strong> or <strong>Half Day</strong> for upcoming dates.
-                  </span>
-                </div>
-              )}
+              {activeDateStr > todayStr && (() => {
+                const activeLeave = getLeaveRequest(selectedUserId, activeDateStr);
+                return (
+                  <div className="space-y-2">
+                    <div className="p-3 rounded-2xl bg-blue-50 border border-blue-200 text-xs text-blue-800 flex items-start gap-2">
+                      <AlertCircle className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
+                      <span>
+                        Advance Leave Plan: Apply for <strong>Full Day Leave (Absent)</strong> or <strong>Half Day</strong>. An Outlook approval email with <strong>Approve / Reject</strong> buttons will be sent from your email (<strong>To:</strong> hr@mangotreetechnology.com | <strong>CC:</strong> gautam@mangotreetechnology.com &amp; Reporting Manager).
+                      </span>
+                    </div>
+                    {activeLeave && (
+                      <div className={cn(
+                        "p-3 rounded-2xl border text-xs font-bold flex items-center justify-between gap-2",
+                        activeLeave.status === 'APPROVED' && "bg-emerald-50 border-emerald-200 text-emerald-800",
+                        activeLeave.status === 'REJECTED' && "bg-rose-50 border-rose-200 text-rose-800",
+                        activeLeave.status === 'PENDING' && "bg-amber-50 border-amber-200 text-amber-800"
+                      )}>
+                        <span>
+                          {activeLeave.status === 'APPROVED'
+                            ? '✅ Your leave is Approved'
+                            : activeLeave.status === 'REJECTED'
+                              ? '❌ Your leave is Rejected'
+                              : '⏳ Pending Manager / Admin Approval'}
+                        </span>
+                        {activeLeave.decisionNote && (
+                          <span className="text-[11px] font-normal opacity-80 truncate">
+                            {activeLeave.decisionNote}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="text-xs font-bold text-gray-600 uppercase tracking-wider block mb-2">
@@ -2875,11 +3292,22 @@ export default function AttendanceClient({
                 </Button>
                 <Button 
                   type="button" 
-                  onClick={() => markAttendance(selectedUserId, activeDateStr, activeStatus, activeNote)}
+                  onClick={() => {
+                    if (activeDateStr > todayStr) {
+                      submitLeavePlan(
+                        selectedUserId,
+                        activeDateStr,
+                        activeStatus === 'HALF_DAY' ? 'HALF_DAY' : 'ABSENT',
+                        activeNote
+                      );
+                    } else {
+                      markAttendance(selectedUserId, activeDateStr, activeStatus, activeNote);
+                    }
+                  }}
                   disabled={isSubmitting}
                   className="w-1/2 h-11 font-black rounded-xl bg-[#CC9630] hover:bg-[#B3832A] text-white shadow-md"
                 >
-                  {isSubmitting ? 'Saving...' : activeDateStr > todayStr ? 'Save Leave Plan' : 'Save Attendance'}
+                  {isSubmitting ? 'Saving...' : activeDateStr > todayStr ? 'Send Leave Plan' : 'Save Attendance'}
                 </Button>
               </DialogFooter>
             </div>

@@ -41,11 +41,38 @@ export default async function AttendancePage() {
   let initialAttendances: AttendanceRecord[] = [];
   let activeDepartments: { id: string; name: string; parentId?: string | null }[] = [];
   let initialHolidays: { id: string; date: string; name: string; type: string; description: string | null }[] = [];
+  let initialLeaveRequests: {
+    id: string;
+    userId: string;
+    approverId?: string | null;
+    approverEmail?: string | null;
+    date: string;
+    leaveType: string;
+    reason?: string | null;
+    status: string;
+    decisionNote?: string | null;
+    decidedAt?: string | null;
+    emailSent?: boolean;
+    emailError?: string | null;
+    createdAt?: string | null;
+    updatedAt?: string | null;
+    user?: {
+      id: string;
+      name: string;
+      email?: string | null;
+      department?: { name: string } | null;
+    } | null;
+    approver?: {
+      id: string;
+      name: string;
+      email?: string | null;
+    } | null;
+  }[] = [];
 
   try {
     await syncPendingCheckInMailForToday().catch(() => {});
 
-    const [allActiveUsers, attendances, depts, holidays] = await Promise.all([
+    const [allActiveUsers, attendances, depts, holidays, rawLeaveRequests] = await Promise.all([
       getActiveUsers(),
       prisma.attendance.findMany({
         where: {
@@ -65,7 +92,24 @@ export default async function AttendancePage() {
             select: { id: true, date: true, name: true, type: true, description: true },
             orderBy: { date: 'asc' }
           })
-        : Promise.resolve([])
+        : Promise.resolve([]),
+      prisma.leaveRequest.findMany({
+        include: {
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              department: { select: { name: true } }
+            }
+          },
+          approver: {
+            select: { id: true, name: true, email: true }
+          }
+        },
+        orderBy: [{ createdAt: 'desc' }],
+        take: 200
+      })
     ]);
 
     initialHolidays = holidays;
@@ -109,13 +153,25 @@ export default async function AttendancePage() {
       ];
     }
 
+    const accessibleUserIds = new Set(accessibleUsers.map(u => u.id));
     const filteredRaw = !hasGlobalAccess
-      ? attendances.filter(a => new Set(accessibleUsers.map(u => u.id)).has(a.userId))
+      ? attendances.filter(a => accessibleUserIds.has(a.userId))
       : attendances;
 
     initialAttendances = filteredRaw.map(a => ({
       ...a,
       status: (['PRESENT', 'HALF_DAY', 'ABSENT'].includes(a.status) ? a.status : 'PRESENT') as 'PRESENT' | 'HALF_DAY' | 'ABSENT'
+    }));
+
+    const scopedLeaveRequests = !hasGlobalAccess
+      ? rawLeaveRequests.filter((lr) => accessibleUserIds.has(lr.userId) || lr.approverId === currentUser.id)
+      : rawLeaveRequests;
+
+    initialLeaveRequests = scopedLeaveRequests.map((lr) => ({
+      ...lr,
+      decidedAt: lr.decidedAt ? lr.decidedAt.toISOString() : null,
+      createdAt: lr.createdAt.toISOString(),
+      updatedAt: lr.updatedAt.toISOString()
     }));
   } catch (e) {
     console.error('Error querying attendances:', e);
@@ -137,6 +193,7 @@ export default async function AttendancePage() {
       teamMembers={accessibleUsers}
       initialAttendances={initialAttendances}
       initialHolidays={initialHolidays}
+      initialLeaveRequests={initialLeaveRequests}
       initialMonth={currentMonthStr}
     />
   );

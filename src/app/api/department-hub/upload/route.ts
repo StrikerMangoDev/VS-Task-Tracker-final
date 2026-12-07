@@ -12,7 +12,7 @@ export async function POST(request: Request) {
 
   if (!isHubAdminRole(session.role)) {
     return NextResponse.json(
-      { error: 'Forbidden: Only Admin can upload Department Hub documents' },
+      { error: 'Forbidden: Only Admin can upload Knowledge Hub documents' },
       { status: 403 }
     );
   }

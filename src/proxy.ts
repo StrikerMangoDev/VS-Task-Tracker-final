@@ -33,6 +33,9 @@ export function proxy(request: NextRequest) {
   if (request.method === 'GET' && request.nextUrl.pathname === '/api/cron/keep-alive') {
     return NextResponse.next();
   }
+  if (request.method === 'GET' && request.nextUrl.pathname === '/api/leave-requests/respond') {
+    return NextResponse.next();
+  }
 
   const token = request.cookies.get('auth_token')?.value;
   const isAuthPage = request.nextUrl.pathname.startsWith('/login');

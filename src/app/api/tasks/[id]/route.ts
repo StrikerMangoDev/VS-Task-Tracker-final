@@ -46,51 +46,67 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       return NextResponse.json({ error: 'No valid fields provided' }, { status: 400 });
     }
 
-    const oldTask = await withDbRetry(() => prisma.task.findUnique({ where: { id } }));
+    const [oldTask, currentUser] = await Promise.all([
+      withDbRetry(() =>
+        prisma.task.findUnique({
+          where: { id },
+          include: { department: { select: { id: true, parentId: true } } }
+        })
+      ),
+      withDbRetry(() =>
+        prisma.user.findUnique({
+          where: { id: session.userId },
+          select: {
+            id: true,
+            name: true,
+            departmentId: true,
+            department: { select: { id: true, parentId: true } },
+            role: { select: { name: true } }
+          }
+        })
+      )
+    ]);
     if (!oldTask) {
       return NextResponse.json({ error: 'Task not found' }, { status: 404 });
     }
 
-    // SECURITY: Only managers and admins can edit task definitions (title, description, assignedToId, dueDate)
-    const isAdmin = session.role === 'ADMIN' || session.role === 'SUPER_ADMIN';
-    const isManager = ['DEPARTMENT_MANAGER', 'ADMIN', 'CEO', 'SUPER_ADMIN'].includes(session.role);
+    // SECURITY: Admin can edit/extend any task; Department Manager can edit/extend tasks in their own department
+    const roleUpper = (currentUser?.role?.name || session.role || '').toUpperCase();
+    const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO'].includes(roleUpper);
+    const isDeptManager = ['DEPARTMENT_MANAGER', 'MANAGER'].includes(roleUpper);
+    const isManager = isAdmin || isDeptManager;
     const isEditingDefinition = updateData.title !== undefined || updateData.description !== undefined || updateData.dueDate !== undefined || updateData.startDate !== undefined || updateData.assignedToId !== undefined;
 
     if (isEditingDefinition && !isManager) {
-      return NextResponse.json({ error: 'Forbidden: Only managers can edit task details' }, { status: 403 });
+      return NextResponse.json(
+        { error: 'You do not have access to edit this task. Only Admin or Department Manager can edit tasks.' },
+        { status: 403 }
+      );
+    }
+
+    const userRootDeptId = currentUser?.department?.parentId || currentUser?.departmentId || null;
+    const taskRootDeptId = oldTask.department?.parentId || oldTask.departmentId || null;
+    const isInSameDepartment = Boolean(
+      currentUser?.departmentId && (
+        oldTask.departmentId === currentUser.departmentId ||
+        (userRootDeptId && oldTask.departmentId === userRootDeptId) ||
+        (taskRootDeptId && taskRootDeptId === currentUser.departmentId) ||
+        (userRootDeptId && taskRootDeptId && userRootDeptId === taskRootDeptId)
+      )
+    );
+
+    if (isEditingDefinition && isDeptManager && !isAdmin && !isInSameDepartment) {
+      return NextResponse.json(
+        { error: 'You do not have access to edit this task. Department Managers can only update or extend tasks in their own department.' },
+        { status: 403 }
+      );
     }
 
     const isAssignee = oldTask.assignedToId === session.userId;
     const isCreator = oldTask.createdById === session.userId;
 
-    if (!isAssignee && !isCreator && !isManager) {
-      return NextResponse.json({ error: 'Forbidden: You do not have permission to update this task' }, { status: 403 });
-    }
-
-    const todayIst = getIstDateString();
-    const yesterdayIst = shiftDateString(todayIst, -1);
-    const oldStoppedMatch = (oldTask.description || '').match(/STOPPED_FROM:(\d{4}-\d{2}-\d{2})/);
-    const oldDueIst = oldTask.dueDate ? getIstDateString(new Date(oldTask.dueDate)) : null;
-    const oldStartIst = oldTask.startDate
-      ? getIstDateString(new Date(oldTask.startDate))
-      : getIstDateString(new Date(oldTask.createdAt));
-    const isOldRecurring = oldTask.frequency === 'DAILY' || oldTask.frequency === 'WEEKLY' || oldTask.frequency === 'MONTHLY';
-    const isStoppedOrPastEnded = Boolean(
-      (oldStoppedMatch && oldStoppedMatch[1] <= todayIst) ||
-      (oldDueIst && oldDueIst < todayIst)
-    );
-
-    if (isEditingDefinition) {
-      if (isStoppedOrPastEnded && !isAdmin) {
-        return NextResponse.json({
-          error: 'Forbidden: Only Admin can modify past or stopped task records.'
-        }, { status: 403 });
-      }
-      if (editScope === 'include_past' && !isAdmin) {
-        return NextResponse.json({
-          error: 'Forbidden: Only Admin can apply edits to past task records.'
-        }, { status: 403 });
-      }
+    if (!isAssignee && !isCreator && !isAdmin && !(isDeptManager && isInSameDepartment)) {
+      return NextResponse.json({ error: 'You do not have access to update this task.' }, { status: 403 });
     }
 
     if (updateData.startDate) {
@@ -107,6 +123,39 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         return NextResponse.json({ error: 'Invalid due date format' }, { status: 400 });
       }
       updateData.dueDate = parsedDue;
+    }
+
+    const todayIst = getIstDateString();
+    const yesterdayIst = shiftDateString(todayIst, -1);
+    const oldStoppedMatch = (oldTask.description || '').match(/STOPPED_FROM:(\d{4}-\d{2}-\d{2})/);
+    const oldDueIst = oldTask.dueDate ? getIstDateString(new Date(oldTask.dueDate)) : null;
+    const oldStartIst = oldTask.startDate
+      ? getIstDateString(new Date(oldTask.startDate))
+      : getIstDateString(new Date(oldTask.createdAt));
+    const isOldRecurring = oldTask.frequency === 'DAILY' || oldTask.frequency === 'WEEKLY' || oldTask.frequency === 'MONTHLY';
+    const isStoppedRecord = Boolean(oldStoppedMatch && oldStoppedMatch[1] <= todayIst);
+    const isPastDueEnded = Boolean(!isStoppedRecord && oldDueIst && oldDueIst < todayIst);
+    const isStoppedOrPastEnded = isStoppedRecord || isPastDueEnded;
+    const isExtendingDueToActiveDate = Boolean(
+      updateData.dueDate instanceof Date && getIstDateString(updateData.dueDate) >= todayIst
+    );
+
+    if (isEditingDefinition) {
+      if (isStoppedRecord && !isAdmin) {
+        return NextResponse.json({
+          error: 'You do not have access to edit stopped task records. Only Admin can modify stopped tasks.'
+        }, { status: 403 });
+      }
+      if (editScope === 'include_past' && !isAdmin) {
+        return NextResponse.json({
+          error: 'You do not have access to modify past task records. Only Admin can edit past history.'
+        }, { status: 403 });
+      }
+      if (isPastDueEnded && !isAdmin && !isExtendingDueToActiveDate) {
+        return NextResponse.json({
+          error: 'Please select today or a future due date to extend this overdue task.'
+        }, { status: 403 });
+      }
     }
 
     if (updateData.assignedToId === '') {
@@ -157,12 +206,6 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       }
     }
 
-    const currentUser = await withDbRetry(() =>
-      prisma.user.findUnique({
-        where: { id: session.userId },
-        select: { id: true, name: true, role: { select: { name: true } } }
-      })
-    );
     const userContext = {
       id: session.userId,
       name: currentUser?.name || 'User',
@@ -248,7 +291,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         return { newTask: createdNew, frozenOldTask: frozenOld };
       }));
 
-      after(async () => {
+      const runSplitHistory = async () => {
         try {
           await recordTaskHistory({
             taskId: newTask.id,
@@ -263,10 +306,17 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         } catch (err) {
           console.error('Background task history recording error:', err);
         }
-      });
+      };
+      try {
+        after(runSplitHistory);
+      } catch {
+        runSplitHistory().catch(() => {});
+      }
 
-      revalidatePath('/admin/departments');
-      revalidatePath('/departments/my');
+      try {
+        revalidatePath('/admin/departments');
+        revalidatePath('/departments/my');
+      } catch {}
 
       if (newTask.assignedToId && newTask.assignedToId !== oldTask.assignedToId) {
         await notifyUsersOfTaskAssignment({
@@ -358,8 +408,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       task.comments.push(newComment);
     }
 
-    revalidatePath('/admin/departments');
-    revalidatePath('/departments/my');
+    try {
+      revalidatePath('/admin/departments');
+      revalidatePath('/departments/my');
+    } catch {}
 
     if (updateData.assignedToId !== undefined && task.assignedToId && task.assignedToId !== oldTask.assignedToId) {
       await notifyUsersOfTaskAssignment({
@@ -506,8 +558,10 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
       })
     );
 
-    revalidatePath('/admin/departments');
-    revalidatePath('/departments/my');
+    try {
+      revalidatePath('/admin/departments');
+      revalidatePath('/departments/my');
+    } catch {}
 
     return NextResponse.json({ success: true, message: 'Task deleted successfully' });
   } catch (error) {

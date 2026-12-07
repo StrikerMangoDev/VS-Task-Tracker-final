@@ -1,6 +1,7 @@
 'use server';
 
 import { prisma } from '@/lib/db/prisma';
+import { invalidateUsersCache } from '@/lib/db/cache';
 import { revalidatePath } from 'next/cache';
 import bcrypt from 'bcryptjs';
 import { getSession } from '@/lib/auth/jwt';
@@ -139,6 +140,7 @@ export async function deleteUser(userId: string) {
 
 export async function updateUser(userId: string, data: {
   name: string;
+  email?: string;
   phone?: string;
   dateOfBirth?: string | null;
   birthdayAvatarUrl?: string | null;
@@ -182,6 +184,26 @@ export async function updateUser(userId: string, data: {
       managerId: (data.managerId && data.managerId !== 'unassigned' && data.managerId !== 'none') ? data.managerId : null,
     };
 
+    if (data.email !== undefined) {
+      const normalizedEmail = data.email.trim().toLowerCase();
+      if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        return { success: false, error: 'Please enter a valid email address.' };
+      }
+      if (normalizedEmail !== existingUser.email.toLowerCase()) {
+        const duplicate = await prisma.user.findFirst({
+          where: {
+            id: { not: userId },
+            email: { equals: normalizedEmail, mode: 'insensitive' },
+          },
+          select: { id: true },
+        });
+        if (duplicate) {
+          return { success: false, error: 'Another user with this email already exists' };
+        }
+      }
+      updateData.email = normalizedEmail;
+    }
+
     if (data.dateOfBirth !== undefined) {
       updateData.dateOfBirth = data.dateOfBirth?.trim() ? data.dateOfBirth.trim() : null;
     }
@@ -202,7 +224,9 @@ export async function updateUser(userId: string, data: {
       data: updateData
     });
 
+    invalidateUsersCache();
     revalidatePath('/settings');
+    revalidatePath('/attendance');
     return { success: true, user };
   } catch (error: any) {
     return { success: false, error: error.message };

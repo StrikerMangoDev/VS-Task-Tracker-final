@@ -12,10 +12,13 @@ import {
   FileText,
   Film,
   FolderOpen,
+  LayoutGrid,
   Link2,
+  List,
   Loader2,
   Plus,
   Search,
+  Table2,
   Trash2,
   Upload,
   Video,
@@ -124,6 +127,7 @@ export default function DepartmentHubClient({
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [selectedResourceType, setSelectedResourceType] = useState<string>('ALL');
   const [selectedDepartmentId, setSelectedDepartmentId] = useState<string>('ALL');
+  const [viewMode, setViewMode] = useState<'grid' | 'list' | 'table'>('grid');
 
   // Add / Edit Modal State (Admin only)
   const [modalOpen, setModalOpen] = useState(false);
@@ -360,7 +364,7 @@ export default function DepartmentHubClient({
             <span className="h-9 w-9 rounded-xl bg-gradient-to-br from-[#D4AF37] to-[#A47148] text-white flex items-center justify-center shadow-sm">
               <BookOpen className="h-5 w-5" />
             </span>
-            <span>Department Hub</span>
+            <span>Knowledge Hub</span>
           </h1>
           <p className="text-xs sm:text-sm text-[#5C5449] mt-1">
             Sub-department KPI/KRA documents, training guides, scripts, SOPs & training video links.
@@ -458,38 +462,63 @@ export default function DepartmentHubClient({
             </div>
           </div>
 
-          {/* Document Type Filter Pills */}
-          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-            <button
-              type="button"
-              onClick={() => setSelectedCategory('ALL')}
-              className={`px-3 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer ${
-                selectedCategory === 'ALL'
-                  ? 'bg-[#2A2B2E] text-white border-[#2A2B2E]'
-                  : 'bg-white/70 text-gray-700 border-black/10 hover:bg-white'
-              }`}
-            >
-              All Types ({resources.length})
-            </button>
-            {HUB_CATEGORIES.map((cat) => (
+          {/* Document Type Filter Pills & View Switcher */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
-                key={cat.value}
                 type="button"
-                onClick={() => setSelectedCategory(cat.value)}
+                onClick={() => setSelectedCategory('ALL')}
                 className={`px-3 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer ${
-                  selectedCategory === cat.value
-                    ? 'bg-[#A47148] text-white border-[#A47148]'
+                  selectedCategory === 'ALL'
+                    ? 'bg-[#2A2B2E] text-white border-[#2A2B2E]'
                     : 'bg-white/70 text-gray-700 border-black/10 hover:bg-white'
                 }`}
               >
-                {cat.label}
+                All Types ({resources.length})
               </button>
-            ))}
+              {HUB_CATEGORIES.map((cat) => (
+                <button
+                  key={cat.value}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat.value)}
+                  className={`px-3 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer ${
+                    selectedCategory === cat.value
+                      ? 'bg-[#A47148] text-white border-[#A47148]'
+                      : 'bg-white/70 text-gray-700 border-black/10 hover:bg-white'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="inline-flex items-center gap-1 rounded-xl bg-white/60 border border-black/10 p-0.5 shrink-0">
+              {[
+                { id: 'grid' as const, label: 'Grid', Icon: LayoutGrid },
+                { id: 'list' as const, label: 'List', Icon: List },
+                { id: 'table' as const, label: 'Table', Icon: Table2 },
+              ].map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setViewMode(id)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    viewMode === id
+                      ? 'bg-[#2A2B2E] text-white shadow-xs'
+                      : 'text-gray-700 hover:bg-white/70'
+                  }`}
+                  title={`${label} View`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
           </div>
         </CardContent>
       </Card>
 
-      {/* Resources Grid */}
+      {/* Resources Display (Grid / List / Table) */}
       {filteredResources.length === 0 ? (
         <Card className="glass-card-95 rounded-2xl border border-white/40">
           <CardContent className="py-14 flex flex-col items-center justify-center text-center">
@@ -500,200 +529,352 @@ export default function DepartmentHubClient({
             <p className="text-xs text-[#6B6459] max-w-md mt-1">
               {isAdmin
                 ? 'Click "Add Document / Video" to upload KPI/KRA PDFs, Word docs, scripts, or training video links for any department.'
-                : `No Department Hub items have been added for ${currentDepartmentLabel} yet.`}
+                : `No Knowledge Hub items have been added for ${currentDepartmentLabel} yet.`}
             </p>
           </CardContent>
         </Card>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filteredResources.map((item) => {
-            const catLabel = HUB_CATEGORY_LABELS[item.category] || item.category;
-            const catClass =
-              CATEGORY_BADGE_STYLES[item.category] || 'bg-stone-100 text-stone-800 border-stone-300';
-            const fileBadge = getFileTypeLabel(item);
-            const canPreviewPdf =
-              item.resourceType === 'DOCUMENT' && (item.fileExt || '').toLowerCase() === 'pdf';
-
-            return (
-              <Card
-                key={item.id}
-                className="glass-card-95 rounded-2xl border border-white/50 hover:border-[#D4AF37]/60 transition-all shadow-sm flex flex-col justify-between"
-              >
-                <CardContent className="p-4 space-y-3 flex-1 flex flex-col">
-                  {/* Top Badges Row */}
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${catClass}`}
-                      >
-                        {catLabel}
-                      </span>
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-black/5 text-gray-800 border border-black/10">
-                        {fileBadge}
-                      </span>
-                    </div>
-
-                    {isAdmin && (
-                      <div className="flex items-center gap-1 shrink-0">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => openEditModal(item)}
-                          className="h-7 w-7 text-gray-600 hover:text-amber-800 hover:bg-amber-50"
-                          title="Edit"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => handleDelete(item)}
-                          className="h-7 w-7 text-gray-500 hover:text-red-600 hover:bg-red-50"
-                          title="Delete"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Title & Icon */}
-                  <div className="flex items-start gap-3">
-                    <div className="h-10 w-10 rounded-xl bg-amber-50 border border-[#D4AF37]/35 flex items-center justify-center shrink-0 mt-0.5">
-                      {renderResourceIcon(item)}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <h3 className="text-sm font-extrabold text-[#1F2421] leading-snug line-clamp-2">
-                        {item.title}
-                      </h3>
-                      <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-[#8E5C1B]">
-                        <Building2 className="h-3 w-3 shrink-0" />
-                        <span className="truncate">{formatDeptName(item.department)}</span>
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Description */}
-                  {item.description && (
-                    <p className="text-xs text-[#575046] leading-relaxed line-clamp-3">
-                      {item.description}
-                    </p>
+      ) : (() => {
+        const renderPrimaryActions = (item: HubResourceItem, compact = false) => {
+          const canPreviewPdf =
+            item.resourceType === 'DOCUMENT' && (item.fileExt || '').toLowerCase() === 'pdf';
+          return (
+            <div className="flex items-center gap-1.5 shrink-0">
+              {item.resourceType === 'DOCUMENT' && item.fileUrl && (
+                <>
+                  {canPreviewPdf && (
+                    <a
+                      href={getDocumentViewHref(item)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/80 hover:bg-white border border-black/15 text-xs font-bold text-gray-800 transition-colors"
+                    >
+                      <Eye className="h-3.5 w-3.5 text-[#A47148]" />
+                      {!compact && <span>View</span>}
+                    </a>
                   )}
+                  <a
+                    href={item.fileUrl}
+                    download={item.fileName || undefined}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#A47148] hover:bg-[#8B5E3C] text-white text-xs font-bold shadow-2xs transition-colors"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    {!compact && <span>Download</span>}
+                  </a>
+                </>
+              )}
 
-                  {/* File Name / Video Link Details */}
-                  <div className="mt-auto pt-2 border-t border-black/10 space-y-2.5">
-                    {item.resourceType === 'DOCUMENT' ? (
-                      <div className="flex items-center justify-between text-[11px] text-gray-600 gap-2">
-                        <span className="truncate font-semibold">{item.fileName || 'Document'}</span>
-                        {item.fileSize ? (
-                          <span className="shrink-0 font-bold text-gray-500">
-                            {formatFileSize(item.fileSize)}
-                          </span>
-                        ) : null}
+              {item.resourceType === 'VIDEO_LINK' && item.videoUrl && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setVideoPreviewItem(item)}
+                    className="h-7 px-3 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Video className="h-3.5 w-3.5 mr-1" />
+                    Watch
+                  </Button>
+                  <a
+                    href={item.videoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center h-7 w-7 rounded-lg bg-white/80 hover:bg-white border border-black/15 text-gray-700"
+                    title="Open Video in New Tab"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </>
+              )}
+            </div>
+          );
+        };
+
+        const renderAdminButtons = (item: HubResourceItem) =>
+          isAdmin ? (
+            <div className="flex items-center gap-1 shrink-0">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => openEditModal(item)}
+                className="h-7 w-7 text-gray-600 hover:text-amber-800 hover:bg-amber-50"
+                title="Edit"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => handleDelete(item)}
+                className="h-7 w-7 text-gray-500 hover:text-red-600 hover:bg-red-50"
+                title="Delete"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ) : null;
+
+        if (viewMode === 'list') {
+          return (
+            <div className="space-y-2.5">
+              {filteredResources.map((item) => {
+                const catLabel = HUB_CATEGORY_LABELS[item.category] || item.category;
+                const catClass =
+                  CATEGORY_BADGE_STYLES[item.category] || 'bg-stone-100 text-stone-800 border-stone-300';
+                const fileBadge = getFileTypeLabel(item);
+
+                return (
+                  <Card
+                    key={item.id}
+                    className="glass-card-95 rounded-2xl border border-white/50 hover:border-[#D4AF37]/60 transition-all shadow-xs"
+                  >
+                    <CardContent className="p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                      <div className="flex items-start md:items-center gap-3 min-w-0 flex-1">
+                        <div className="h-10 w-10 rounded-xl bg-amber-50 border border-[#D4AF37]/35 flex items-center justify-center shrink-0">
+                          {renderResourceIcon(item)}
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <h3 className="text-sm font-extrabold text-[#1F2421] truncate max-w-full">
+                              {item.title}
+                            </h3>
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${catClass}`}
+                            >
+                              {catLabel}
+                            </span>
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-black/5 text-gray-800 border border-black/10">
+                              {fileBadge}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-gray-600">
+                            <span className="inline-flex items-center gap-1 font-bold text-[#8E5C1B]">
+                              <Building2 className="h-3 w-3 shrink-0" />
+                              {formatDeptName(item.department)}
+                            </span>
+                            <span className="truncate max-w-[260px] font-medium">
+                              {item.resourceType === 'DOCUMENT'
+                                ? `${item.fileName || 'Document'}${item.fileSize ? ` (${formatFileSize(item.fileSize)})` : ''}`
+                                : item.videoUrl}
+                            </span>
+                            <span className="text-gray-500">By {item.createdBy.name}</span>
+                          </div>
+                          {item.description && (
+                            <p className="text-xs text-[#575046] truncate">{item.description}</p>
+                          )}
+                        </div>
                       </div>
-                    ) : (
-                      <div className="flex items-center gap-1.5 text-[11px] text-gray-600">
-                        <Link2 className="h-3.5 w-3.5 text-rose-700 shrink-0" />
-                        <span className="truncate font-medium">{item.videoUrl}</span>
+
+                      <div className="flex items-center justify-end gap-2 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-black/10">
+                        {renderPrimaryActions(item)}
+                        {renderAdminButtons(item)}
                       </div>
-                    )}
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+          );
+        }
 
-                    {/* Action Buttons */}
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] text-gray-500 font-medium truncate">
-                        By {item.createdBy.name}
-                      </span>
+        if (viewMode === 'table') {
+          return (
+            <Card className="glass-card-95 rounded-2xl border border-white/50 overflow-hidden shadow-sm">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-amber-50/80 border-b border-black/10 text-[11px] font-extrabold uppercase tracking-wider text-[#5C4321]">
+                      <th className="py-3 px-4">Resource</th>
+                      <th className="py-3 px-3">Type</th>
+                      <th className="py-3 px-3">Department</th>
+                      <th className="py-3 px-3">Format / Size</th>
+                      <th className="py-3 px-3">Added By</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-black/5">
+                    {filteredResources.map((item) => {
+                      const catLabel = HUB_CATEGORY_LABELS[item.category] || item.category;
+                      const catClass =
+                        CATEGORY_BADGE_STYLES[item.category] || 'bg-stone-100 text-stone-800 border-stone-300';
+                      const fileBadge = getFileTypeLabel(item);
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {item.resourceType === 'DOCUMENT' && item.fileUrl && (
-                          <>
-                            {canPreviewPdf && (
-                              <a
-                                href={getDocumentViewHref(item)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/80 hover:bg-white border border-black/15 text-xs font-bold text-gray-800 transition-colors"
-                              >
-                                <Eye className="h-3.5 w-3.5 text-[#A47148]" />
-                                View
-                              </a>
-                            )}
-                            <a
-                              href={item.fileUrl}
-                              download={item.fileName || undefined}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#A47148] hover:bg-[#8B5E3C] text-white text-xs font-bold shadow-2xs transition-colors"
+                      return (
+                        <tr key={item.id} className="hover:bg-amber-50/40 transition-colors">
+                          <td className="py-3 px-4 max-w-[300px]">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="h-8 w-8 rounded-lg bg-amber-50 border border-[#D4AF37]/30 flex items-center justify-center shrink-0">
+                                {renderResourceIcon(item)}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-extrabold text-[#1F2421] truncate" title={item.title}>
+                                  {item.title}
+                                </p>
+                                <p className="text-[11px] text-gray-500 truncate">
+                                  {item.resourceType === 'DOCUMENT' ? item.fileName : item.videoUrl}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${catClass}`}
                             >
-                              <Download className="h-3.5 w-3.5" />
-                              Download
-                            </a>
-                          </>
-                        )}
+                              {catLabel}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap font-bold text-[#8E5C1B]">
+                            {formatDeptName(item.department)}
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap text-gray-700 font-semibold">
+                            <span>{fileBadge}</span>
+                            {item.fileSize ? (
+                              <span className="text-gray-500 font-normal ml-1">
+                                ({formatFileSize(item.fileSize)})
+                              </span>
+                            ) : null}
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap text-gray-600 font-medium">
+                            {item.createdBy.name}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <div className="flex items-center justify-end gap-1.5">
+                              {renderPrimaryActions(item)}
+                              {renderAdminButtons(item)}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          );
+        }
 
-                        {item.resourceType === 'VIDEO_LINK' && item.videoUrl && (
-                          <>
-                            <Button
-                              type="button"
-                              size="sm"
-                              onClick={() => setVideoPreviewItem(item)}
-                              className="h-7 px-3 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
-                            >
-                              <Video className="h-3.5 w-3.5 mr-1" />
-                              Watch
-                            </Button>
-                            <a
-                              href={item.videoUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center justify-center h-7 w-7 rounded-lg bg-white/80 hover:bg-white border border-black/15 text-gray-700"
-                              title="Open Video in New Tab"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                            </a>
-                          </>
-                        )}
+        return (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {filteredResources.map((item) => {
+              const catLabel = HUB_CATEGORY_LABELS[item.category] || item.category;
+              const catClass =
+                CATEGORY_BADGE_STYLES[item.category] || 'bg-stone-100 text-stone-800 border-stone-300';
+              const fileBadge = getFileTypeLabel(item);
+
+              return (
+                <Card
+                  key={item.id}
+                  className="glass-card-95 rounded-2xl border border-white/50 hover:border-[#D4AF37]/60 transition-all shadow-sm flex flex-col justify-between"
+                >
+                  <CardContent className="p-4 space-y-3 flex-1 flex flex-col">
+                    {/* Top Badges Row */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${catClass}`}
+                        >
+                          {catLabel}
+                        </span>
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-black/5 text-gray-800 border border-black/10">
+                          {fileBadge}
+                        </span>
+                      </div>
+
+                      {renderAdminButtons(item)}
+                    </div>
+
+                    {/* Title & Icon */}
+                    <div className="flex items-start gap-3">
+                      <div className="h-10 w-10 rounded-xl bg-amber-50 border border-[#D4AF37]/35 flex items-center justify-center shrink-0 mt-0.5">
+                        {renderResourceIcon(item)}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-sm font-extrabold text-[#1F2421] leading-snug line-clamp-2">
+                          {item.title}
+                        </h3>
+                        <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-[#8E5C1B]">
+                          <Building2 className="h-3 w-3 shrink-0" />
+                          <span className="truncate">{formatDeptName(item.department)}</span>
+                        </p>
                       </div>
                     </div>
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-      )}
+
+                    {/* Description */}
+                    {item.description && (
+                      <p className="text-xs text-[#575046] leading-relaxed line-clamp-3">
+                        {item.description}
+                      </p>
+                    )}
+
+                    {/* File Name / Video Link Details */}
+                    <div className="mt-auto pt-2 border-t border-black/10 space-y-2.5">
+                      {item.resourceType === 'DOCUMENT' ? (
+                        <div className="flex items-center justify-between text-[11px] text-gray-600 gap-2">
+                          <span className="truncate font-semibold">{item.fileName || 'Document'}</span>
+                          {item.fileSize ? (
+                            <span className="shrink-0 font-bold text-gray-500">
+                              {formatFileSize(item.fileSize)}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 text-[11px] text-gray-600">
+                          <Link2 className="h-3.5 w-3.5 text-rose-700 shrink-0" />
+                          <span className="truncate font-medium">{item.videoUrl}</span>
+                        </div>
+                      )}
+
+                      {/* Action Buttons */}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] text-gray-500 font-medium truncate">
+                          By {item.createdBy.name}
+                        </span>
+                        {renderPrimaryActions(item)}
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {/* Admin Add / Edit Resource Modal */}
       {isAdmin && (
         <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-          <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto bg-[#FFFDF8]/95 backdrop-blur-xl border border-[#D4AF37]/40">
-            <DialogHeader>
+          <DialogContent
+            className="!flex !flex-col gap-3.5 p-6 !overflow-hidden rounded-2xl bg-[#FFFDF8]/95 backdrop-blur-xl border border-[#D4AF37]/40 shadow-2xl"
+            style={{ width: 'min(820px, 94vw)', maxWidth: 'min(820px, 94vw)' }}
+          >
+            <DialogHeader className="shrink-0 pr-8">
               <DialogTitle className="flex items-center gap-2 text-lg font-extrabold text-[#1F2421]">
-                <BookOpen className="h-5 w-5 text-[#C88A20]" />
-                <span>{editingItem ? 'Edit Department Hub Resource' : 'Add to Department Hub'}</span>
+                <BookOpen className="h-5 w-5 text-[#C88A20] shrink-0" />
+                <span>{editingItem ? 'Edit Knowledge Hub Resource' : 'Add to Knowledge Hub'}</span>
               </DialogTitle>
             </DialogHeader>
 
-            <div className="space-y-4 py-2">
+            <div className="space-y-3.5 w-full min-w-0">
               {/* Resource Type Switcher (only when creating) */}
               {!editingItem && (
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-gray-800">Upload Mode *</label>
-                  <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1.5 w-full min-w-0">
+                  <label className="text-xs font-bold text-gray-800 block">Upload Mode *</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full min-w-0">
                     <button
                       type="button"
                       onClick={() => {
                         setFormType('DOCUMENT');
                         setFormError(null);
                       }}
-                      className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                      className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer w-full min-w-0 ${
                         formType === 'DOCUMENT'
                           ? 'bg-[#A47148] text-white border-[#A47148] shadow-sm'
                           : 'bg-white text-gray-700 border-black/15 hover:bg-amber-50'
                       }`}
                     >
-                      <Upload className="h-4 w-4" />
-                      Upload Document (PDF / Word / File)
+                      <Upload className="h-4 w-4 shrink-0" />
+                      <span className="truncate">Upload Document (PDF / Word / File)</span>
                     </button>
                     <button
                       type="button"
@@ -704,30 +885,30 @@ export default function DepartmentHubClient({
                         }
                         setFormError(null);
                       }}
-                      className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                      className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer w-full min-w-0 ${
                         formType === 'VIDEO_LINK'
                           ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
                           : 'bg-white text-gray-700 border-black/15 hover:bg-rose-50'
                       }`}
                     >
-                      <Video className="h-4 w-4" />
-                      Add Training / Script Video Link
+                      <Video className="h-4 w-4 shrink-0" />
+                      <span className="truncate">Add Training / Script Video Link</span>
                     </button>
                   </div>
                 </div>
               )}
 
               {/* Target Department & Document Type */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-gray-800">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full min-w-0">
+                <div className="space-y-1 w-full min-w-0">
+                  <label className="text-xs font-bold text-gray-800 block">
                     For Department / Sub-Department *
                   </label>
                   <Select
                     value={formDepartmentId}
                     onValueChange={(val) => setFormDepartmentId(val || '')}
                   >
-                    <SelectTrigger className="h-9 bg-white border border-black/20 text-xs font-semibold">
+                    <SelectTrigger className="w-full h-9 bg-white border border-black/20 text-xs font-semibold">
                       <SelectValue placeholder="Select Department *">
                         {departmentOptions.find((d) => d.id === formDepartmentId)?.label ||
                           'Select Department *'}
@@ -750,13 +931,13 @@ export default function DepartmentHubClient({
                   </p>
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-gray-800">Document Type *</label>
+                <div className="space-y-1 w-full min-w-0">
+                  <label className="text-xs font-bold text-gray-800 block">Document Type *</label>
                   <Select
                     value={formCategory}
                     onValueChange={(val) => setFormCategory(val as HubCategory)}
                   >
-                    <SelectTrigger className="h-9 bg-white border border-black/20 text-xs font-semibold">
+                    <SelectTrigger className="w-full h-9 bg-white border border-black/20 text-xs font-semibold">
                       <SelectValue placeholder="Select Document Type *">
                         {HUB_CATEGORY_LABELS[formCategory] || 'Select Document Type'}
                       </SelectValue>
@@ -773,21 +954,21 @@ export default function DepartmentHubClient({
               </div>
 
               {/* Title */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-gray-800">Title *</label>
+              <div className="space-y-1 w-full min-w-0">
+                <label className="text-xs font-bold text-gray-800 block">Title *</label>
                 <Input
                   value={formTitle}
                   onChange={(e) => setFormTitle(e.target.value)}
                   placeholder="e.g. Monthly KRA & KPI Sheet / Reel Script Template"
-                  className="h-9 bg-white border border-black/20 text-sm font-medium"
+                  className="w-full h-9 bg-white border border-black/20 text-sm font-medium"
                 />
               </div>
 
               {/* File Picker OR Video URL Input */}
               {formType === 'DOCUMENT' ? (
                 !editingItem ? (
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-gray-800">
+                  <div className="space-y-1 w-full min-w-0">
+                    <label className="text-xs font-bold text-gray-800 block">
                       Upload File (PDF, Word, Excel, PPT, TXT, CSV, ZIP, Images) *
                     </label>
                     <input
@@ -797,20 +978,20 @@ export default function DepartmentHubClient({
                       className="hidden"
                       onChange={handleFileChange}
                     />
-                    <div className="rounded-xl border-2 border-dashed border-[#D4AF37]/50 bg-amber-50/40 p-4 flex flex-col items-center justify-center text-center gap-2">
+                    <div className="w-full min-w-0 overflow-hidden rounded-xl border-2 border-dashed border-[#D4AF37]/50 bg-amber-50/40 p-3 flex flex-col items-center justify-center text-center gap-1.5">
                       {uploadingFile ? (
                         <div className="flex items-center gap-2 text-xs font-bold text-[#9A631A]">
-                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <Loader2 className="h-4 w-4 animate-spin shrink-0" />
                           <span>Uploading file...</span>
                         </div>
                       ) : uploadedFile ? (
-                        <div className="flex items-center justify-between w-full bg-white rounded-lg px-3 py-2 border border-amber-200">
-                          <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex items-center justify-between gap-3 w-full min-w-0 bg-white rounded-lg px-3 py-2 border border-amber-200 overflow-hidden">
+                          <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                             <FileText className="h-4 w-4 text-[#A47148] shrink-0" />
-                            <span className="text-xs font-bold text-gray-800 truncate">
+                            <span className="text-xs font-bold text-gray-800 truncate min-w-0 flex-1 text-left" title={uploadedFile.fileName}>
                               {uploadedFile.fileName}
                             </span>
-                            <span className="text-[10px] text-gray-500 shrink-0">
+                            <span className="text-[10px] text-gray-500 shrink-0 whitespace-nowrap">
                               ({formatFileSize(uploadedFile.fileSize)})
                             </span>
                           </div>
@@ -819,7 +1000,7 @@ export default function DepartmentHubClient({
                             size="sm"
                             variant="outline"
                             onClick={() => fileInputRef.current?.click()}
-                            className="h-7 text-xs shrink-0"
+                            className="h-7 text-xs shrink-0 cursor-pointer"
                           >
                             Replace
                           </Button>
@@ -843,33 +1024,33 @@ export default function DepartmentHubClient({
                     </div>
                   </div>
                 ) : (
-                  <div className="rounded-lg bg-amber-50/70 border border-amber-200 px-3 py-2 text-xs text-gray-700 flex items-center gap-2">
+                  <div className="w-full min-w-0 overflow-hidden rounded-lg bg-amber-50/70 border border-amber-200 px-3 py-2 text-xs text-gray-700 flex items-center gap-2">
                     <FileText className="h-4 w-4 text-[#A47148] shrink-0" />
-                    <span className="truncate font-semibold">{editingItem.fileName}</span>
+                    <span className="truncate font-semibold min-w-0 flex-1">{editingItem.fileName}</span>
                   </div>
                 )
               ) : (
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-gray-800">Video Link URL *</label>
+                <div className="space-y-1 w-full min-w-0">
+                  <label className="text-xs font-bold text-gray-800 block">Video Link URL *</label>
                   <Input
                     type="url"
                     value={formVideoUrl}
                     onChange={(e) => setFormVideoUrl(e.target.value)}
                     placeholder="https://www.youtube.com/watch?v=... or Loom / Drive link"
-                    className="h-9 bg-white border border-black/20 text-sm"
+                    className="w-full h-9 bg-white border border-black/20 text-sm"
                   />
                 </div>
               )}
 
               {/* Description */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-gray-800">Notes / Description (Optional)</label>
+              <div className="space-y-1 w-full min-w-0">
+                <label className="text-xs font-bold text-gray-800 block">Notes / Description (Optional)</label>
                 <Textarea
                   value={formDescription}
                   onChange={(e) => setFormDescription(e.target.value)}
                   rows={2}
                   placeholder="Short instructions, KPI notes, or script context..."
-                  className="bg-white border border-black/20 text-sm resize-none"
+                  className="w-full min-h-[58px] bg-white border border-black/20 text-sm resize-none"
                 />
               </div>
 
@@ -880,7 +1061,7 @@ export default function DepartmentHubClient({
               )}
             </div>
 
-            <DialogFooter>
+            <DialogFooter className="shrink-0 pt-1">
               <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
                 Cancel
               </Button>
@@ -899,7 +1080,10 @@ export default function DepartmentHubClient({
 
       {/* Video Player Modal */}
       <Dialog open={Boolean(videoPreviewItem)} onOpenChange={(open) => !open && setVideoPreviewItem(null)}>
-        <DialogContent className="max-w-3xl bg-[#1A1612] border border-[#D4AF37]/50 text-white p-0 overflow-hidden">
+        <DialogContent
+          className="!flex !flex-col bg-[#1A1612] border border-[#D4AF37]/50 text-white p-0 !overflow-hidden"
+          style={{ width: 'min(860px, 94vw)', maxWidth: 'min(860px, 94vw)' }}
+        >
           <div className="flex items-center justify-between px-4 py-3 border-b border-white/15">
             <div className="min-w-0">
               <h3 className="text-sm font-extrabold truncate">{videoPreviewItem?.title}</h3>

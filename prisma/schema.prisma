@@ -40,6 +40,8 @@ model User {
   taskComments   TaskComment[]
   chatMessages   ChatMessage[]
   attendances    Attendance[]
+  leaveRequests  LeaveRequest[] @relation("LeaveApplicant")
+  leaveApprovals LeaveRequest[] @relation("LeaveApprover")
   pushSubscriptions PushSubscription[]
   hubResources   DepartmentHubResource[] @relation("HubResourceCreator")
 
@@ -459,5 +461,29 @@ model DepartmentHubResource {
 
   @@index([departmentId])
   @@index([category])
+  @@index([createdAt(sort: Desc)])
+}
+
+model LeaveRequest {
+  id            String    @id @default(uuid())
+  userId        String
+  user          User      @relation("LeaveApplicant", fields: [userId], references: [id], onDelete: Cascade)
+  date          String    // "YYYY-MM-DD"
+  leaveType     String    // "ABSENT" (Full Day) | "HALF_DAY"
+  reason        String?
+  status        String    @default("PENDING") // "PENDING" | "APPROVED" | "REJECTED"
+  approvalToken String    @unique
+  approverId    String?
+  approver      User?     @relation("LeaveApprover", fields: [approverId], references: [id], onDelete: SetNull)
+  approverEmail String?
+  decisionNote  String?
+  emailSent     Boolean   @default(false)
+  emailError    String?
+  decidedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([userId, date])
+  @@index([status])
   @@index([createdAt(sort: Desc)])
 }

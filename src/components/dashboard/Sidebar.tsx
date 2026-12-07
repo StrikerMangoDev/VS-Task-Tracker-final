@@ -31,7 +31,7 @@ const managerNavigation = [
   { name: 'Team Report', href: '/departments/my', icon: Users },
   { name: 'Attendance', href: '/attendance', icon: CalendarCheck },
   { name: 'Points', href: '/points', icon: Award },
-  { name: 'Department Hub', href: '/department-hub', icon: BookOpen },
+  { name: 'Knowledge Hub', href: '/department-hub', icon: BookOpen },
   { name: 'Chat', href: '/chat', icon: MessageSquare },
   { name: 'Mail', href: '/notifications', icon: Mail },
 ];
@@ -44,7 +44,7 @@ const adminNavigation = [
   { name: 'Department Tasks', href: '/admin/departments', icon: LayoutGrid },
   { name: 'Attendance', href: '/attendance', icon: CalendarCheck },
   { name: 'Points', href: '/points', icon: Award },
-  { name: 'Department Hub', href: '/department-hub', icon: BookOpen },
+  { name: 'Knowledge Hub', href: '/department-hub', icon: BookOpen },
   { name: 'Chat', href: '/chat', icon: MessageSquare },
   { name: 'Mail', href: '/notifications', icon: Mail },
 ];

@@ -46,6 +46,7 @@ export default function UsersClient({
   const [editLoading, setEditLoading] = useState(false);
   const [editingUserId, setEditingUserId] = useState('');
   const [editName, setEditName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editDateOfBirth, setEditDateOfBirth] = useState('');
   const [editUserAvatarUrl, setEditUserAvatarUrl] = useState<string | null>(null);
@@ -148,6 +149,7 @@ export default function UsersClient({
   const handleOpenEdit = (user: any) => {
     setEditingUserId(user.id);
     setEditName(user.name || '');
+    setEditEmail(user.email || '');
     setEditPhone(user.phone || '');
     setEditDateOfBirth(user.dateOfBirth || '');
     setEditUserAvatarUrl(user.avatarUrl || null);
@@ -202,7 +204,15 @@ export default function UsersClient({
   const showEditSubDept = !isEditGlobalRole && !isEditDeptManagerRole && editAvailableSubDepts.length > 0;
 
   const handleSaveEdit = async () => {
-    if (!editingUserId || !editName.trim() || !editRoleId) return;
+    if (!editingUserId || !editName.trim() || !editEmail.trim() || !editRoleId) {
+      alert("Full Name, Email ID, and Role are required.");
+      return;
+    }
+    const normalizedEmail = editEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      alert("Please enter a valid Email ID.");
+      return;
+    }
     if (editPassword.trim() && editPassword.trim().length < 6) {
       alert("Password must be at least 6 characters");
       return;
@@ -214,6 +224,7 @@ export default function UsersClient({
 
     const res = await updateUser(editingUserId, {
       name: editName.trim(),
+      email: normalizedEmail,
       phone: editPhone.trim() || undefined,
       dateOfBirth: editDateOfBirth.trim() || null,
       roleId: editRoleId,
@@ -225,6 +236,8 @@ export default function UsersClient({
     if (res.success) {
       setIsEditOpen(false);
       setEditingUserId('');
+      setEditName('');
+      setEditEmail('');
       setEditDateOfBirth('');
       setEditUserAvatarUrl(null);
       setEditBirthdayAvatarUrl(null);
@@ -765,14 +778,31 @@ export default function UsersClient({
 
       {/* Edit User Modal */}
       <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
-        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto bg-[#FBF5EA]/95 backdrop-blur-md border border-[#FBF5EA]/40">
+        <DialogContent
+          className="!flex !flex-col max-h-[90vh] overflow-y-auto bg-[#FBF5EA]/95 backdrop-blur-md border border-[#FBF5EA]/40"
+          style={{ width: 'min(560px, 94vw)', maxWidth: 'min(560px, 94vw)' }}
+        >
           <DialogHeader>
             <DialogTitle>Edit User</DialogTitle>
           </DialogHeader>
           <div className="grid gap-4 py-4">
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Full Name *</label>
-              <Input placeholder="John Doe" value={editName} onChange={e => setEditName(e.target.value)} className="glass-input text-gray-800" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <label className="text-sm font-medium">Full Name *</label>
+                <Input placeholder="John Doe" value={editName} onChange={e => setEditName(e.target.value)} className="glass-input text-gray-800" />
+              </div>
+              <div className="space-y-2">
+                <label className="text-sm font-medium flex items-center gap-1.5">
+                  <Mail className="h-3.5 w-3.5 text-[#CC9630]" /> Email ID *
+                </label>
+                <Input
+                  type="email"
+                  placeholder="name@mangotreetechnology.com"
+                  value={editEmail}
+                  onChange={e => setEditEmail(e.target.value)}
+                  className="glass-input text-gray-800"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">

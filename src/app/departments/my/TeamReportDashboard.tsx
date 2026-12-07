@@ -17,7 +17,7 @@ import { TaskBlockersSection, parseBlockersFromDesc } from '@/components/TaskBlo
 import { TaskKeyPointsEditor, TaskChecklistInteractiveView, parseChecklistFromDesc, encodeChecklistIntoDesc, TaskChecklistItem } from '@/components/TaskChecklistSection';
 import { downloadDepartmentReportPdf, PdfReportData, ReportPeriodType } from '@/lib/monthly-report-pdf';
 
-function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, currentUserId, isSales = false, isSEO = false, departmentName = '', onEditTask, onDeleteTask, onHistoryTask }: any) {
+function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, currentUserId, isSales = false, isSEO = false, departmentName = '', onEditTask, onDeleteTask, onHistoryTask, onNotify }: any) {
   // Only the assigned user can start/pause/complete or fill achievements/remarks
   const isAssignedToCurrentUser = Boolean(
     currentUserId && (task.assignedToId === currentUserId || task.assignedTo?.id === currentUserId)
@@ -187,7 +187,8 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
     } catch (err: any) {
       console.error('Task action error:', err);
       if (!effectiveReadOnly) {
-        alert(err.message || 'Action failed');
+        const msg = err.message || 'Could not update task status. Please try again.';
+        if (onNotify) onNotify(msg, { type: 'error', title: 'Task Action Failed' });
       }
     } finally {
       setIsUpdating(false);
@@ -296,7 +297,8 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
     } catch (err: any) {
       console.error('Save achieved error:', err);
       if (!effectiveReadOnly) {
-        alert(err.message || 'Failed to save achieved values');
+        const msg = err.message || 'Failed to save achieved values. Please try again.';
+        if (onNotify) onNotify(msg, { type: 'error', title: 'Save Failed' });
       }
     } finally {
       setIsSavingAchieved(false);
@@ -1059,7 +1061,8 @@ function AssigneeMultiSelect({
   targetDayStr,
   getAttendance,
   currentUserId,
-  disabled = false
+  disabled = false,
+  onNotify
 }: {
   selectedIds: string[];
   onChange: (ids: string[]) => void;
@@ -1068,6 +1071,7 @@ function AssigneeMultiSelect({
   getAttendance: (userId: string, date: string) => string;
   currentUserId?: string;
   disabled?: boolean;
+  onNotify?: (message: string, options?: { type?: 'error' | 'success' | 'warning'; title?: string }) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -1081,7 +1085,8 @@ function AssigneeMultiSelect({
 
   const toggleMember = (memberId: string) => {
     if (getAttendance(memberId, targetDayStr) === 'AB') {
-      alert(`${members.find((m: any) => m.id === memberId)?.name || 'Member'} is marked Absent on ${targetDayStr}.`);
+      const msg = `${members.find((m: any) => m.id === memberId)?.name || 'Member'} is marked Absent on ${targetDayStr}.`;
+      if (onNotify) onNotify(msg, { type: 'warning', title: 'Member Unavailable' });
       return;
     }
     if (currentSelectedIds.includes(memberId)) {
@@ -1249,6 +1254,37 @@ function AssigneeMultiSelect({
 
 export default function TeamReportDashboard({ teamReports, tasks = [], modules, teamMembers, departmentName, currentUserRole, currentUserId, assignableMembers }: any) {
   const router = useRouter();
+  const [noticeDialog, setNoticeDialog] = useState<{
+    open: boolean;
+    type: 'error' | 'success' | 'warning';
+    title: string;
+    message: string;
+  }>({
+    open: false,
+    type: 'error',
+    title: '',
+    message: '',
+  });
+
+  const showPopupMessage = (
+    message: string,
+    options?: { type?: 'error' | 'success' | 'warning'; title?: string }
+  ) => {
+    const type = options?.type || 'error';
+    const defaultTitle =
+      type === 'success'
+        ? 'Success'
+        : type === 'warning'
+          ? 'Action Not Allowed'
+          : 'Unable to Complete Action';
+    setNoticeDialog({
+      open: true,
+      type,
+      title: options?.title || defaultTitle,
+      message,
+    });
+  };
+
   const [localTasks, setLocalTasks] = useState(tasks);
   useEffect(() => {
     setLocalTasks(tasks);
@@ -1336,11 +1372,11 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
   }, [departmentView]);
   const [dateFilter, setDateFilter] = useState('Today');
 
-  const isAdmin = currentUserRole === 'ADMIN' || currentUserRole === 'SUPER_ADMIN';
-  const isManager = currentUserRole === 'DEPARTMENT_MANAGER' || currentUserRole === 'ADMIN' || currentUserRole === 'SUPER_ADMIN' || currentUserRole === 'CEO' || currentUserRole === 'DATA_ANALYST';
+  const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO'].includes(currentUserRole || '');
+  const isManager = ['DEPARTMENT_MANAGER', 'MANAGER', 'ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'].includes(currentUserRole || '');
   const isDataAnalyst = currentUserRole === 'DATA_ANALYST';
 
-  const isPastOrStoppedTask = (task: { dueDate?: string | Date | null; description?: string | null; frequency?: string }) => {
+  const isStoppedTask = (task: { description?: string | null }) => {
     const todayIst = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Asia/Kolkata',
       year: 'numeric',
@@ -1348,7 +1384,17 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       day: '2-digit',
     }).format(new Date());
     const stoppedMatch = (task.description || '').match(/STOPPED_FROM:(\d{4}-\d{2}-\d{2})/);
-    if (stoppedMatch && stoppedMatch[1] <= todayIst) return true;
+    return Boolean(stoppedMatch && stoppedMatch[1] <= todayIst);
+  };
+
+  const isPastOrStoppedTask = (task: { dueDate?: string | Date | null; description?: string | null; frequency?: string }) => {
+    if (isStoppedTask(task)) return true;
+    const todayIst = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
     if (task.dueDate) {
       const dueIst = new Intl.DateTimeFormat('en-CA', {
         timeZone: 'Asia/Kolkata',
@@ -1485,7 +1531,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       setDownloadReportOpen(false);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to download PDF report';
-      alert(msg);
+      showPopupMessage(msg, { type: 'error', title: 'Report Download Failed' });
     } finally {
       setIsDownloadingReport(false);
     }
@@ -2804,7 +2850,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
         if (absentMembers.length > 0) {
           const names = absentMembers.map((uid: string) => allAssignableMembers.find((m: any) => m.id === uid)?.name || 'Member').join(', ');
           setTimeout(() => {
-            alert(`${names} is marked Absent on ${targetDayStr}. Removed from task assignment.`);
+            showPopupMessage(`${names} is marked Absent on ${targetDayStr}. Removed from task assignment.`, { type: 'warning', title: 'Member Absent' });
           }, 50);
           const validIds = currentIds.filter((uid: string) => !absentMembers.includes(uid));
           return { ...r, [field]: finalVal, ...extraUpdates, assignedToIds: validIds, assignedToId: validIds[0] || '' };
@@ -2822,7 +2868,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       });
 
       if (rowsWithWork.length === 0) {
-        alert("Please enter a Task Name for at least one task.");
+        showPopupMessage("Please enter a Task Name for at least one task.", { type: 'warning', title: 'Missing Task Name' });
         setIsAssigning(false);
         return;
       }
@@ -2834,7 +2880,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
         return assignedIds.length === 0;
       });
       if (missingAssigned) {
-        alert("Please select Assigned To for all tasks.");
+        showPopupMessage("Please select an assignee (Assigned To) for all tasks.", { type: 'warning', title: 'Assignee Required' });
         setIsAssigning(false);
         return;
       }
@@ -2842,7 +2888,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       // Strict validation: Start Date & Time is mandatory only for non-recurring tasks!
       const missingStartDate = rowsWithWork.some(r => r.timelineType !== 'DAILY' && r.timelineType !== 'WEEKLY' && r.timelineType !== 'MONTHLY' && (!r.startDate || !r.startDate.trim()));
       if (missingStartDate) {
-        alert("Start Date & Time is mandatory! Please select Start Date & Time for all tasks.");
+        showPopupMessage("Start Date & Time is required for custom one-time tasks.", { type: 'warning', title: 'Start Date Required' });
         setIsAssigning(false);
         return;
       }
@@ -2850,7 +2896,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       // Strict validation: Due Date & Time is mandatory only for non-recurring tasks!
       const missingDueDate = rowsWithWork.some(r => r.timelineType !== 'DAILY' && r.timelineType !== 'WEEKLY' && r.timelineType !== 'MONTHLY' && (!r.dueDate || !r.dueDate.trim()));
       if (missingDueDate) {
-        alert("Due Date & Time is mandatory! Please select Due Date & Time for all tasks.");
+        showPopupMessage("Due Date & Time is required for custom one-time tasks.", { type: 'warning', title: 'Due Date Required' });
         setIsAssigning(false);
         return;
       }
@@ -2858,7 +2904,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       // Strict validation: Start Date cannot be after Due Date (for non-recurring tasks)
       const invalidDates = rowsWithWork.some(r => r.timelineType !== 'DAILY' && r.timelineType !== 'WEEKLY' && r.timelineType !== 'MONTHLY' && r.startDate && r.dueDate && new Date(r.startDate) > new Date(r.dueDate));
       if (invalidDates) {
-        alert("Start Date & Time cannot be after Due Date & Time.");
+        showPopupMessage("Start Date & Time cannot be after Due Date & Time.", { type: 'warning', title: 'Invalid Date Range' });
         setIsAssigning(false);
         return;
       }
@@ -2866,7 +2912,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       // Strict validation: Working days must be selected for weekly tasks!
       const missingWeekDays = rowsWithWork.some(r => r.timelineType === 'WEEKLY' && (!r.weekDays || r.weekDays.length === 0));
       if (missingWeekDays) {
-        alert("Please select at least one working day for weekly tasks.");
+        showPopupMessage("Please select at least one working day for weekly tasks.", { type: 'warning', title: 'Working Days Required' });
         setIsAssigning(false);
         return;
       }
@@ -2883,7 +2929,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
         for (const assignedId of assignedIds) {
           if (getAttendance(assignedId, targetDayStr) === 'AB') {
             const memberName = allAssignableMembers.find((m: any) => m.id === assignedId)?.name || 'Member';
-            alert(`Cannot assign task to ${memberName}: Member is marked Absent on ${targetDayStr}.`);
+            showPopupMessage(`Cannot assign task to ${memberName}: Member is marked Absent on ${targetDayStr}.`, { type: 'warning', title: 'Member Marked Absent' });
             setIsAssigning(false);
             return;
           }
@@ -2978,24 +3024,24 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
         target: 0 
       }]);
       setAssignDialogOpen(false);
-      alert("Tasks assigned successfully!");
+      showPopupMessage("Tasks assigned successfully!", { type: 'success', title: 'Tasks Assigned' });
       router.refresh();
     } catch (err: any) {
       console.error(err);
-      alert(err.message || "Failed to assign tasks.");
+      showPopupMessage(err.message || "Failed to assign tasks. Please try again.", { type: 'error', title: 'Task Assignment Failed' });
     } finally {
       setIsAssigning(false);
     }
   };
 
   const handleOpenEditModal = (task: any) => {
-    if (isPastOrStoppedTask(task) && !isAdmin) {
-      alert('Only Admin can edit past or stopped task records.');
+    if (isStoppedTask(task) && !isAdmin) {
+      showPopupMessage('You do not have access to edit stopped task records. Only Admin can modify stopped tasks.', { type: 'warning', title: 'Access Restricted' });
       return;
     }
     const details = parseTaskTitleDetails(task);
     setEditingTask(task);
-    setEditApplyToPast(isPastOrStoppedTask(task));
+    setEditApplyToPast(isAdmin && isPastOrStoppedTask(task));
     setEditTaskType(details.taskType || '');
     setEditIsCustomTaskType(false);
     setEditTaskName(details.taskName || '');
@@ -3024,25 +3070,25 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
   const handleSaveEditedTask = async () => {
     if (!editingTask) return;
     if (!editTaskName.trim()) {
-      alert("Please enter a Task Name.");
+      showPopupMessage("Please enter a Task Name before saving.", { type: 'warning', title: 'Task Name Required' });
       return;
     }
     if (!editAssignedToId) {
-      alert("Please select Assigned To.");
+      showPopupMessage("Please select a team member under Assigned To.", { type: 'warning', title: 'Assignee Required' });
       return;
     }
     const isEditRecurring = editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY';
     if (!isEditRecurring) {
       if (!editStartDate.trim()) {
-        alert("Start Date & Time is mandatory.");
+        showPopupMessage("Start Date & Time is required for this task.", { type: 'warning', title: 'Start Date Required' });
         return;
       }
       if (!editDueDate.trim()) {
-        alert("Due Date & Time is mandatory.");
+        showPopupMessage("Due Date & Time is required for this task.", { type: 'warning', title: 'Due Date Required' });
         return;
       }
       if (new Date(editStartDate) > new Date(editDueDate)) {
-        alert("Start Date & Time cannot be after Due Date & Time.");
+        showPopupMessage("Start Date & Time cannot be later than Due Date & Time.", { type: 'warning', title: 'Invalid Date Range' });
         return;
       }
     }
@@ -3050,7 +3096,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
     const editDayStr = editDueDate ? editDueDate.split('T')[0] : format(new Date(), 'yyyy-MM-dd');
     if (getAttendance(editAssignedToId, editDayStr) === 'AB') {
       const memberName = allAssignableMembers.find((m: any) => m.id === editAssignedToId)?.name || 'Member';
-      alert(`Cannot assign task to ${memberName}: Member is marked Absent on this due date (${editDayStr}).`);
+      showPopupMessage(`Cannot update task for ${memberName}: Member is marked Absent on ${editDayStr}.`, { type: 'warning', title: 'Member Marked Absent' });
       return;
     }
 
@@ -3098,7 +3144,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
         updatedDesc = replaceOrAppend(updatedDesc, 'ASSIGNED_BY', editAssignBy);
       }
       if (editTimelineType === 'WEEKLY' && (!editWeekDays || editWeekDays.length === 0)) {
-        alert("Please select at least one working day for weekly tasks.");
+        showPopupMessage("Please select at least one working day for weekly tasks.", { type: 'warning', title: 'Working Days Required' });
         return;
       }
       const numTarget = parseInt(String(editTarget), 10) || 0;
@@ -3171,11 +3217,11 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       }
 
       setEditingTask(null);
-      alert("Task updated successfully!");
+      showPopupMessage("Task details and due date have been updated successfully.", { type: 'success', title: 'Task Updated' });
       router.refresh();
     } catch (err: any) {
       console.error(err);
-      alert(err.message || "Failed to update task");
+      showPopupMessage(err.message || "Unable to update this task. Please check your permissions or try again.", { type: 'error', title: 'Could Not Update Task' });
     } finally {
       setIsSavingEdit(false);
     }
@@ -3212,7 +3258,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       router.refresh();
     } catch (err: any) {
       console.error(err);
-      alert(err.message || 'Failed to delete task');
+      showPopupMessage(err.message || 'Unable to delete this task. Please check your permissions or try again.', { type: 'error', title: 'Could Not Delete Task' });
     } finally {
       setIsDeletingTask(false);
     }
@@ -4740,6 +4786,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                                 targetDayStr={targetDayStr}
                                                 getAttendance={getAttendance}
                                                 currentUserId={currentUserId}
+                                                onNotify={showPopupMessage}
                                               />
                                             );
                                           })()}
@@ -7541,7 +7588,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                         <DialogTitle className="text-xl md:text-2xl font-bold text-gray-900 flex items-center justify-between pr-8">
                                           <span>Task Details & Action</span>
                                           <div className="flex items-center gap-2">
-                                            {isManager && (!isPastOrStoppedTask(task) || isAdmin) && (
+                                            {isManager && (!isStoppedTask(task) || isAdmin) && (
                                               <Button 
                                                 size="sm" 
                                                 variant="outline"
@@ -7644,7 +7691,8 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                             onEditTask={isManager ? handleOpenEditModal : undefined}
                                             onDeleteTask={isManager ? handleOpenDeleteModal : undefined}
                                             onHistoryTask={handleOpenHistoryModal}
-                                            onStatusChange={handleTaskStatusChange} 
+                                            onStatusChange={handleTaskStatusChange}
+                                            onNotify={showPopupMessage}
                                           />
                                         </div>
                                       </div>
@@ -8261,7 +8309,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                               const newDayStr = nextVal ? nextVal.split('T')[0] : format(new Date(), 'yyyy-MM-dd');
                               if (getAttendance(editAssignedToId, newDayStr) === 'AB') {
                                 const memberName = allAssignableMembers.find((m: any) => m.id === editAssignedToId)?.name || 'Member';
-                                alert(`${memberName} is marked Absent on ${newDayStr}. Please reassign to another member.`);
+                                showPopupMessage(`${memberName} is marked Absent on ${newDayStr}. Please reassign to another member or select a different due date.`, { type: 'warning', title: 'Member Marked Absent' });
                                 setEditAssignedToId('');
                               }
                             }
@@ -8336,7 +8384,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                   {(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') && (
                     <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-xs text-amber-900 space-y-2">
                       <p className="font-medium">
-                        {isPastOrStoppedTask(editingTask)
+                        {isAdmin && isPastOrStoppedTask(editingTask)
                           ? 'Admin Past-Record Edit: Updating this stopped/past record.'
                           : `Changes will apply from Today (${format(new Date(), 'dd MMM yyyy')}) onwards. Past records before today will stay preserved.`}
                       </p>
@@ -8588,6 +8636,58 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
         open={!!historyTask}
         onOpenChange={(open) => !open && setHistoryTask(null)}
       />
+
+      {/* Centered In-App Feedback / Error / Permission Modal (replaces native browser alert) */}
+      <Dialog
+        open={noticeDialog.open}
+        onOpenChange={(open) => setNoticeDialog((prev) => ({ ...prev, open }))}
+      >
+        <DialogContent
+          className="!flex !flex-col gap-3 p-6 rounded-2xl bg-[#FFFDF8]/95 backdrop-blur-xl border border-[#D4AF37]/40 shadow-2xl z-[100000]"
+          style={{ width: 'min(440px, 92vw)', maxWidth: 'min(440px, 92vw)' }}
+        >
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2.5 text-base font-extrabold text-[#1F2421]">
+              <span
+                className={cn(
+                  'h-8 w-8 rounded-xl flex items-center justify-center shrink-0',
+                  noticeDialog.type === 'success' && 'bg-emerald-100 text-emerald-700',
+                  noticeDialog.type === 'warning' && 'bg-amber-100 text-amber-800',
+                  noticeDialog.type === 'error' && 'bg-rose-100 text-rose-700'
+                )}
+              >
+                {noticeDialog.type === 'success' ? (
+                  <CheckCircle2 className="h-4.5 w-4.5" />
+                ) : noticeDialog.type === 'warning' ? (
+                  <AlertTriangle className="h-4.5 w-4.5" />
+                ) : (
+                  <AlertCircle className="h-4.5 w-4.5" />
+                )}
+              </span>
+              <span>{noticeDialog.title}</span>
+            </DialogTitle>
+          </DialogHeader>
+
+          <p className="text-sm text-gray-700 leading-relaxed pl-0.5">
+            {noticeDialog.message}
+          </p>
+
+          <DialogFooter className="pt-2 flex justify-end">
+            <Button
+              type="button"
+              onClick={() => setNoticeDialog((prev) => ({ ...prev, open: false }))}
+              className={cn(
+                'px-5 h-9 rounded-xl font-bold text-xs text-white shadow-xs cursor-pointer',
+                noticeDialog.type === 'success'
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : 'bg-[#A47148] hover:bg-[#8B5E3C]'
+              )}
+            >
+              OK
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
