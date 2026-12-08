@@ -1,33 +1,33 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { 
-  format, 
-  startOfMonth, 
-  endOfMonth, 
-  startOfWeek, 
-  endOfWeek, 
-  eachDayOfInterval, 
-  isSameMonth, 
-  addMonths, 
+import {
+  format,
+  startOfMonth,
+  endOfMonth,
+  startOfWeek,
+  endOfWeek,
+  eachDayOfInterval,
+  isSameMonth,
+  addMonths,
   subMonths,
   subDays,
-  parseISO 
+  parseISO
 } from 'date-fns';
-import { 
-  Calendar as CalendarIcon, 
-  ChevronLeft, 
-  ChevronRight, 
+import {
+  Calendar as CalendarIcon,
+  ChevronLeft,
+  ChevronRight,
   ChevronDown,
-  CheckCircle2, 
-  Clock, 
-  XCircle, 
-  Lock, 
-  AlertCircle, 
-  CalendarCheck, 
-  Sparkles, 
-  Users, 
-  User, 
+  CheckCircle2,
+  Clock,
+  XCircle,
+  Lock,
+  AlertCircle,
+  CalendarCheck,
+  Sparkles,
+  Users,
+  User,
   Building2,
   Search,
   Check,
@@ -40,24 +40,24 @@ import {
 import HolidayUploadModal, { HolidayRecord } from '@/components/dashboard/HolidayUploadModal';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { 
-  Popover, 
-  PopoverContent, 
-  PopoverTrigger 
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger
 } from '@/components/ui/popover';
-import { 
-  Dialog, 
-  DialogContent, 
-  DialogHeader, 
-  DialogTitle, 
-  DialogFooter 
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter
 } from '@/components/ui/dialog';
-import { 
-  Select, 
-  SelectContent, 
-  SelectItem, 
-  SelectTrigger, 
-  SelectValue 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { getIstDateString } from '@/lib/date/ist';
@@ -97,9 +97,9 @@ export interface TeamMember {
   email: string;
   avatarUrl?: string | null;
   role: { name: string };
-  department?: { 
-    id: string; 
-    name: string; 
+  department?: {
+    id: string;
+    name: string;
     parentId?: string | null;
     parent?: { id: string; name: string } | null;
   } | null;
@@ -181,7 +181,8 @@ export default function AttendanceClient({
   initialLeaveRequests = [],
   initialMonth
 }: AttendanceClientProps) {
-  const { isSimple } = useTheme();
+  const { isSimple, isSunrise } = useTheme();
+  const [showSunriseQuickPanel, setShowSunriseQuickPanel] = useState(false);
   const todayStr = useMemo(() => getIstDateString(), []);
 
   // Holiday List State & Mapping
@@ -208,7 +209,7 @@ export default function AttendanceClient({
   });
 
   // Selected view: Default to 'team_sheet' (first) for manager/admin, 'calendar' for member
-  const [activeTab, setActiveTab] = useState<'calendar' | 'team_sheet'>(() => 
+  const [activeTab, setActiveTab] = useState<'calendar' | 'team_sheet'>(() =>
     isManagerOrAdmin ? 'team_sheet' : 'calendar'
   );
 
@@ -258,7 +259,7 @@ export default function AttendanceClient({
   // Default to first main department page, or currentUser's main department if available
   const initialDefaultDepartment = useMemo(() => {
     if (currentUser.department) {
-      const match = departmentPages.find(d => 
+      const match = departmentPages.find(d =>
         d.name.toLowerCase() === currentUser.department.toLowerCase()
       );
       if (match) return match.name;
@@ -475,7 +476,7 @@ export default function AttendanceClient({
           fetchMonthAttendances(currentMonthDate);
         }
       };
-    } catch {}
+    } catch { }
 
     return () => {
       window.removeEventListener('attendance-session-updated', handleSessionUpdate);
@@ -543,12 +544,12 @@ export default function AttendanceClient({
   const formatBreakTimeRange = (startTime: number | string | Date, endTime?: number | string | Date) => {
     const startSimple = formatTimeOnly(startTime, false);
     const endSimple = endTime ? formatTimeOnly(endTime, false) : '';
-    
+
     // If start and end are in the same minute (e.g. short test or quick break), show seconds so start and end are clearly distinguished!
     if (endTime && startSimple === endSimple) {
       return `${formatTimeOnly(startTime, true)} - ${formatTimeOnly(endTime, true)}`;
     }
-    
+
     return `${startSimple}${endSimple ? ` - ${endSimple}` : ''}`;
   };
 
@@ -711,7 +712,7 @@ export default function AttendanceClient({
         }
         setCalendarMonth(parsed);
       }
-    } catch {}
+    } catch { }
 
     return () => {
       isCancelled = true;
@@ -845,8 +846,8 @@ export default function AttendanceClient({
         }
       }
 
-      const checkInPayload = status === 'PRESENT' 
-        ? (isPast ? defaultPastIn.toISOString() : now.toISOString()) 
+      const checkInPayload = status === 'PRESENT'
+        ? (isPast ? defaultPastIn.toISOString() : now.toISOString())
         : undefined;
       const checkOutPayload = (status === 'PRESENT' && isPast)
         ? defaultPastOut.toISOString()
@@ -1100,7 +1101,7 @@ export default function AttendanceClient({
           } as AttendanceRecord;
         }
       }
-    } catch {}
+    } catch { }
     return rec;
   }, [attendances, currentUser.id, todayStr, nowTick]);
 
@@ -1112,7 +1113,7 @@ export default function AttendanceClient({
       const mainDept = getMemberMainDepartment(m);
       const subDept = getMemberSubDepartment(m);
       return (
-        m.name.toLowerCase().includes(q) || 
+        m.name.toLowerCase().includes(q) ||
         m.email.toLowerCase().includes(q) ||
         m.role.name.toLowerCase().includes(q) ||
         mainDept.toLowerCase().includes(q) ||
@@ -1130,7 +1131,7 @@ export default function AttendanceClient({
       const subDept = getMemberSubDepartment(m);
       if (mainDept.toLowerCase() === selectedDepartment.toLowerCase()) return false;
       return (
-        m.name.toLowerCase().includes(q) || 
+        m.name.toLowerCase().includes(q) ||
         m.email.toLowerCase().includes(q) ||
         m.role.name.toLowerCase().includes(q) ||
         mainDept.toLowerCase().includes(q) ||
@@ -1206,178 +1207,505 @@ export default function AttendanceClient({
     };
   }, [departmentMembers, attendances, selectedSheetDate, holidayMap]);
 
-  return (
-    <div className={cn(
-      "space-y-3.5 transition-all",
-      isSimple 
-        ? "bg-transparent p-1 md:p-2" 
-        : "bg-white/10 backdrop-blur-xl border border-white/20 rounded-2xl p-2.5 md:p-3.5 shadow-xs"
-    )}>
+  const renderSheetDatePopover = (compactSunrise?: boolean) => {
+    const formattedBtnDate = (() => {
+      try {
+        const parsed = parseISO(selectedSheetDate);
+        if (isNaN(parsed.getTime())) return selectedSheetDate;
+        if (compactSunrise) {
+          const prefix = selectedSheetDate === todayStr ? 'Today, ' : '';
+          return `${prefix}${format(parsed, 'dd MMM yyyy')}`;
+        }
+        return format(parsed, 'dd/MM/yyyy');
+      } catch {
+        return selectedSheetDate;
+      }
+    })();
 
-
-      {/* Quick Action Banner: Mark Today's Attendance for Current User */}
-      <div className={cn(
-        "rounded-2xl p-3 md:px-5 md:py-3 transition-all",
-        isSimple
-          ? "bg-white border border-[#E8E5DF] shadow-xs"
-          : "bg-white/30 backdrop-blur-xl border border-white/50 shadow-md"
-      )}>
-        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3">
-          <div className="space-y-0.5">
+    return (
+      <Popover open={datePickerOpen} onOpenChange={setDatePickerOpen}>
+        <PopoverTrigger
+          className={cn(
+            "h-8 px-3 rounded-xl border flex items-center gap-2 font-bold text-xs transition-all cursor-pointer shadow-2xs group",
+            isSimple
+              ? "bg-white border-amber-300 hover:border-[#CC9630] text-gray-800 rounded-lg"
+              : isSunrise
+                ? "bg-white/90 hover:bg-white border-amber-200/80 text-gray-800"
+                : "bg-white/40 hover:bg-white/60 backdrop-blur-md border-white/60 text-gray-800 shadow-sm rounded-lg"
+          )}
+        >
+          <CalendarIcon className={cn("h-3.5 w-3.5 group-hover:scale-110 transition-transform shrink-0", isSunrise ? "text-[#EA7B12]" : "text-[#CC9630]")} />
+          <span className="font-extrabold text-gray-900 whitespace-nowrap">
+            {formattedBtnDate}
+          </span>
+          {!compactSunrise && (
+            <span className="text-[11px] text-gray-500 font-semibold">
+              {(() => {
+                try {
+                  const parsed = parseISO(selectedSheetDate);
+                  return !isNaN(parsed.getTime()) ? `(${format(parsed, 'EEE')})` : '';
+                } catch {
+                  return '';
+                }
+              })()}
+            </span>
+          )}
+          <ChevronDown className="h-3 w-3 text-gray-400 group-hover:text-gray-700 ml-0.5 transition-colors shrink-0" />
+        </PopoverTrigger>
+        <PopoverContent
+          align={compactSunrise ? "end" : "start"}
+          sideOffset={8}
+          className={cn(
+            "w-[320px] p-4 rounded-3xl border shadow-2xl z-50 text-gray-800",
+            isSimple
+              ? "bg-white border-[#E8E5DF]"
+              : "!bg-white/95 backdrop-blur-2xl border-white/60 shadow-[0_20px_50px_rgba(0,0,0,0.18)]"
+          )}
+        >
+          <div className="flex items-center justify-between pb-3 mb-3 border-b border-gray-100">
             <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1 text-[11px] font-black px-2 py-0.2 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
-                <Sparkles className="h-3 w-3 text-amber-600" />
-                QUICK CHECK-IN
-              </span>
-              <span className="text-[11px] text-gray-500 font-medium">Logged in as: <strong className="text-gray-800">{currentUser.name}</strong></span>
+              <div className="p-1.5 rounded-xl bg-amber-500/15 text-[#CC9630]">
+                <CalendarIcon className="h-4 w-4" />
+              </div>
+              <div>
+                <span className="text-sm font-black text-gray-900 block leading-tight">
+                  {format(calendarMonth, 'MMMM yyyy')}
+                </span>
+                <span className="text-[10px] text-gray-400 font-semibold block">
+                  Select attendance date
+                </span>
+              </div>
             </div>
-            <h2 className="text-base md:text-lg font-black text-gray-900 leading-tight">
-              Your Attendance for Today ({format(new Date(), 'dd MMMM yyyy')})
-            </h2>
-            <div className="flex items-center gap-2 text-xs flex-wrap">
-              <span className="text-gray-600 text-[11px]">Current Status:</span>
-              {myTodayRecord ? (
-                <span className={cn(
-                  "font-black px-2.5 py-0.5 rounded-full text-[11px] inline-flex items-center gap-1 shadow-2xs",
-                  myTodayRecord.status === 'PRESENT' && "bg-emerald-100 text-emerald-800 border border-emerald-300",
-                  myTodayRecord.status === 'HALF_DAY' && "bg-amber-100 text-amber-800 border border-amber-300",
-                  myTodayRecord.status === 'ABSENT' && "bg-rose-100 text-rose-800 border border-rose-300"
-                )}>
-                  {myTodayRecord.status === 'PRESENT' && <CheckCircle2 className="h-3 w-3 text-emerald-600" />}
-                  {myTodayRecord.status === 'HALF_DAY' && <Clock className="h-3 w-3 text-amber-600" />}
-                  {myTodayRecord.status === 'ABSENT' && <XCircle className="h-3 w-3 text-rose-600" />}
-                  {myTodayRecord.status === 'PRESENT' ? 'PRESENT' : myTodayRecord.status === 'HALF_DAY' ? 'HALF DAY' : 'ABSENT / LEAVE'}
-                </span>
-              ) : (
-                <span className="font-black px-2.5 py-0.5 rounded-full text-[11px] inline-flex items-center gap-1 shadow-2xs bg-rose-100 text-rose-800 border border-rose-300">
-                  <XCircle className="h-3 w-3 text-rose-600" />
-                  ABSENT (Not Checked In)
-                </span>
-              )}
-
-              {myTodayRecord?.checkInTime && myTodayRecord.status !== 'ABSENT' && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-mono font-bold" suppressHydrationWarning>
-                  <Clock className="h-3 w-3 text-emerald-600" />
-                  Check In: {formatTimeOnly(myTodayRecord.checkInTime)}
-                </span>
-              )}
-
-              {myTodayRecord?.status !== 'ABSENT' && formatShortLocation(myTodayRecord?.checkInAddress, myTodayRecord?.checkInLat, myTodayRecord?.checkInLng) && (() => {
-                const text = formatShortLocation(myTodayRecord?.checkInAddress, myTodayRecord?.checkInLat, myTodayRecord?.checkInLng);
-                const mapHref = buildGoogleMapsUrl(myTodayRecord?.checkInLat, myTodayRecord?.checkInLng);
-                return mapHref ? (
-                  <a
-                    href={mapHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={`Check-In Location: ${text} (Open in Maps)`}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50/90 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-[11px] font-semibold max-w-[260px]"
-                  >
-                    <MapPin className="h-3 w-3 text-emerald-600 shrink-0" />
-                    <span className="truncate">In: {text}</span>
-                  </a>
-                ) : (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50/90 text-emerald-900 border border-emerald-200 text-[11px] font-semibold max-w-[260px]">
-                    <MapPin className="h-3 w-3 text-emerald-600 shrink-0" />
-                    <span className="truncate">In: {text}</span>
-                  </span>
-                );
-              })()}
-
-              {myTodayRecord?.checkOutTime && myTodayRecord.status !== 'ABSENT' && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 text-slate-800 border border-slate-200 text-[11px] font-mono font-bold" suppressHydrationWarning>
-                  <LogOut className="h-3 w-3 text-slate-600" />
-                  Check Out: {formatTimeOnly(myTodayRecord.checkOutTime)}
-                </span>
-              )}
-
-              {myTodayRecord?.status !== 'ABSENT' && formatShortLocation(myTodayRecord?.checkOutAddress, myTodayRecord?.checkOutLat, myTodayRecord?.checkOutLng) && (() => {
-                const text = formatShortLocation(myTodayRecord?.checkOutAddress, myTodayRecord?.checkOutLat, myTodayRecord?.checkOutLng);
-                const mapHref = buildGoogleMapsUrl(myTodayRecord?.checkOutLat, myTodayRecord?.checkOutLng);
-                return mapHref ? (
-                  <a
-                    href={mapHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={`Check-Out Location: ${text} (Open in Maps)`}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-[11px] font-semibold max-w-[260px]"
-                  >
-                    <MapPin className="h-3 w-3 text-slate-600 shrink-0" />
-                    <span className="truncate">Out: {text}</span>
-                  </a>
-                ) : (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 text-slate-800 border border-slate-300 text-[11px] font-semibold max-w-[260px]">
-                    <MapPin className="h-3 w-3 text-slate-600 shrink-0" />
-                    <span className="truncate">Out: {text}</span>
-                  </span>
-                );
-              })()}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setCalendarMonth(prev => subMonths(prev, 1))}
+                className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-amber-100/60 text-gray-600 hover:text-[#CC9630] transition-colors cursor-pointer"
+                title="Previous month"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCalendarMonth(new Date())}
+                className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-amber-700 hover:bg-amber-100/60 transition-colors cursor-pointer"
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                onClick={() => setCalendarMonth(prev => addMonths(prev, 1))}
+                className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-amber-100/60 text-gray-600 hover:text-[#CC9630] transition-colors cursor-pointer"
+                title="Next month"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
             </div>
           </div>
 
-          {/* 3 Quick Action Buttons for Today (Opens Confirmation Popup) - compact single row */}
-          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0">
-            <Button
-              type="button"
-              onClick={() => requestConfirmAttendance(currentUser.id, currentUser.name, todayStr, 'PRESENT', 'Present checked in')}
-              disabled={isSubmitting}
-              className={cn(
-                "h-8.5 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-all shrink-0",
-                myTodayRecord?.status === 'PRESENT'
-                  ? "bg-emerald-600 text-white ring-2 ring-emerald-500 ring-offset-1 hover:bg-emerald-700"
-                  : isSimple
-                    ? "bg-white text-emerald-700 border border-emerald-300 hover:bg-emerald-50"
-                    : "bg-white/40 text-emerald-900 border border-emerald-400/50 hover:bg-white/60 backdrop-blur-md"
-              )}
-            >
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-              <span>Mark Present (🟢)</span>
-            </Button>
+          <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-gray-400 mb-2 uppercase tracking-wider">
+            <div className="text-rose-500">Su</div>
+            <div>Mo</div>
+            <div>Tu</div>
+            <div>We</div>
+            <div>Th</div>
+            <div>Fr</div>
+            <div className="text-amber-600">Sa</div>
+          </div>
 
-            <Button
-              type="button"
-              onClick={() => requestConfirmAttendance(currentUser.id, currentUser.name, todayStr, 'HALF_DAY', 'Half Day marked')}
-              disabled={isSubmitting}
-              className={cn(
-                "h-8.5 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-all shrink-0",
-                myTodayRecord?.status === 'HALF_DAY'
-                  ? "bg-amber-500 text-white ring-2 ring-amber-400 ring-offset-1 hover:bg-amber-600"
-                  : isSimple
-                    ? "bg-white text-amber-700 border border-amber-300 hover:bg-amber-50"
-                    : "bg-white/40 text-amber-900 border border-amber-400/50 hover:bg-white/60 backdrop-blur-md"
-              )}
-            >
-              <Clock className="h-3.5 w-3.5 text-amber-600" />
-              <span>Half Day (🟡)</span>
-            </Button>
+          <div className="grid grid-cols-7 gap-1">
+            {renderCustomCalendarDays()}
+          </div>
 
-            <Button
+          <div className="flex items-center justify-between pt-3 mt-3 border-t border-gray-100">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedSheetDate(todayStr);
+                  setCalendarMonth(new Date());
+                  setDatePickerOpen(false);
+                }}
+                className="px-2.5 py-1 rounded-lg text-xs font-bold text-white bg-[#CC9630] hover:bg-[#b58326] transition-colors cursor-pointer shadow-2xs"
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const y = subDays(new Date(), 1);
+                  setSelectedSheetDate(format(y, 'yyyy-MM-dd'));
+                  setCalendarMonth(y);
+                  setDatePickerOpen(false);
+                }}
+                className="px-2.5 py-1 rounded-lg text-xs font-bold text-gray-700 hover:bg-amber-50 transition-colors border border-gray-200 cursor-pointer"
+              >
+                Yesterday
+              </button>
+            </div>
+            <button
               type="button"
-              onClick={() => requestConfirmAttendance(currentUser.id, currentUser.name, todayStr, 'ABSENT', 'Absent marked')}
-              disabled={isSubmitting}
-              className={cn(
-                "h-8.5 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-all shrink-0",
-                myTodayRecord?.status === 'ABSENT'
-                  ? "bg-rose-600 text-white ring-2 ring-rose-500 ring-offset-1 hover:bg-rose-700"
-                  : isSimple
-                    ? "bg-white text-rose-700 border border-rose-300 hover:bg-rose-50"
-                    : "bg-white/40 text-rose-900 border border-rose-400/50 hover:bg-white/60 backdrop-blur-md"
-              )}
+              onClick={() => setDatePickerOpen(false)}
+              className="text-xs font-semibold text-gray-400 hover:text-gray-700 transition-colors cursor-pointer"
             >
-              <XCircle className="h-3.5 w-3.5 text-rose-600" />
-              <span>Absent / Leave (🔴)</span>
-            </Button>
+              Close
+            </button>
+          </div>
+        </PopoverContent>
+      </Popover>
+    );
+  };
+
+  const renderSunriseKpiRow = () => {
+    const presentPct = teamTodayStats.total > 0 ? Math.round((teamTodayStats.present / teamTodayStats.total) * 1000) / 10 : 0;
+    const halfDayPct = teamTodayStats.total > 0 ? Math.round((teamTodayStats.halfDay / teamTodayStats.total) * 1000) / 10 : 0;
+    const absentPct = teamTodayStats.total > 0 ? Math.round((teamTodayStats.absent / teamTodayStats.total) * 1000) / 10 : 0;
+
+    const kpiCardBase = isSimple
+      ? "bg-white border border-[#E8E5DF] shadow-xs"
+      : isSunrise
+        ? "bg-white/85 backdrop-blur-xl border border-white/95 shadow-[0_6px_22px_rgba(170,110,45,0.07)]"
+        : "bg-white/40 backdrop-blur-xl border border-white/60 shadow-sm";
+
+    return (
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className={cn("rounded-2xl p-3.5 flex items-center gap-3", kpiCardBase)}>
+          <div className="h-11 w-11 rounded-full bg-gradient-to-br from-[#F59E0B] to-[#EA7B12] text-white flex items-center justify-center shrink-0 shadow-sm">
+            <Users className="h-5 w-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <span className="text-[11px] font-bold text-gray-600 block truncate">
+              {selectedDepartment === 'all' ? 'Total Members' : `${selectedDepartment} Members`}
+            </span>
+            <div className="flex items-baseline gap-2">
+              <span className="text-2xl font-black text-gray-900 leading-tight">{teamTodayStats.total}</span>
+              {selectedDepartment !== 'all' && (
+                <span className="text-[10px] text-gray-500 font-bold">(All: {companyTodayStats.total})</span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className={cn(
+          "rounded-2xl p-3.5 space-y-2",
+          isSunrise
+            ? "bg-gradient-to-br from-emerald-50/90 to-white/85 backdrop-blur-xl border border-white/95 shadow-[0_6px_22px_rgba(16,185,129,0.08)]"
+            : kpiCardBase
+        )}>
+          <div className="flex items-center gap-3">
+            <div className="h-11 w-11 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0 shadow-sm">
+              <CheckCircle2 className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <span className="text-[11px] font-bold text-gray-600 block truncate">Present (Checked In)</span>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-2xl font-black text-emerald-700 leading-tight">{teamTodayStats.present}</span>
+                <span className="text-xs font-extrabold text-gray-700">{presentPct}%</span>
+              </div>
+            </div>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-emerald-100/90 overflow-hidden">
+            <div className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-emerald-400" style={{ width: `${Math.min(100, presentPct)}%` }} />
+          </div>
+        </div>
+
+        <div className={cn(
+          "rounded-2xl p-3.5 space-y-2",
+          isSunrise
+            ? "bg-gradient-to-br from-amber-50/90 to-white/85 backdrop-blur-xl border border-white/95 shadow-[0_6px_22px_rgba(245,158,11,0.08)]"
+            : kpiCardBase
+        )}>
+          <div className="flex items-center gap-3">
+            <div className="h-11 w-11 rounded-full bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center shrink-0">
+              <CalendarCheck className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <span className="text-[11px] font-bold text-gray-600 block truncate">Half Day</span>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-2xl font-black text-amber-800 leading-tight">{teamTodayStats.halfDay}</span>
+                <span className="text-xs font-extrabold text-gray-700">{halfDayPct}%</span>
+              </div>
+            </div>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-amber-100/90 overflow-hidden">
+            <div className="h-full rounded-full bg-gradient-to-r from-amber-500 to-amber-400" style={{ width: `${Math.max(halfDayPct, 0)}%` }} />
+          </div>
+        </div>
+
+        <div className={cn(
+          "rounded-2xl p-3.5 space-y-2",
+          isSunrise
+            ? "bg-gradient-to-br from-rose-50/90 to-white/85 backdrop-blur-xl border border-white/95 shadow-[0_6px_22px_rgba(244,63,94,0.08)]"
+            : kpiCardBase
+        )}>
+          <div className="flex items-center gap-3">
+            <div className="h-11 w-11 rounded-full bg-rose-100 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+              <XCircle className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <span className="text-[11px] font-bold text-gray-600 block truncate">Absent (Not Checked In)</span>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-2xl font-black text-rose-700 leading-tight">{teamTodayStats.absent}</span>
+                <span className="text-xs font-extrabold text-gray-700">{absentPct}%</span>
+              </div>
+            </div>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-rose-100/90 overflow-hidden">
+            <div className="h-full rounded-full bg-gradient-to-r from-rose-500 to-rose-400" style={{ width: `${Math.min(100, absentPct)}%` }} />
           </div>
         </div>
       </div>
+    );
+  };
+
+  const renderDepartmentPills = () => (
+    <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin">
+      <button
+        type="button"
+        onClick={() => setSelectedDepartment('all')}
+        className={cn(
+          "px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shrink-0 cursor-pointer shadow-2xs",
+          selectedDepartment === 'all'
+            ? isSunrise
+              ? "bg-gradient-to-r from-[#5C2D0C] via-[#9E5218] to-[#EA7B12] text-white shadow-md"
+              : isSimple
+                ? "bg-[#DE5B49] text-white shadow-xs"
+                : "bg-gray-900 text-white shadow-xs"
+            : isSimple
+              ? "bg-white hover:bg-gray-50 text-gray-700 border border-[#E8E5DF]"
+              : isSunrise
+                ? "bg-white/85 hover:bg-white text-gray-700 border border-white/95 shadow-2xs"
+                : "bg-white/50 hover:bg-white/80 text-gray-800 border border-white/60 backdrop-blur-md"
+        )}
+        title="View all team members across all departments"
+      >
+        <Building2 className="h-3.5 w-3.5" />
+        <span>All Departments</span>
+        <span className={cn(
+          "px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none",
+          selectedDepartment === 'all' ? "bg-white/25 text-white" : "bg-gray-200 text-gray-700"
+        )}>
+          {teamMembers.length}
+        </span>
+      </button>
+
+      {departmentPages.map((dept, idx) => {
+        const isCurrent = selectedDepartment.toLowerCase() === dept.name.toLowerCase();
+        return (
+          <button
+            key={dept.name}
+            type="button"
+            onClick={() => setSelectedDepartment(dept.name)}
+            className={cn(
+              "px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shrink-0 cursor-pointer shadow-2xs",
+              isCurrent
+                ? isSunrise
+                  ? "bg-gradient-to-r from-[#F59E0B] to-[#EA7B12] text-white shadow-sm ring-2 ring-orange-300/40"
+                  : isSimple
+                    ? "bg-[#DE5B49] text-white shadow-xs"
+                    : "bg-[#CC9630] text-white shadow-sm ring-2 ring-[#CC9630]/30"
+                : isSimple
+                  ? "bg-white hover:bg-gray-50 text-gray-700 border border-[#E8E5DF]"
+                  : isSunrise
+                    ? "bg-white/85 hover:bg-white text-gray-700 border border-white/95"
+                    : "bg-white/50 hover:bg-white/80 text-gray-800 border border-white/60 backdrop-blur-md"
+            )}
+            title={`Page ${idx + 1}: ${dept.name} Department (${dept.count} members)`}
+          >
+            <Building2 className={cn("h-3.5 w-3.5 shrink-0", isCurrent ? "text-white" : isSimple ? "text-[#DE5B49]" : isSunrise ? "text-[#EA7B12]" : "text-[#CC9630]")} />
+            <span>{dept.name}</span>
+            <span className={cn(
+              "px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none",
+              isCurrent ? "bg-black/20 text-white" : isSunrise ? "bg-[#F3EEE8] text-gray-700" : "bg-gray-200 text-gray-700"
+            )}>
+              {dept.count}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <div className={cn(
+      "space-y-3 transition-all",
+      isSimple
+        ? "bg-transparent p-1 md:p-2"
+        : isSunrise
+          ? "bg-transparent px-3 md:px-4 pt-1 pb-4"
+          : "bg-transparent px-2 md:px-3 pt-1 pb-4"
+    )}>
+
+
+      {/* Quick Action Banner: Toggleable across all themes */}
+      {showSunriseQuickPanel && (
+        <div className={cn(
+          "rounded-2xl p-3 md:px-5 md:py-3 transition-all",
+          isSimple
+            ? "bg-white border border-[#E8E5DF] shadow-xs"
+            : isSunrise
+              ? "bg-white/88 backdrop-blur-xl border border-white/95 shadow-sm"
+              : "bg-white/30 backdrop-blur-xl border border-white/50 shadow-md"
+        )}>
+          <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] font-black px-2 py-0.2 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                  <Sparkles className="h-3 w-3 text-amber-600" />
+                  QUICK CHECK-IN
+                </span>
+                <span className="text-[11px] text-gray-500 font-medium">Logged in as: <strong className="text-gray-800">{currentUser.name}</strong></span>
+              </div>
+              <h2 className="text-base md:text-lg font-black text-gray-900 leading-tight">
+                Your Attendance for Today ({format(new Date(), 'dd MMMM yyyy')})
+              </h2>
+              <div className="flex items-center gap-2 text-xs flex-wrap">
+                <span className="text-gray-600 text-[11px]">Current Status:</span>
+                {myTodayRecord ? (
+                  <span className={cn(
+                    "font-black px-2.5 py-0.5 rounded-full text-[11px] inline-flex items-center gap-1 shadow-2xs",
+                    myTodayRecord.status === 'PRESENT' && "bg-emerald-100 text-emerald-800 border border-emerald-300",
+                    myTodayRecord.status === 'HALF_DAY' && "bg-amber-100 text-amber-800 border border-amber-300",
+                    myTodayRecord.status === 'ABSENT' && "bg-rose-100 text-rose-800 border border-rose-300"
+                  )}>
+                    {myTodayRecord.status === 'PRESENT' && <CheckCircle2 className="h-3 w-3 text-emerald-600" />}
+                    {myTodayRecord.status === 'HALF_DAY' && <Clock className="h-3 w-3 text-amber-600" />}
+                    {myTodayRecord.status === 'ABSENT' && <XCircle className="h-3 w-3 text-rose-600" />}
+                    {myTodayRecord.status === 'PRESENT' ? 'PRESENT' : myTodayRecord.status === 'HALF_DAY' ? 'HALF DAY' : 'ABSENT / LEAVE'}
+                  </span>
+                ) : (
+                  <span className="font-black px-2.5 py-0.5 rounded-full text-[11px] inline-flex items-center gap-1 shadow-2xs bg-rose-100 text-rose-800 border border-rose-300">
+                    <XCircle className="h-3 w-3 text-rose-600" />
+                    ABSENT (Not Checked In)
+                  </span>
+                )}
+
+                {myTodayRecord?.checkInTime && myTodayRecord.status !== 'ABSENT' && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-mono font-bold" suppressHydrationWarning>
+                    <Clock className="h-3 w-3 text-emerald-600" />
+                    Check In: {formatTimeOnly(myTodayRecord.checkInTime)}
+                  </span>
+                )}
+
+                {myTodayRecord?.status !== 'ABSENT' && formatShortLocation(myTodayRecord?.checkInAddress, myTodayRecord?.checkInLat, myTodayRecord?.checkInLng) && (() => {
+                  const text = formatShortLocation(myTodayRecord?.checkInAddress, myTodayRecord?.checkInLat, myTodayRecord?.checkInLng);
+                  const mapHref = buildGoogleMapsUrl(myTodayRecord?.checkInLat, myTodayRecord?.checkInLng);
+                  return mapHref ? (
+                    <a
+                      href={mapHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={`Check-In Location: ${text} (Open in Maps)`}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50/90 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-[11px] font-semibold max-w-[260px]"
+                    >
+                      <MapPin className="h-3 w-3 text-emerald-600 shrink-0" />
+                      <span className="truncate">In: {text}</span>
+                    </a>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50/90 text-emerald-900 border border-emerald-200 text-[11px] font-semibold max-w-[260px]">
+                      <MapPin className="h-3 w-3 text-emerald-600 shrink-0" />
+                      <span className="truncate">In: {text}</span>
+                    </span>
+                  );
+                })()}
+
+                {myTodayRecord?.checkOutTime && myTodayRecord.status !== 'ABSENT' && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 text-slate-800 border border-slate-200 text-[11px] font-mono font-bold" suppressHydrationWarning>
+                    <LogOut className="h-3 w-3 text-slate-600" />
+                    Check Out: {formatTimeOnly(myTodayRecord.checkOutTime)}
+                  </span>
+                )}
+
+                {myTodayRecord?.status !== 'ABSENT' && formatShortLocation(myTodayRecord?.checkOutAddress, myTodayRecord?.checkOutLat, myTodayRecord?.checkOutLng) && (() => {
+                  const text = formatShortLocation(myTodayRecord?.checkOutAddress, myTodayRecord?.checkOutLat, myTodayRecord?.checkOutLng);
+                  const mapHref = buildGoogleMapsUrl(myTodayRecord?.checkOutLat, myTodayRecord?.checkOutLng);
+                  return mapHref ? (
+                    <a
+                      href={mapHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={`Check-Out Location: ${text} (Open in Maps)`}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-[11px] font-semibold max-w-[260px]"
+                    >
+                      <MapPin className="h-3 w-3 text-slate-600 shrink-0" />
+                      <span className="truncate">Out: {text}</span>
+                    </a>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 text-slate-800 border border-slate-300 text-[11px] font-semibold max-w-[260px]">
+                      <MapPin className="h-3 w-3 text-slate-600 shrink-0" />
+                      <span className="truncate">Out: {text}</span>
+                    </span>
+                  );
+                })()}
+              </div>
+            </div>
+
+            {/* 3 Quick Action Buttons for Today (Opens Confirmation Popup) - compact single row */}
+            <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0">
+              <Button
+                type="button"
+                onClick={() => requestConfirmAttendance(currentUser.id, currentUser.name, todayStr, 'PRESENT', 'Present checked in')}
+                disabled={isSubmitting}
+                className={cn(
+                  "h-8.5 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-all shrink-0",
+                  myTodayRecord?.status === 'PRESENT'
+                    ? "bg-emerald-600 text-white ring-2 ring-emerald-500 ring-offset-1 hover:bg-emerald-700"
+                    : isSimple
+                      ? "bg-white text-emerald-700 border border-emerald-300 hover:bg-emerald-50"
+                      : "bg-white/40 text-emerald-900 border border-emerald-400/50 hover:bg-white/60 backdrop-blur-md"
+                )}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                <span>Mark Present (🟢)</span>
+              </Button>
+
+              <Button
+                type="button"
+                onClick={() => requestConfirmAttendance(currentUser.id, currentUser.name, todayStr, 'HALF_DAY', 'Half Day marked')}
+                disabled={isSubmitting}
+                className={cn(
+                  "h-8.5 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-all shrink-0",
+                  myTodayRecord?.status === 'HALF_DAY'
+                    ? "bg-amber-500 text-white ring-2 ring-amber-400 ring-offset-1 hover:bg-amber-600"
+                    : isSimple
+                      ? "bg-white text-amber-700 border border-amber-300 hover:bg-amber-50"
+                      : "bg-white/40 text-amber-900 border border-amber-400/50 hover:bg-white/60 backdrop-blur-md"
+                )}
+              >
+                <Clock className="h-3.5 w-3.5 text-amber-600" />
+                <span>Half Day (🟡)</span>
+              </Button>
+
+              <Button
+                type="button"
+                onClick={() => requestConfirmAttendance(currentUser.id, currentUser.name, todayStr, 'ABSENT', 'Absent marked')}
+                disabled={isSubmitting}
+                className={cn(
+                  "h-8.5 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-all shrink-0",
+                  myTodayRecord?.status === 'ABSENT'
+                    ? "bg-rose-600 text-white ring-2 ring-rose-500 ring-offset-1 hover:bg-rose-700"
+                    : isSimple
+                      ? "bg-white text-rose-700 border border-rose-300 hover:bg-rose-50"
+                      : "bg-white/40 text-rose-900 border border-rose-400/50 hover:bg-white/60 backdrop-blur-md"
+                )}
+              >
+                <XCircle className="h-3.5 w-3.5 text-rose-600" />
+                <span>Absent / Leave (🔴)</span>
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Tabs & View Selector: TEAM DAILY SHEET FIRST, CALENDAR SECOND */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className={cn(
           "flex items-center gap-1.5 p-1 rounded-xl w-fit transition-all",
-          isSimple 
-            ? "bg-white border border-[#E8E5DF] shadow-xs" 
-            : "bg-white/30 backdrop-blur-xl border border-white/50 shadow-xs"
+          isSimple
+            ? "bg-white border border-[#E8E5DF] shadow-xs"
+            : isSunrise
+              ? "bg-white/85 backdrop-blur-xl border border-white/95 shadow-[0_4px_16px_rgba(170,110,45,0.06)]"
+              : "bg-white/30 backdrop-blur-xl border border-white/50 shadow-xs"
         )}>
           {/* 1. Team Daily Sheet FIRST */}
           {isManagerOrAdmin && (
@@ -1386,7 +1714,9 @@ export default function AttendanceClient({
               className={cn(
                 "px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer",
                 activeTab === 'team_sheet'
-                  ? "bg-[#CC9630] text-white shadow-2xs"
+                  ? isSunrise
+                    ? "bg-gradient-to-r from-[#F59E0B] to-[#EA7B12] text-white shadow-2xs"
+                    : "bg-[#CC9630] text-white shadow-2xs"
                   : "text-gray-600 hover:text-gray-900 hover:bg-amber-50/60"
               )}
             >
@@ -1401,7 +1731,9 @@ export default function AttendanceClient({
             className={cn(
               "px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer",
               activeTab === 'calendar'
-                ? "bg-[#CC9630] text-white shadow-2xs"
+                ? isSunrise
+                  ? "bg-gradient-to-r from-[#F59E0B] to-[#EA7B12] text-white shadow-2xs"
+                  : "bg-[#CC9630] text-white shadow-2xs"
                 : "text-gray-600 hover:text-gray-900 hover:bg-amber-50/60"
             )}
           >
@@ -1418,14 +1750,19 @@ export default function AttendanceClient({
                 "px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 border cursor-pointer",
                 isSimple
                   ? "bg-amber-50/90 hover:bg-amber-100 text-amber-900 border-amber-300 shadow-2xs"
-                  : "bg-white/40 hover:bg-white/70 text-amber-950 border-amber-300/70 shadow-2xs backdrop-blur-md"
+                  : isSunrise
+                    ? "bg-[#FFF8EE] hover:bg-amber-50 text-[#9A5012] border-amber-200/80 shadow-2xs"
+                    : "bg-white/40 hover:bg-white/70 text-amber-950 border-amber-300/70 shadow-2xs backdrop-blur-md"
               )}
               title="Upload official & optional holidays list via CSV / Excel"
             >
-              <Upload className="h-3.5 w-3.5 text-[#CC9630]" />
+              <Upload className={cn("h-3.5 w-3.5", isSunrise ? "text-[#EA7B12]" : "text-[#CC9630]")} />
               <span>Upload Holiday List</span>
               {holidays.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-[#CC9630] text-white leading-none">
+                <span className={cn(
+                  "px-1.5 py-0.2 rounded-full text-[10px] font-black text-white leading-none",
+                  isSunrise ? "bg-[#EA7B12]" : "bg-[#CC9630]"
+                )}>
                   {holidays.length}
                 </span>
               )}
@@ -1439,9 +1776,11 @@ export default function AttendanceClient({
           {(isGlobalAdmin || (isManagerOrAdmin && availableDepartments.length > 1)) && (
             <div className={cn(
               "flex items-center gap-1 p-0.5 rounded-xl transition-all",
-              isSimple 
-                ? "bg-white border border-[#E8E5DF] shadow-xs" 
-                : "bg-white/30 backdrop-blur-xl border border-white/50 shadow-xs"
+              isSimple
+                ? "bg-white border border-[#E8E5DF] shadow-xs"
+                : isSunrise
+                  ? "bg-white/85 backdrop-blur-xl border border-white/95 shadow-[0_4px_16px_rgba(170,110,45,0.06)]"
+                  : "bg-white/30 backdrop-blur-xl border border-white/50 shadow-xs"
             )}>
               <span className="text-[11px] font-bold text-gray-500 pl-2 flex items-center gap-1 shrink-0">
                 <Building2 className="h-3.5 w-3.5 text-[#CC9630]" /> Dept:
@@ -1452,15 +1791,15 @@ export default function AttendanceClient({
                   isSimple ? "text-gray-900" : "text-gray-900"
                 )}>
                   <SelectValue placeholder="Select Department Page">
-                    {selectedDepartment === 'all' 
-                      ? `🏢 All Departments (${teamMembers.length})` 
+                    {selectedDepartment === 'all'
+                      ? `🏢 All Departments (${teamMembers.length})`
                       : `Pg ${currentDeptPageIndex + 1}: ${selectedDepartment}`}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent className={cn(
                   "max-h-72 rounded-2xl border shadow-2xl z-50 text-gray-900",
-                  isSimple 
-                    ? "bg-white border-[#E8E5DF]" 
+                  isSimple
+                    ? "bg-white border-[#E8E5DF]"
                     : "!bg-white/30 backdrop-blur-2xl border-white/50 shadow-[0_20px_50px_rgba(0,0,0,0.15)]"
                 )}>
                   <SelectItem value="all" className={cn(
@@ -1470,9 +1809,9 @@ export default function AttendanceClient({
                     🏢 All Departments ({teamMembers.length})
                   </SelectItem>
                   {departmentPages.map((dept, idx) => (
-                    <SelectItem 
-                      key={dept.name} 
-                      value={dept.name} 
+                    <SelectItem
+                      key={dept.name}
+                      value={dept.name}
                       className={cn(
                         "text-xs font-medium cursor-pointer rounded-xl transition-colors",
                         isSimple ? "hover:bg-amber-50" : "hover:bg-white/50 focus:bg-white/60 focus:text-gray-900"
@@ -1502,8 +1841,8 @@ export default function AttendanceClient({
           {activeTab === 'calendar' && isManagerOrAdmin && (
             <div className={cn(
               "flex items-center gap-1.5 p-0.5 rounded-xl transition-all",
-              isSimple 
-                ? "bg-white border border-[#E8E5DF] shadow-xs" 
+              isSimple
+                ? "bg-white border border-[#E8E5DF] shadow-xs"
                 : "bg-white/30 backdrop-blur-xl border border-white/50 shadow-xs"
             )}>
               <span className="text-[11px] font-bold text-gray-500 pl-2 flex items-center gap-1">
@@ -1515,15 +1854,15 @@ export default function AttendanceClient({
                   isSimple ? "border-gray-200 bg-white" : "bg-white/30 backdrop-blur-md border-white/50"
                 )}>
                   <SelectValue placeholder="Select Team Member">
-                    {selectedUserId === currentUser.id 
-                      ? `👤 My Own (${currentUser.name})` 
+                    {selectedUserId === currentUser.id
+                      ? `👤 My Own (${currentUser.name})`
                       : teamMembers.find(m => m.id === selectedUserId)?.name || 'Select Team Member'}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent className={cn(
                   "max-h-72 rounded-2xl border shadow-2xl z-50 text-gray-900",
-                  isSimple 
-                    ? "bg-white border-[#E8E5DF]" 
+                  isSimple
+                    ? "bg-white border-[#E8E5DF]"
                     : "!bg-white/30 backdrop-blur-2xl border-white/50 shadow-[0_20px_50px_rgba(0,0,0,0.15)]"
                 )}>
                   <SelectItem value={currentUser.id} className={cn(
@@ -1533,9 +1872,9 @@ export default function AttendanceClient({
                     👤 My Own Attendance ({currentUser.name})
                   </SelectItem>
                   {departmentMembers.filter(m => m.id !== currentUser.id).map(member => (
-                    <SelectItem 
-                      key={member.id} 
-                      value={member.id} 
+                    <SelectItem
+                      key={member.id}
+                      value={member.id}
                       className={cn(
                         "text-xs font-medium cursor-pointer rounded-xl transition-colors",
                         isSimple ? "hover:bg-amber-50" : "hover:bg-white/50 focus:bg-white/60 focus:text-gray-900"
@@ -1660,12 +1999,14 @@ export default function AttendanceClient({
             </div>
           )}
 
-          {myPlannedLeaves.length > 0 && (
+          {myPlannedLeaves.length > 0 && showSunriseQuickPanel && (
             <div className={cn(
               "rounded-2xl p-3 shadow-xs space-y-2 transition-all",
               isSimple
                 ? "bg-white border border-[#E8E5DF]"
-                : "bg-white/35 backdrop-blur-xl border border-white/50"
+                : isSunrise
+                  ? "bg-white/88 backdrop-blur-xl border border-white/95"
+                  : "bg-white/35 backdrop-blur-xl border border-white/50"
             )}>
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-[11px] font-black uppercase tracking-wider text-gray-700 flex items-center gap-1.5">
@@ -1722,372 +2063,49 @@ export default function AttendanceClient({
 
       {/* ===================== VIEW 1: TEAM DAILY SHEET (NOW FIRST & DEFAULT) ===================== */}
       {activeTab === 'team_sheet' && isManagerOrAdmin && (
-        <div className="space-y-3.5">
-          {/* Top Controls: Date Selector + Stats */}
-          <div className={cn(
-            "rounded-2xl p-3.5 md:p-4 space-y-3 transition-all",
-            isSimple 
-              ? "bg-white border border-[#E8E5DF] shadow-xs" 
-              : "bg-white/30 backdrop-blur-xl border border-white/50 shadow-md"
-          )}>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <div>
-                  <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-0.5">
-                    Select Sheet Date
-                  </label>
-                  <Popover open={datePickerOpen} onOpenChange={setDatePickerOpen}>
-                    <PopoverTrigger
-                      className={cn(
-                        "h-8 px-3 rounded-lg border flex items-center gap-2 font-bold text-xs transition-all cursor-pointer shadow-2xs group",
-                        isSimple 
-                          ? "bg-white border-amber-300 hover:border-[#CC9630] text-gray-800" 
-                          : "bg-white/40 hover:bg-white/60 backdrop-blur-md border-white/60 text-gray-800 shadow-sm"
-                      )}
-                    >
-                      <CalendarIcon className="h-3.5 w-3.5 text-[#CC9630] group-hover:scale-110 transition-transform shrink-0" />
-                      <span className="font-extrabold text-gray-900">
-                        {(() => {
-                          try {
-                            const parsed = parseISO(selectedSheetDate);
-                            return !isNaN(parsed.getTime()) ? format(parsed, 'dd/MM/yyyy') : selectedSheetDate;
-                          } catch {
-                            return selectedSheetDate;
-                          }
-                        })()}
-                      </span>
-                      <span className="text-[11px] text-gray-500 font-semibold">
-                        {(() => {
-                          try {
-                            const parsed = parseISO(selectedSheetDate);
-                            return !isNaN(parsed.getTime()) ? `(${format(parsed, 'EEE')})` : '';
-                          } catch {
-                            return '';
-                          }
-                        })()}
-                      </span>
-                      <ChevronDown className="h-3 w-3 text-gray-400 group-hover:text-gray-700 ml-0.5 transition-colors shrink-0" />
-                    </PopoverTrigger>
-                    <PopoverContent
-                      align="start"
-                      sideOffset={8}
-                      className={cn(
-                        "w-[320px] p-4 rounded-3xl border shadow-2xl z-50 text-gray-800",
-                        isSimple 
-                          ? "bg-white border-[#E8E5DF]" 
-                          : "!bg-white/95 backdrop-blur-2xl border-white/60 shadow-[0_20px_50px_rgba(0,0,0,0.18)]"
-                      )}
-                    >
-                      {/* Calendar Header */}
-                      <div className="flex items-center justify-between pb-3 mb-3 border-b border-gray-100 dark:border-white/20">
-                        <div className="flex items-center gap-2">
-                          <div className="p-1.5 rounded-xl bg-amber-500/15 text-[#CC9630]">
-                            <CalendarIcon className="h-4 w-4" />
-                          </div>
-                          <div>
-                            <span className="text-sm font-black text-gray-900 block leading-tight">
-                              {format(calendarMonth, 'MMMM yyyy')}
-                            </span>
-                            <span className="text-[10px] text-gray-400 font-semibold block">
-                              Select attendance date
-                            </span>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setCalendarMonth(prev => subMonths(prev, 1))}
-                            className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-amber-100/60 text-gray-600 hover:text-[#CC9630] transition-colors cursor-pointer"
-                            title="Previous month"
-                          >
-                            <ChevronLeft className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const now = new Date();
-                              setCalendarMonth(now);
-                            }}
-                            className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-amber-700 hover:bg-amber-100/60 transition-colors cursor-pointer"
-                            title="Go to current month"
-                          >
-                            Today
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setCalendarMonth(prev => addMonths(prev, 1))}
-                            className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-amber-100/60 text-gray-600 hover:text-[#CC9630] transition-colors cursor-pointer"
-                            title="Next month"
-                          >
-                            <ChevronRight className="h-4 w-4" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Day of Week Headers */}
-                      <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-gray-400 mb-2 uppercase tracking-wider">
-                        <div className="text-rose-500">Su</div>
-                        <div>Mo</div>
-                        <div>Tu</div>
-                        <div>We</div>
-                        <div>Th</div>
-                        <div>Fr</div>
-                        <div className="text-amber-600">Sa</div>
-                      </div>
-
-                      {/* Calendar Days */}
-                      <div className="grid grid-cols-7 gap-1">
-                        {renderCustomCalendarDays()}
-                      </div>
-
-                      {/* Quick Presets Footer */}
-                      <div className="flex items-center justify-between pt-3 mt-3 border-t border-gray-100 dark:border-white/20">
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedSheetDate(todayStr);
-                              setCalendarMonth(new Date());
-                              setDatePickerOpen(false);
-                            }}
-                            className="px-2.5 py-1 rounded-lg text-xs font-bold text-white bg-[#CC9630] hover:bg-[#b58326] transition-colors cursor-pointer shadow-2xs"
-                          >
-                            Today
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const y = subDays(new Date(), 1);
-                              const yStr = format(y, 'yyyy-MM-dd');
-                              setSelectedSheetDate(yStr);
-                              setCalendarMonth(y);
-                              setDatePickerOpen(false);
-                            }}
-                            className="px-2.5 py-1 rounded-lg text-xs font-bold text-gray-700 hover:bg-amber-50 transition-colors border border-gray-200 cursor-pointer"
-                          >
-                            Yesterday
-                          </button>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setDatePickerOpen(false)}
-                          className="text-xs font-semibold text-gray-400 hover:text-gray-700 transition-colors cursor-pointer"
-                        >
-                          Close
-                        </button>
-                      </div>
-                    </PopoverContent>
-                  </Popover>
-                </div>
-                <div className="pt-3.5 flex items-center gap-1.5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setSelectedSheetDate(todayStr)}
-                    className={cn(
-                      "h-8 px-3 rounded-lg text-xs font-bold hover:bg-amber-50 cursor-pointer",
-                      selectedSheetDate === todayStr 
-                        ? "bg-amber-500 text-white border-amber-500 shadow-2xs hover:bg-amber-600" 
-                        : isSimple ? "border-amber-300 bg-white text-[#CC9630]" : "border-white/50 bg-white/30 backdrop-blur-md hover:bg-white/50 text-amber-900"
-                    )}
-                  >
-                    Today
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      const y = subDays(new Date(), 1);
-                      setSelectedSheetDate(format(y, 'yyyy-MM-dd'));
-                    }}
-                    className={cn(
-                      "h-8 px-3 rounded-lg text-xs font-bold hover:bg-amber-50 cursor-pointer",
-                      selectedSheetDate === format(subDays(new Date(), 1), 'yyyy-MM-dd')
-                        ? "bg-amber-500 text-white border-amber-500 shadow-2xs hover:bg-amber-600" 
-                        : isSimple ? "border-gray-200 bg-white text-gray-700" : "border-white/50 bg-white/30 backdrop-blur-md hover:bg-white/50 text-gray-800"
-                    )}
-                  >
-                    Yesterday
-                  </Button>
-                  {isDateFiltered && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() => setSelectedSheetDate(todayStr)}
-                      className="h-8 px-2 text-xs font-bold text-amber-600 hover:text-amber-800 hover:bg-amber-50 cursor-pointer"
-                    >
-                      Reset to Today
-                    </Button>
-                  )}
-                </div>
+        <div className="space-y-3">
+          {renderSunriseKpiRow()}
+          {holidayMap.get(selectedSheetDate) && (
+            <div className={cn(
+              "p-2.5 rounded-xl border flex items-center gap-2.5 text-xs font-bold transition-all",
+              holidayMap.get(selectedSheetDate)?.type === 'HOLIDAY'
+                ? "bg-purple-50/90 text-purple-900 border-purple-200 shadow-2xs"
+                : "bg-blue-50/90 text-blue-900 border-blue-200 shadow-2xs"
+            )}>
+              <span className="text-base">
+                {holidayMap.get(selectedSheetDate)?.type === 'HOLIDAY' ? '🏖️' : '✨'}
+              </span>
+              <div className="flex-1">
+                <span className="font-extrabold text-xs text-gray-900 mr-2">
+                  {holidayMap.get(selectedSheetDate)?.name}
+                </span>
+                <span className="text-[10px] font-medium text-gray-600">
+                  {holidayMap.get(selectedSheetDate)?.type === 'HOLIDAY' ? 'Official Holiday' : 'Optional Holiday'}
+                </span>
               </div>
             </div>
-
-            {/* Holiday Notice for Selected Sheet Date */}
-            {holidayMap.get(selectedSheetDate) && (
-              <div className={cn(
-                "p-2.5 rounded-xl border flex items-center gap-2.5 text-xs font-bold transition-all",
-                holidayMap.get(selectedSheetDate)?.type === 'HOLIDAY'
-                  ? "bg-purple-50/80 text-purple-900 border-purple-200 shadow-2xs"
-                  : "bg-blue-50/80 text-blue-900 border-blue-200 shadow-2xs"
-              )}>
-                <span className="text-base">
-                  {holidayMap.get(selectedSheetDate)?.type === 'HOLIDAY' ? '🏖️' : '✨'}
-                </span>
-                <div className="flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-extrabold text-xs text-gray-900">
-                      {holidayMap.get(selectedSheetDate)?.name}
-                    </span>
-                    <span className={cn(
-                      "px-2 py-0.2 rounded-full text-[9px] font-black uppercase tracking-wider",
-                      holidayMap.get(selectedSheetDate)?.type === 'HOLIDAY'
-                        ? "bg-purple-200 text-purple-900"
-                        : "bg-blue-200 text-blue-900"
-                    )}>
-                      {holidayMap.get(selectedSheetDate)?.type === 'HOLIDAY' ? 'Official Holiday' : 'Optional Holiday'}
-                    </span>
-                  </div>
-                  <span className="text-[10px] font-normal text-gray-600 block">
-                    {holidayMap.get(selectedSheetDate)?.type === 'HOLIDAY'
-                      ? 'No daily tasks scheduled on this day. Due dates cannot end on this holiday.'
-                      : 'Optional holiday: Employees may take optional leave or work normally.'}
-                    {holidayMap.get(selectedSheetDate)?.description ? ` • ${holidayMap.get(selectedSheetDate)?.description}` : ''}
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {/* Quick KPI stats - Department & Company Stats */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-gray-100/60">
-              <div className={cn(
-                "p-2 rounded-xl border text-center transition-all",
-                isSimple ? "bg-gray-50 border-gray-200" : "bg-white/30 backdrop-blur-md border-white/50"
-              )}>
-                <span className="text-[9.5px] font-bold text-gray-500 uppercase tracking-wider block">
-                  {selectedDepartment === 'all' ? 'Total Members' : `${selectedDepartment} Members`}
-                </span>
-                <span className="text-lg font-black text-gray-900">{teamTodayStats.total}</span>
-                {selectedDepartment !== 'all' && (
-                  <span className="text-[9px] text-gray-500 font-bold block leading-tight">
-                    (Total: {companyTodayStats.total})
-                  </span>
-                )}
-              </div>
-              <div className={cn(
-                "p-2 rounded-xl border text-center transition-all",
-                isSimple ? "bg-emerald-50 border border-emerald-200" : "bg-emerald-500/10 backdrop-blur-md border-emerald-400/30"
-              )}>
-                <span className="text-[9.5px] font-bold text-emerald-700 uppercase tracking-wider block">Present (Checked In)</span>
-                <span className="text-lg font-black text-emerald-800">{teamTodayStats.present}</span>
-                {selectedDepartment !== 'all' && (
-                  <span className="text-[9px] text-emerald-700/80 font-bold block leading-tight">
-                    (Total: {companyTodayStats.present})
-                  </span>
-                )}
-              </div>
-              <div className={cn(
-                "p-2 rounded-xl border text-center transition-all",
-                isSimple ? "bg-amber-50 border border-amber-200" : "bg-amber-500/10 backdrop-blur-md border-amber-400/30"
-              )}>
-                <span className="text-[9.5px] font-bold text-amber-700 uppercase tracking-wider block">Half Day</span>
-                <span className="text-lg font-black text-amber-800">{teamTodayStats.halfDay}</span>
-                {selectedDepartment !== 'all' && (
-                  <span className="text-[9px] text-amber-700/80 font-bold block leading-tight">
-                    (Total: {companyTodayStats.halfDay})
-                  </span>
-                )}
-              </div>
-              <div className={cn(
-                "p-2 rounded-xl border text-center transition-all",
-                isSimple ? "bg-rose-50 border border-rose-200" : "bg-rose-500/10 backdrop-blur-md border-rose-400/30"
-              )}>
-                <span className="text-[9.5px] font-bold text-rose-700 uppercase tracking-wider block">Absent (Not Checked In)</span>
-                <span className="text-lg font-black text-rose-800">{teamTodayStats.absent}</span>
-                {selectedDepartment !== 'all' && (
-                  <span className="text-[9px] text-rose-700/80 font-bold block leading-tight">
-                    (Total: {companyTodayStats.absent})
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
+          )}
+          {renderDepartmentPills()}
 
           {/* Members Table - Page-wise by Department */}
           <div className={cn(
-            "rounded-2xl shadow-md overflow-hidden p-3 md:p-3.5 transition-all space-y-2.5",
-            isSimple 
-              ? "bg-white border border-[#E8E5DF]" 
-              : "bg-white/30 backdrop-blur-xl border border-white/50 shadow-md"
+            "rounded-2xl shadow-md overflow-hidden p-3 md:p-4 transition-all space-y-2.5",
+            isSimple
+              ? "bg-white border border-[#E8E5DF]"
+              : isSunrise
+                ? "bg-white/88 backdrop-blur-xl border border-white/95 shadow-[0_10px_30px_rgba(170,110,45,0.08)]"
+                : "bg-white/30 backdrop-blur-xl border border-white/50 shadow-md"
           )}>
-            {/* 1. Department Page Switcher Strip (Horizontal Pills) */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin">
-              <button
-                type="button"
-                onClick={() => setSelectedDepartment('all')}
-                className={cn(
-                  "px-2.5 py-1 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shrink-0 cursor-pointer shadow-2xs",
-                  selectedDepartment === 'all'
-                    ? "bg-gray-900 text-white shadow-xs"
-                    : "bg-white/50 hover:bg-white text-gray-700 border border-gray-200/80"
-                )}
-                title="View all team members across all departments"
-              >
-                <Building2 className="h-3 w-3" />
-                <span>All Departments</span>
-                <span className={cn(
-                  "px-1.5 py-0.2 rounded-full text-[10px] font-black leading-none",
-                  selectedDepartment === 'all' ? "bg-white/20 text-white" : "bg-gray-200 text-gray-700"
-                )}>
-                  {teamMembers.length}
-                </span>
-              </button>
-
-              <div className="h-4 w-px bg-gray-300/70 shrink-0 mx-0.5" />
-
-              {departmentPages.map((dept, idx) => {
-                const isCurrent = selectedDepartment.toLowerCase() === dept.name.toLowerCase();
-                return (
-                  <button
-                    key={dept.name}
-                    type="button"
-                    onClick={() => setSelectedDepartment(dept.name)}
-                    className={cn(
-                      "px-2.5 py-1 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shrink-0 cursor-pointer shadow-2xs",
-                      isCurrent
-                        ? "bg-[#CC9630] text-white shadow-sm ring-2 ring-[#CC9630]/30"
-                        : "bg-white/50 hover:bg-white text-gray-700 border border-gray-200/80"
-                    )}
-                    title={`Page ${idx + 1}: ${dept.name} Department (${dept.count} members)`}
-                  >
-                    <span className={cn(
-                      "w-4 h-4 rounded-full text-[9.5px] font-black flex items-center justify-center shrink-0",
-                      isCurrent ? "bg-white text-[#CC9630]" : "bg-amber-100 text-amber-900"
-                    )}>
-                      {idx + 1}
-                    </span>
-                    <span>{dept.name}</span>
-                    <span className={cn(
-                      "px-1.5 py-0.2 rounded-full text-[10px] font-black leading-none",
-                      isCurrent ? "bg-black/20 text-white" : "bg-gray-200 text-gray-700"
-                    )}>
-                      {dept.count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* 2. Prominent Department Page Info Banner */}
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-300/50 backdrop-blur-md">
+            {/* Prominent Department Page Info Banner */}
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 pb-2 border-b border-gray-100/80 transition-all">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="px-2 py-0.5 rounded-lg bg-[#CC9630] text-white text-[10.5px] font-black shadow-2xs tracking-wider uppercase">
-                  {selectedDepartment === 'all' 
-                    ? 'ALL DEPARTMENTS VIEW' 
-                    : `PAGE ${currentDeptPageIndex + 1} OF ${departmentPages.length}`}
-                </span>
+                <div className={cn(
+                  "w-8 h-8 rounded-xl text-white flex items-center justify-center shrink-0 shadow-xs",
+                  isSimple ? "bg-[#DE5B49]" : isSunrise ? "bg-gradient-to-br from-[#F59E0B] to-[#EA7B12]" : "bg-[#CC9630]"
+                )}>
+                  <Users className="h-4 w-4" />
+                </div>
                 <div className="flex items-center gap-1.5">
-                  <Building2 className="h-4 w-4 text-[#CC9630]" />
                   <h3 className="text-sm font-black text-gray-900">
                     {selectedDepartment === 'all' ? 'All Team Members' : `${selectedDepartment} Department`}
                   </h3>
@@ -2095,37 +2113,58 @@ export default function AttendanceClient({
                 <span className="text-xs text-gray-600 font-bold">
                   • {filteredMembers.length} {filteredMembers.length === 1 ? 'member' : 'members'}
                 </span>
-                <span className="text-[10.5px] font-bold text-emerald-800 bg-emerald-100/90 px-2 py-0.2 rounded-full border border-emerald-300">
-                  🟢 {teamTodayStats.present} Present
+                <span className="text-[10.5px] font-bold text-emerald-800 bg-emerald-100/90 px-2 py-0.5 rounded-full border border-emerald-300">
+                  ● {teamTodayStats.present} Present
                 </span>
                 {teamTodayStats.halfDay > 0 && (
-                  <span className="text-[10.5px] font-bold text-amber-800 bg-amber-100/90 px-2 py-0.2 rounded-full border border-amber-300">
-                    🟡 {teamTodayStats.halfDay} Half Day
+                  <span className="text-[10.5px] font-bold text-amber-800 bg-amber-100/90 px-2 py-0.5 rounded-full border border-amber-300">
+                    ● {teamTodayStats.halfDay} Half Day
                   </span>
                 )}
                 {teamTodayStats.absent > 0 && (
-                  <span className="text-[10.5px] font-bold text-rose-800 bg-rose-100/90 px-2 py-0.2 rounded-full border border-rose-300">
-                    🔴 {teamTodayStats.absent} Absent
+                  <span className="text-[10.5px] font-bold text-rose-800 bg-rose-100/90 px-2 py-0.5 rounded-full border border-rose-300">
+                    ● {teamTodayStats.absent} Absent
                   </span>
                 )}
               </div>
 
-              {/* Department Page Quick Pagination Controls (Top) */}
-              <div className="flex items-center gap-1 shrink-0 self-end sm:self-auto">
+              {/* Department Page Quick Pagination Controls + Quick Check-In toggle */}
+              <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-auto flex-wrap">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setShowSunriseQuickPanel((prev) => !prev)}
+                  className={cn(
+                    "h-7 px-2.5 text-[11px] font-bold rounded-lg cursor-pointer shadow-2xs border",
+                    showSunriseQuickPanel
+                      ? isSimple
+                        ? "bg-[#DE5B49] text-white border-[#DE5B49]"
+                        : "bg-gradient-to-r from-[#F59E0B] to-[#EA7B12] text-white border-amber-400"
+                      : "bg-white hover:bg-amber-50 text-gray-700 border-amber-200/80"
+                  )}
+                  title="Open Quick Check-In & Leave Status"
+                >
+                  Quick Check-In
+                </Button>
+
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
                   disabled={selectedDepartment === 'all' ? false : currentDeptPageIndex <= 0}
                   onClick={goToPrevDept}
-                  className="h-7 px-2 text-xs font-bold gap-1 rounded-lg bg-white/80 hover:bg-white text-gray-800 border-amber-300/70 cursor-pointer shadow-2xs disabled:opacity-40"
+                  className="h-7 px-2 text-xs font-bold gap-1 rounded-lg bg-white/90 hover:bg-white text-gray-800 border-gray-200 cursor-pointer shadow-2xs disabled:opacity-40"
                   title={currentDeptPageIndex > 0 ? `Previous: Page ${currentDeptPageIndex} (${departmentPages[currentDeptPageIndex - 1]?.name})` : 'Previous department page'}
                 >
-                  <ChevronLeft className="h-3.5 w-3.5 text-[#CC9630]" />
+                  <ChevronLeft className="h-3.5 w-3.5 text-gray-600" />
                   <span>Prev Dept</span>
                 </Button>
 
-                <span className="px-2 py-0.5 text-xs font-black text-gray-800 font-mono bg-white/60 rounded-md border border-gray-200">
+                <span className={cn(
+                  "px-2 py-0.5 text-xs font-black text-gray-800 font-mono rounded-md border",
+                  isSunrise ? "bg-[#FAF5EE] border-amber-200/60" : "bg-white/60 border-gray-200"
+                )}>
                   {selectedDepartment === 'all' ? `All (${departmentPages.length})` : `${currentDeptPageIndex + 1} / ${departmentPages.length}`}
                 </span>
 
@@ -2135,29 +2174,31 @@ export default function AttendanceClient({
                   variant="outline"
                   disabled={selectedDepartment === 'all' ? false : currentDeptPageIndex >= departmentPages.length - 1}
                   onClick={goToNextDept}
-                  className="h-7 px-2 text-xs font-bold gap-1 rounded-lg bg-white/80 hover:bg-white text-gray-800 border-amber-300/70 cursor-pointer shadow-2xs disabled:opacity-40"
+                  className="h-7 px-2 text-xs font-bold gap-1 rounded-lg bg-white/90 hover:bg-white text-gray-800 border-gray-200 cursor-pointer shadow-2xs disabled:opacity-40"
                   title={currentDeptPageIndex < departmentPages.length - 1 ? `Next: Page ${currentDeptPageIndex + 2} (${departmentPages[currentDeptPageIndex + 1]?.name})` : 'Next department page'}
                 >
                   <span>Next Dept</span>
-                  <ChevronRight className="h-3.5 w-3.5 text-[#CC9630]" />
+                  <ChevronRight className="h-3.5 w-3.5 text-gray-600" />
                 </Button>
               </div>
             </div>
 
             {/* 3. Search and Secondary Filter Row */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 pb-2.5 border-b border-gray-100/60">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 pb-2 border-b border-gray-100/80">
               <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                <div className="relative w-full sm:w-60">
+                <div className="relative w-full sm:w-64">
                   <Search className="h-3.5 w-3.5 text-gray-400 absolute left-2.5 top-2.5" />
-                  <Input 
-                    placeholder={selectedDepartment === 'all' ? "Search team member..." : `Search in ${selectedDepartment}...`}
+                  <Input
+                    placeholder={selectedDepartment === 'all' ? "Search team member, email or role..." : `Search in ${selectedDepartment}...`}
                     value={searchMember}
                     onChange={(e) => setSearchMember(e.target.value)}
                     className={cn(
                       "pl-8 h-8 text-xs transition-all rounded-xl",
-                      isSimple 
-                        ? "bg-gray-50 border-gray-200" 
-                        : "bg-white/30 backdrop-blur-md border-white/50 text-gray-800 placeholder:text-gray-500"
+                      isSimple
+                        ? "bg-gray-50 border-gray-200"
+                        : isSunrise
+                          ? "bg-[#FAF7F2] border-amber-200/70 text-gray-800 placeholder:text-gray-400"
+                          : "bg-white/30 backdrop-blur-md border-white/50 text-gray-800 placeholder:text-gray-500"
                     )}
                   />
                   {searchMember && (
@@ -2177,20 +2218,26 @@ export default function AttendanceClient({
                     <Select value={selectedDepartment} onValueChange={(val) => { if (val) setSelectedDepartment(val); }}>
                       <SelectTrigger className={cn(
                         "h-8 min-w-[170px] font-bold text-xs text-gray-800 rounded-xl",
-                        isSimple ? "border-gray-200 bg-white" : "bg-white/30 backdrop-blur-md border-white/50 text-gray-800"
+                        isSimple
+                          ? "border-gray-200 bg-white"
+                          : isSunrise
+                            ? "border-amber-200/70 bg-white text-gray-800"
+                            : "bg-white/30 backdrop-blur-md border-white/50 text-gray-800"
                       )}>
                         <div className="flex items-center gap-1.5">
-                          <Building2 className="h-3.5 w-3.5 text-[#CC9630]" />
+                          <Building2 className={cn("h-3.5 w-3.5", isSunrise ? "text-[#EA7B12]" : "text-[#CC9630]")} />
                           <SelectValue placeholder="Select Department Page">
-                            {selectedDepartment === 'all' ? '🏢 All Departments' : `Pg ${currentDeptPageIndex + 1}: ${selectedDepartment}`}
+                            {selectedDepartment === 'all' ? 'All Departments' : `Pg ${currentDeptPageIndex + 1}: ${selectedDepartment}`}
                           </SelectValue>
                         </div>
                       </SelectTrigger>
                       <SelectContent className={cn(
                         "max-h-72 rounded-2xl border shadow-2xl z-50 text-gray-900",
-                        isSimple 
-                          ? "bg-white border-[#E8E5DF]" 
-                          : "!bg-white/30 backdrop-blur-2xl border-white/50 shadow-[0_20px_50px_rgba(0,0,0,0.15)]"
+                        isSimple
+                          ? "bg-white border-[#E8E5DF]"
+                          : isSunrise
+                            ? "!bg-white/95 backdrop-blur-2xl border-amber-100"
+                            : "!bg-white/30 backdrop-blur-2xl border-white/50 shadow-[0_20px_50px_rgba(0,0,0,0.15)]"
                       )}>
                         <SelectItem value="all" className={cn(
                           "font-bold text-[#CC9630] cursor-pointer rounded-xl transition-colors",
@@ -2199,9 +2246,9 @@ export default function AttendanceClient({
                           🏢 All Departments ({teamMembers.length})
                         </SelectItem>
                         {departmentPages.map((dept, idx) => (
-                          <SelectItem 
-                            key={dept.name} 
-                            value={dept.name} 
+                          <SelectItem
+                            key={dept.name}
+                            value={dept.name}
                             className={cn(
                               "text-xs font-medium cursor-pointer rounded-xl transition-colors",
                               isSimple ? "hover:bg-amber-50" : "hover:bg-white/50 focus:bg-white/60 focus:text-gray-900"
@@ -2216,12 +2263,25 @@ export default function AttendanceClient({
                 )}
               </div>
 
-              {selectedSheetDate < todayStr && (
-                <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-900 bg-amber-500/15 px-2.5 py-1 rounded-full border border-amber-300">
-                  <Clock className="h-3 w-3 text-amber-600" />
-                  Past Date ({selectedSheetDate}) {isManagerOrAdmin ? "— Editable" : "— Read Only"}
-                </div>
-              )}
+              <div className="flex items-center gap-2 flex-wrap">
+                {selectedSheetDate < todayStr && (
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-900 bg-amber-500/15 px-2.5 py-1 rounded-full border border-amber-300">
+                    <Clock className="h-3 w-3 text-amber-600" />
+                    Past Date ({selectedSheetDate}) {isManagerOrAdmin ? "— Editable" : "— Read Only"}
+                  </div>
+                )}
+                {isDateFiltered && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setSelectedSheetDate(todayStr)}
+                    className="h-7 px-2 text-xs font-bold text-amber-700 hover:text-amber-900 hover:bg-amber-50 cursor-pointer"
+                  >
+                    Reset to Today
+                  </Button>
+                )}
+                {renderSheetDatePopover(true)}
+              </div>
             </div>
 
             {/* Cross-Department Search Helper (If user searches someone on another department page) */}
@@ -2251,19 +2311,24 @@ export default function AttendanceClient({
               <table className="w-full text-xs min-w-[920px]">
                 <thead className={cn(
                   "border-b transition-all",
-                  isSimple ? "bg-gray-50 border-gray-100" : "bg-white/20 backdrop-blur-md border-white/30"
+                  isSimple
+                    ? "bg-gray-50 border-gray-100"
+                    : isSunrise
+                      ? "bg-[#FAF5EE] border-amber-100/80"
+                      : "bg-white/20 backdrop-blur-md border-white/30"
                 )}>
                   <tr className="text-left text-[10.5px] font-bold text-gray-500 uppercase tracking-wider">
-                    <th className="py-2 px-2.5 pl-3">Member Name</th>
-                    <th className="py-2 px-2.5">Role & Department</th>
-                    <th className="py-2 px-2.5 text-center">Status</th>
-                    <th className="py-2 px-2.5 text-center min-w-[115px]">Check In / Out</th>
-                    <th className="py-2 px-2.5 text-center min-w-[115px]">Working Time</th>
-                    <th className="py-2 px-2.5 text-center min-w-[260px]">Breaks Taken</th>
+                    <th className="py-2.5 px-2.5 pl-3 w-10">#</th>
+                    <th className="py-2.5 px-2.5">Member Name</th>
+                    <th className="py-2.5 px-2.5">Role & Department</th>
+                    <th className="py-2.5 px-2.5 text-center">Status</th>
+                    <th className="py-2.5 px-2.5 text-center min-w-[115px]">Check In / Out</th>
+                    <th className="py-2.5 px-2.5 text-center min-w-[115px]">Working Time</th>
+                    <th className="py-2.5 px-2.5 text-center min-w-[260px]">Breaks Taken</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100/80">
-                  {filteredMembers.map((member) => {
+                  {filteredMembers.map((member, mIdx) => {
                     const rawRecord = getRecord(member.id, selectedSheetDate);
                     const isToday = selectedSheetDate === todayStr;
 
@@ -2300,7 +2365,7 @@ export default function AttendanceClient({
                             };
                           }
                         }
-                      } catch {}
+                      } catch { }
                     }
 
                     const sheetDateObj = parseISO(selectedSheetDate);
@@ -2316,8 +2381,8 @@ export default function AttendanceClient({
                     let computedStatus: 'PRESENT' | 'HALF_DAY' | 'ABSENT' | 'HOLIDAY' | undefined = record?.status;
                     if (record?.checkInTime) {
                       const inMs = new Date(record.checkInTime).getTime();
-                      const outTimeObj = record.checkOutTime 
-                        ? new Date(record.checkOutTime) 
+                      const outTimeObj = record.checkOutTime
+                        ? new Date(record.checkOutTime)
                         : (workInfo.isAutoCheckedOut ? new Date(`${selectedSheetDate}T19:10:00`) : null);
 
                       if (outTimeObj) {
@@ -2346,7 +2411,10 @@ export default function AttendanceClient({
 
                     return (
                       <tr key={member.id} className="hover:bg-amber-50/30 transition-colors">
-                        <td className="py-2 px-2.5 pl-3">
+                        <td className="py-2 px-2.5 pl-3 text-[11px] font-bold text-gray-500 font-mono">
+                          {String(mIdx + 1).padStart(2, '0')}
+                        </td>
+                        <td className="py-2 px-2.5">
                           <div className="flex items-center gap-2.5">
                             <div className="w-7 h-7 rounded-full bg-amber-100 text-amber-800 font-black text-[11px] flex items-center justify-center border border-amber-300 shrink-0">
                               {member.name.substring(0, 2).toUpperCase()}
@@ -2511,8 +2579,8 @@ export default function AttendanceClient({
                               {breaksList.map((b: any, bIdx: number) => {
                                 const titleDetails = `Break: ${b.type}\nStart: ${formatTimeOnly(b.startTime, true)}\nEnd: ${b.endTime ? formatTimeOnly(b.endTime, true) : 'Ongoing'}\nDuration: ${formatDurationMinutes(b.durationSeconds)}`;
                                 return (
-                                  <div 
-                                    key={bIdx} 
+                                  <div
+                                    key={bIdx}
                                     title={titleDetails}
                                     className="inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-900 border border-amber-300/60 shadow-2xs hover:bg-amber-500/20 transition-colors whitespace-nowrap"
                                   >
@@ -2524,7 +2592,7 @@ export default function AttendanceClient({
                                 );
                               })}
                               {record?.currentBreakStart && (
-                                <div 
+                                <div
                                   title={`Started live break at ${formatTimeOnly(record.currentBreakStart, true)}`}
                                   className="inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-950 border border-amber-400 animate-pulse whitespace-nowrap"
                                 >
@@ -2544,69 +2612,6 @@ export default function AttendanceClient({
                   })}
                 </tbody>
               </table>
-            </div>
-
-            {/* 4. Bottom Department Pagination Bar */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 mt-1 border-t border-gray-100/70">
-              <div className="text-xs text-gray-600 font-semibold">
-                {selectedDepartment === 'all' ? (
-                  <span>
-                    Showing all <strong className="font-black text-gray-900">{filteredMembers.length}</strong> team members across <strong className="font-black text-gray-900">{departmentPages.length}</strong> departments
-                  </span>
-                ) : (
-                  <span>
-                    Page <strong className="font-black text-gray-900">{currentDeptPageIndex + 1}</strong> of <strong className="font-black text-gray-900">{departmentPages.length}</strong> — Showing <strong className="font-black text-gray-900">{filteredMembers.length}</strong> {filteredMembers.length === 1 ? 'member' : 'members'} in <strong className="font-black text-amber-900">{selectedDepartment}</strong> Department
-                  </span>
-                )}
-              </div>
-
-              {/* Numbered Page Buttons by Department */}
-              <div className="flex items-center gap-1 flex-wrap justify-center">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={selectedDepartment === 'all' ? false : currentDeptPageIndex <= 0}
-                  onClick={goToPrevDept}
-                  className="h-7 px-2.5 text-xs font-bold rounded-lg border-gray-200 bg-white/70 hover:bg-white text-gray-700 cursor-pointer disabled:opacity-40"
-                  title="Previous Department Page"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5 mr-0.5" /> Prev
-                </Button>
-
-                {departmentPages.map((dept, idx) => {
-                  const isCurrent = selectedDepartment.toLowerCase() === dept.name.toLowerCase();
-                  return (
-                    <button
-                      key={dept.name}
-                      type="button"
-                      onClick={() => setSelectedDepartment(dept.name)}
-                      title={`Page ${idx + 1}: ${dept.name} (${dept.count} members)`}
-                      className={cn(
-                        "h-7 min-w-7 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1 shadow-2xs",
-                        isCurrent
-                          ? "bg-[#CC9630] text-white font-black shadow-xs scale-105"
-                          : "bg-white/60 hover:bg-white text-gray-700 border border-gray-200 hover:border-amber-300"
-                      )}
-                    >
-                      <span>{idx + 1}</span>
-                      <span className="hidden md:inline text-[10px] opacity-80">{dept.name}</span>
-                    </button>
-                  );
-                })}
-
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={selectedDepartment === 'all' ? false : currentDeptPageIndex >= departmentPages.length - 1}
-                  onClick={goToNextDept}
-                  className="h-7 px-2.5 text-xs font-bold rounded-lg border-gray-200 bg-white/70 hover:bg-white text-gray-700 cursor-pointer disabled:opacity-40"
-                  title="Next Department Page"
-                >
-                  Next <ChevronRight className="h-3.5 w-3.5 ml-0.5" />
-                </Button>
-              </div>
             </div>
           </div>
         </div>
@@ -2684,16 +2689,16 @@ export default function AttendanceClient({
           {/* Calendar Card */}
           <div className={cn(
             "rounded-2xl shadow-md overflow-hidden p-3.5 md:p-4 transition-all",
-            isSimple 
-              ? "bg-white border border-[#E8E5DF]" 
+            isSimple
+              ? "bg-white border border-[#E8E5DF]"
               : "bg-white/30 backdrop-blur-xl border border-white/50 shadow-md"
           )}>
             {/* Calendar Controls */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pb-3 mb-3 border-b border-gray-100/60">
               <div className="flex items-center gap-2">
-                <Button 
-                  variant="outline" 
-                  size="icon" 
+                <Button
+                  variant="outline"
+                  size="icon"
                   onClick={handlePrevMonth}
                   className="h-8 w-8 rounded-lg border-gray-200 hover:bg-amber-50 text-gray-700"
                 >
@@ -2702,16 +2707,16 @@ export default function AttendanceClient({
                 <h3 className="text-base md:text-lg font-black text-gray-900 min-w-[160px] text-center">
                   {format(currentMonthDate, 'MMMM yyyy')}
                 </h3>
-                <Button 
-                  variant="outline" 
-                  size="icon" 
+                <Button
+                  variant="outline"
+                  size="icon"
                   onClick={handleNextMonth}
                   className="h-8 w-8 rounded-lg border-gray-200 hover:bg-amber-50 text-gray-700"
                 >
                   <ChevronRight className="h-4 w-4" />
                 </Button>
-                <Button 
-                  variant="ghost" 
+                <Button
+                  variant="ghost"
                   onClick={handleTodayClick}
                   className="text-xs font-bold text-[#CC9630] hover:bg-amber-50 h-8 px-2.5 rounded-lg"
                 >
@@ -2745,8 +2750,8 @@ export default function AttendanceClient({
             {/* Calendar Days of Week Header */}
             <div className="grid grid-cols-7 gap-1.5 md:gap-2 text-center mb-2">
               {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day, idx) => (
-                <div 
-                  key={day} 
+                <div
+                  key={day}
                   className={cn(
                     "text-[11px] font-black uppercase tracking-wider py-1.5 rounded-lg",
                     idx === 6 ? "text-purple-700 bg-purple-50/60 font-black" : idx === 5 ? "text-amber-800 bg-amber-50/50" : "text-gray-500"
@@ -2805,8 +2810,8 @@ export default function AttendanceClient({
                     <div className="flex items-center justify-between gap-1">
                       <span className={cn(
                         "text-xs md:text-sm font-black rounded-md w-6 h-6 flex items-center justify-center transition-colors shrink-0",
-                        isDayToday 
-                          ? "bg-[#CC9630] text-white shadow-2xs" 
+                        isDayToday
+                          ? "bg-[#CC9630] text-white shadow-2xs"
                           : isOffDay
                             ? "text-purple-700 bg-purple-100/70 font-black"
                             : isOptionalHoliday
@@ -2939,8 +2944,8 @@ export default function AttendanceClient({
                     ) : isHolidayOff ? (
                       <div className={cn(
                         "text-[10px] font-bold text-center py-1 px-1 rounded-lg w-full my-1 flex flex-col items-center justify-center gap-0.2 transition-all",
-                        isDayToday 
-                          ? "bg-purple-50 text-purple-800 border border-purple-300 font-extrabold hover:bg-purple-100" 
+                        isDayToday
+                          ? "bg-purple-50 text-purple-800 border border-purple-300 font-extrabold hover:bg-purple-100"
                           : "bg-purple-50/70 text-purple-700/90 border border-purple-200/70"
                       )}>
                         <span className="flex items-center gap-1 max-w-full px-0.5">
@@ -2952,8 +2957,8 @@ export default function AttendanceClient({
                     ) : isSundayOff ? (
                       <div className={cn(
                         "text-[10px] font-bold text-center py-1.5 rounded-lg w-full my-1 flex items-center justify-center gap-1 transition-all",
-                        isDayToday 
-                          ? "bg-purple-50 text-purple-700 border border-purple-300 font-extrabold hover:bg-purple-100" 
+                        isDayToday
+                          ? "bg-purple-50 text-purple-700 border border-purple-300 font-extrabold hover:bg-purple-100"
                           : "bg-purple-50/70 text-purple-700/90 border border-purple-200/70"
                       )}>
                         <span>🏖️</span>
@@ -3011,8 +3016,8 @@ export default function AttendanceClient({
       )}
 
       {/* ===================== CONFIRMATION POPUP DIALOG ===================== */}
-      <Dialog 
-        open={confirmDialog.open} 
+      <Dialog
+        open={confirmDialog.open}
         onOpenChange={(open) => setConfirmDialog(prev => ({ ...prev, open }))}
       >
         <DialogContent className="max-w-md w-[95vw] p-6 rounded-3xl bg-white text-gray-800 shadow-2xl">
@@ -3165,9 +3170,9 @@ export default function AttendanceClient({
               )}
 
               <DialogFooter className="mt-4">
-                <Button 
-                  type="button" 
-                  variant="outline" 
+                <Button
+                  type="button"
+                  variant="outline"
                   onClick={() => setDialogOpen(false)}
                   className="w-full h-10 font-bold rounded-xl"
                 >
@@ -3271,7 +3276,7 @@ export default function AttendanceClient({
                 <label className="text-xs font-bold text-gray-600 uppercase tracking-wider block mb-1">
                   Reason / Note (Optional)
                 </label>
-                <Input 
+                <Input
                   placeholder={activeDateStr > todayStr ? "e.g. Doctor appointment, Family vacation..." : "e.g. Regular shift, Half day first half..."}
                   value={activeNote}
                   onChange={(e) => setActiveNote(e.target.value)}
@@ -3280,17 +3285,17 @@ export default function AttendanceClient({
               </div>
 
               <DialogFooter className="mt-4 flex gap-2">
-                <Button 
-                  type="button" 
-                  variant="outline" 
+                <Button
+                  type="button"
+                  variant="outline"
                   onClick={() => setDialogOpen(false)}
                   disabled={isSubmitting}
                   className="w-1/2 h-11 font-bold rounded-xl"
                 >
                   Cancel
                 </Button>
-                <Button 
-                  type="button" 
+                <Button
+                  type="button"
                   onClick={() => {
                     if (activeDateStr > todayStr) {
                       submitLeavePlan(

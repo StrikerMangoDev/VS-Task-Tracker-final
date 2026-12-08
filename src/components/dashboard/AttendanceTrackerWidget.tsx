@@ -76,7 +76,7 @@ export function AttendanceTrackerWidget({
   userDepartment,
   userAvatar
 }: AttendanceTrackerWidgetProps) {
-  const { isSimple } = useTheme();
+  const { isSimple, isSunrise } = useTheme();
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
   const [initialCheckDone, setInitialCheckDone] = useState(false);
@@ -1048,35 +1048,35 @@ export function AttendanceTrackerWidget({
                   </div>
                 )}
 
-              {/* Action Buttons */}
-              <div className="flex flex-col gap-2.5">
-                <div className="inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded-xl px-3 py-1.5">
-                  <MapPin className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                  <span>Browser location access is required for Check In &amp; Check Out</span>
-                </div>
-                {checkInError && (
-                  <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 text-left">
-                    {checkInError}
+                {/* Action Buttons */}
+                <div className="flex flex-col gap-2.5">
+                  <div className="inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded-xl px-3 py-1.5">
+                    <MapPin className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                    <span>Browser location access is required for Check In &amp; Check Out</span>
                   </div>
-                )}
-                <button
-                  type="button"
-                  onClick={handleCheckIn}
-                  disabled={isCheckingIn}
-                  className="w-full flex items-center justify-center gap-2.5 py-3.5 px-6 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-700 hover:to-teal-800 text-white font-black text-sm shadow-xl shadow-emerald-600/30 transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed"
-                >
-                  {isCheckingIn ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin text-white" />
-                      <span>Getting Location &amp; Checking In...</span>
-                    </>
-                  ) : (
-                    <>
-                      <LogIn className="h-4 w-4" />
-                      <span>Check In & Start Working</span>
-                    </>
+                  {checkInError && (
+                    <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 text-left">
+                      {checkInError}
+                    </div>
                   )}
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleCheckIn}
+                    disabled={isCheckingIn}
+                    className="w-full flex items-center justify-center gap-2.5 py-3.5 px-6 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-700 hover:to-teal-800 text-white font-black text-sm shadow-xl shadow-emerald-600/30 transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed"
+                  >
+                    {isCheckingIn ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin text-white" />
+                        <span>Getting Location &amp; Checking In...</span>
+                      </>
+                    ) : (
+                      <>
+                        <LogIn className="h-4 w-4" />
+                        <span>Check In & Start Working</span>
+                      </>
+                    )}
+                  </button>
 
                   {isSunday && (
                     <button
@@ -1121,7 +1121,9 @@ export function AttendanceTrackerWidget({
               "h-8 px-2.5 rounded-xl flex items-center gap-2 border text-xs font-semibold select-none",
               isSimple
                 ? "bg-[#FFFFFF] border-[#E8E5DF] text-gray-800 shadow-2xs"
-                : "bg-white/10 backdrop-blur-md border-white/30 text-gray-900 shadow-xs"
+                : isSunrise
+                  ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-100 backdrop-blur-md shadow-2xs"
+                  : "bg-white/10 backdrop-blur-md border-white/30 text-gray-900 shadow-xs"
             )}
             title="Active Working Time"
           >
@@ -1129,7 +1131,7 @@ export function AttendanceTrackerWidget({
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
               <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
             </span>
-            <span className="font-mono font-bold tracking-tight text-emerald-800 text-xs sm:text-[13px]">
+            <span className={cn("font-mono font-bold tracking-tight text-xs sm:text-[13px]", isSunrise ? "text-emerald-200" : "text-emerald-800")}>
               {formatTime(workSeconds)}
             </span>
           </div>
@@ -1145,17 +1147,19 @@ export function AttendanceTrackerWidget({
                 "h-8 px-2.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-all cursor-pointer",
                 isSimple
                   ? "bg-[#FAF9F6] border-[#E8E5DF] text-amber-800 hover:bg-[#F5F3ED]"
-                  : "bg-white/10 hover:bg-white/25 border border-white/30 text-amber-950 font-bold backdrop-blur-md shadow-xs"
+                  : isSunrise
+                    ? "bg-white/12 hover:bg-white/20 border-white/25 text-amber-100 font-bold backdrop-blur-md shadow-2xs"
+                    : "bg-white/10 hover:bg-white/25 border border-white/30 text-amber-950 font-bold backdrop-blur-md shadow-xs"
               )}
               title="Take a Break (Lunch, Tea, etc.)"
             >
               {isStartingBreak ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-700" />
+                <Loader2 className={cn("h-3.5 w-3.5 animate-spin", isSunrise ? "text-amber-300" : "text-amber-700")} />
               ) : (
-                <Coffee className="h-3.5 w-3.5 text-amber-700" />
+                <Coffee className={cn("h-3.5 w-3.5", isSunrise ? "text-amber-300" : "text-amber-700")} />
               )}
               <span className="hidden sm:inline">{isStartingBreak ? 'Starting...' : 'Break'}</span>
-              <ChevronDown className={cn("h-3 w-3 text-amber-800 transition-transform", breakMenuOpen && "rotate-180")} />
+              <ChevronDown className={cn("h-3 w-3 transition-transform", isSunrise ? "text-amber-200" : "text-amber-800", breakMenuOpen && "rotate-180")} />
             </Button>
 
             {/* Break Options Popover */}
@@ -1204,11 +1208,13 @@ export function AttendanceTrackerWidget({
                 "h-8 px-2.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-all cursor-pointer",
                 isSimple
                   ? "bg-white border-[#E8E5DF] text-red-600 hover:bg-red-50 hover:border-red-200"
-                  : "bg-white/10 hover:bg-white/25 border border-white/30 text-red-700 font-bold backdrop-blur-md shadow-xs"
+                  : isSunrise
+                    ? "bg-gradient-to-r from-[#F59E0B] to-[#EA7B12] hover:from-[#D97706] hover:to-[#C25E0A] border-amber-400/50 text-white font-bold shadow-sm shadow-orange-500/20"
+                    : "bg-white/10 hover:bg-white/25 border border-white/30 text-red-700 font-bold backdrop-blur-md shadow-xs"
               )}
               title="Check Out for today"
             >
-              <LogOut className="h-3.5 w-3.5 text-red-600" />
+              <LogOut className={cn("h-3.5 w-3.5", isSunrise ? "text-white" : "text-red-600")} />
               <span className="hidden sm:inline">Check Out</span>
             </Button>
 
@@ -1277,7 +1283,9 @@ export function AttendanceTrackerWidget({
                 "h-8 px-2.5 rounded-xl flex items-center gap-2 border text-xs font-semibold select-none",
                 isSimple
                   ? "bg-[#FFFDF7] border-[#F0ECE4] text-amber-900 shadow-2xs"
-                  : "bg-white/10 backdrop-blur-md border-white/30 text-amber-950 shadow-xs"
+                  : isSunrise
+                    ? "bg-amber-500/20 border-amber-300/40 text-amber-100 backdrop-blur-md shadow-xs"
+                    : "bg-white/10 backdrop-blur-md border-white/30 text-amber-950 shadow-xs"
               )}
               title={`Currently on ${breakType}. Work timer is paused.`}
             >
@@ -1285,10 +1293,10 @@ export function AttendanceTrackerWidget({
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
               </span>
-              <span className="font-bold text-amber-950">
+              <span className={cn("font-bold", isSunrise ? "text-amber-100" : "text-amber-950")}>
                 {breakType}
               </span>
-              <span className="font-mono text-[11px] text-amber-900 bg-amber-100/40 px-1.5 py-0.5 rounded-md font-bold">
+              <span className={cn("font-mono text-[11px] px-1.5 py-0.5 rounded-md font-bold", isSunrise ? "text-amber-200 bg-white/15" : "text-amber-900 bg-amber-100/40")}>
                 {formatTime(breakSeconds)}
               </span>
             </div>
@@ -1302,7 +1310,9 @@ export function AttendanceTrackerWidget({
                 "h-8 px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer",
                 isSimple
                   ? "bg-[#DE5B49] hover:bg-[#C84A35] text-white"
-                  : "bg-[#CC9630]/20 hover:bg-[#CC9630]/35 text-[#3A2805] font-black backdrop-blur-md border border-[#CC9630]/30 shadow-xs"
+                  : isSunrise
+                    ? "bg-gradient-to-r from-[#F59E0B] to-[#EA7B12] hover:from-[#D97706] hover:to-[#C25E0A] text-white border border-amber-400/50 shadow-sm"
+                    : "bg-[#CC9630]/20 hover:bg-[#CC9630]/35 text-[#3A2805] font-black backdrop-blur-md border border-[#CC9630]/30 shadow-xs"
               )}
               title="Click to finish break and resume work timer"
             >
@@ -1472,13 +1482,15 @@ export function AttendanceTrackerWidget({
               "h-8 px-2.5 rounded-xl flex items-center gap-1.5 border text-xs font-medium",
               isSimple
                 ? "bg-[#F5F3ED] border-[#E8E5DF] text-gray-700"
-                : "bg-white/10 backdrop-blur-md border border-white/30 text-gray-800 shadow-xs"
+                : isSunrise
+                  ? "bg-white/12 border-white/20 text-slate-100 backdrop-blur-md"
+                  : "bg-white/10 backdrop-blur-md border border-white/30 text-gray-800 shadow-xs"
             )}
             title="Checked out for today"
           >
-            <Check className="h-3.5 w-3.5 text-emerald-700 font-bold" />
+            <Check className={cn("h-3.5 w-3.5 font-bold", isSunrise ? "text-emerald-300" : "text-emerald-700")} />
             <span className="hidden sm:inline">Checked Out</span>
-            <span className="font-mono text-xs font-bold text-gray-900">
+            <span className={cn("font-mono text-xs font-bold", isSunrise ? "text-white" : "text-gray-900")}>
               ({formatTime(workSeconds)})
             </span>
           </div>
@@ -1489,10 +1501,12 @@ export function AttendanceTrackerWidget({
             onClick={handleCheckIn}
             disabled={isCheckingIn}
             className={cn(
-              "h-8 px-2 rounded-xl text-xs font-semibold flex items-center gap-1 border transition-all text-gray-600 hover:text-gray-900 cursor-pointer",
+              "h-8 px-2 rounded-xl text-xs font-semibold flex items-center gap-1 border transition-all cursor-pointer",
               isSimple
-                ? "bg-white border-[#E8E5DF] hover:bg-[#F5F3ED]"
-                : "border border-white/30 bg-white/10 hover:bg-white/25 text-gray-800 font-bold backdrop-blur-md shadow-xs"
+                ? "bg-white border-[#E8E5DF] text-gray-600 hover:text-gray-900 hover:bg-[#F5F3ED]"
+                : isSunrise
+                  ? "border-white/25 bg-white/12 hover:bg-white/20 text-white font-bold backdrop-blur-md"
+                  : "border border-white/30 bg-white/10 hover:bg-white/25 text-gray-800 font-bold backdrop-blur-md shadow-xs"
             )}
             title="Check In again"
           >

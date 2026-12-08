@@ -189,25 +189,47 @@ export async function applyLeaveDecision(params: {
     tag: `leave-decision-${existing.id}`,
   }).catch(() => {});
 
-  // Send final confirmation email (with APPROVED / REJECTED badge and no action buttons) to applicant + HR/CC list
-  const ccList = (existing.approverEmail || '')
-    .split(',')
-    .map((e) => e.trim())
-    .filter(Boolean);
-  import('@/lib/microsoft-graph')
-    .then(({ sendLeaveDecisionOutlookEmail }) =>
-      sendLeaveDecisionOutlookEmail({
-        senderEmail: actorEmail?.trim() || existing.approver?.email || existing.user.email,
+  // Send final confirmation email (with APPROVED / REJECTED badge and no action buttons) using Settings -> Mail template
+  import('@/lib/outlook-mail-templates')
+    .then(async ({ getOutlookMailTemplate, renderMailTemplateString }) => {
+      const tmpl = await getOutlookMailTemplate('LEAVE_DECISION');
+      if (!tmpl.isEnabled) return;
+
+      const leavePhrase = existing.leaveType === 'HALF_DAY' ? 'half-day leave' : 'leave';
+      const typeLabel = existing.leaveType === 'HALF_DAY' ? 'Half Day Leave' : 'Full Day Leave';
+      const readableDate = formatLeaveDisplayDate(existing.date);
+      const isApproved = decision === 'APPROVED';
+      const remarksText = decisionNote?.trim() ? `Remarks: ${decisionNote.trim()}` : '';
+      const templateVars = {
+        '{{User Name}}': existing.user.name,
+        '{{Approver Name}}': resolvedActorName,
+        '{{Decision}}': isApproved ? 'Approved' : 'Rejected',
+        '{{Leave Date}}': readableDate,
+        '{{Leave Type}}': typeLabel,
+        '{{Leave Phrase}}': leavePhrase,
+        '{{Remarks}}': remarksText,
+      };
+      const senderEmail =
+        tmpl.fromMode === 'FIXED'
+          ? tmpl.fromEmail
+          : actorEmail?.trim() || existing.approver?.email || existing.user.email;
+
+      const { sendLeaveDecisionOutlookEmail } = await import('@/lib/microsoft-graph');
+      await sendLeaveDecisionOutlookEmail({
+        senderEmail,
         applicantEmail: existing.user.email,
         applicantName: existing.user.name,
-        ccEmails: ccList,
+        extraToEmails: tmpl.toEmails,
+        ccEmails: tmpl.ccEmails,
         decision,
         approverName: resolvedActorName,
         leaveDate: existing.date,
         leaveType: existing.leaveType === 'HALF_DAY' ? 'HALF_DAY' : 'ABSENT',
         decisionNote: decisionNote?.trim() || null,
-      })
-    )
+        subjectOverride: renderMailTemplateString(tmpl.subject, templateVars),
+        bodyTextOverride: renderMailTemplateString(tmpl.bodyTemplate, templateVars),
+      });
+    })
     .catch(() => {});
 
   return {

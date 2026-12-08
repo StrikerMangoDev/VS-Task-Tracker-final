@@ -7,6 +7,7 @@ import { getIstDateString } from '@/lib/date/ist';
 import { sendLeaveApprovalOutlookEmail } from '@/lib/microsoft-graph';
 import { buildLeaveApplicationText, formatLeaveDisplayDate } from '@/lib/leave-requests';
 import { sendWebPushToUsers } from '@/lib/web-push';
+import { getOutlookMailTemplate, renderMailTemplateString } from '@/lib/outlook-mail-templates';
 
 export const dynamic = 'force-dynamic';
 
@@ -174,28 +175,34 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Applicant account not found or inactive.' }, { status: 404 });
     }
 
-    // Collect Outlook recipients:
-    //   To:  hr@mangotreetechnology.com
-    //   CC:  gautam@mangotreetechnology.com + Employee's Reporting Manager + optional LEAVE_APPROVER_EMAIL
-    const toEmails = [PRIMARY_HR_RECIPIENT];
-    const primaryToLower = PRIMARY_HR_RECIPIENT.toLowerCase();
+    const leaveAppTemplate = await getOutlookMailTemplate('LEAVE_APPLICATION');
+
+    // Collect Outlook recipients from Settings -> Mail (fallback to Reporting Manager if To list is empty)
+    const configuredTo = leaveAppTemplate.toEmails.filter(Boolean);
+    const toEmails =
+      configuredTo.length > 0
+        ? configuredTo
+        : applicant.manager?.status === 'ACTIVE' && applicant.manager.email
+          ? [applicant.manager.email.trim()]
+          : [PRIMARY_HR_RECIPIENT];
+    const toLowerSet = new Set(toEmails.map((e) => e.trim().toLowerCase()));
 
     const ccEmailMap = new Map<string, string>();
     const addCcEmail = (email?: string | null) => {
       const cleaned = email?.trim();
       if (!cleaned) return;
       const key = cleaned.toLowerCase();
-      if (key === primaryToLower) return;
+      if (toLowerSet.has(key)) return;
       if (!ccEmailMap.has(key)) {
         ccEmailMap.set(key, cleaned);
       }
     };
 
-    for (const defaultCc of DEFAULT_CC_RECIPIENTS) {
-      addCcEmail(defaultCc);
+    for (const configuredCc of leaveAppTemplate.ccEmails) {
+      addCcEmail(configuredCc);
     }
 
-    if (applicant.manager?.status === 'ACTIVE' && applicant.manager.email) {
+    if (leaveAppTemplate.includeManager && applicant.manager?.status === 'ACTIVE' && applicant.manager.email) {
       addCcEmail(applicant.manager.email);
     }
 
@@ -206,11 +213,12 @@ export async function POST(request: Request) {
     }
 
     // Resolve matching active portal users for in-portal notifications + fallback approverId
+    const portalLookupEmails = Array.from(new Set([...toEmails, ...Array.from(ccEmailMap.values()), ...DEFAULT_LEAVE_RECIPIENTS]));
     const fixedApproverUsers = await withDbRetry(() =>
       prisma.user.findMany({
         where: {
           status: 'ACTIVE',
-          OR: DEFAULT_LEAVE_RECIPIENTS.map((email) => ({
+          OR: portalLookupEmails.map((email) => ({
             email: { equals: email, mode: 'insensitive' as const },
           })),
         },
@@ -311,18 +319,42 @@ export async function POST(request: Request) {
       ? `${applicant.department.parent.name} (${applicant.department.name})`
       : applicant.department?.name || 'General';
 
-    const emailResult = await sendLeaveApprovalOutlookEmail({
-      senderEmail: applicant.email,
-      senderName: applicant.name,
-      departmentName: deptLabel,
-      recipientEmails: toEmails,
-      ccEmails,
-      leaveDate: parsed.data.date,
-      leaveType: parsed.data.leaveType,
-      reason: parsed.data.reason || null,
-      approveUrl,
-      rejectUrl,
-    });
+    const typeLabel = parsed.data.leaveType === 'HALF_DAY' ? 'Half Day Leave' : 'Full Day Leave';
+    const leavePhrase = parsed.data.leaveType === 'HALF_DAY' ? 'half-day leave' : 'leave';
+    const readableDate = formatLeaveDisplayDate(parsed.data.date);
+    const trimmedReason = parsed.data.reason?.trim() || '';
+    const templateVars = {
+      '{{User Name}}': applicant.name,
+      '{{User Email}}': applicant.email,
+      '{{Department}}': deptLabel,
+      '{{Leave Date}}': readableDate,
+      '{{Leave Type}}': typeLabel,
+      '{{Leave Phrase}}': leavePhrase,
+      '{{Reason Clause}}': trimmedReason ? ` due to ${trimmedReason}` : '',
+      '{{Reason}}': trimmedReason || 'Personal reason',
+    };
+    const configuredSender =
+      leaveAppTemplate.fromMode === 'FIXED'
+        ? leaveAppTemplate.fromEmail || applicant.email
+        : applicant.email;
+
+    const emailResult = leaveAppTemplate.isEnabled
+      ? await sendLeaveApprovalOutlookEmail({
+          senderEmail: configuredSender,
+          senderName: applicant.name,
+          replyToEmail: applicant.email,
+          departmentName: deptLabel,
+          recipientEmails: toEmails,
+          ccEmails,
+          leaveDate: parsed.data.date,
+          leaveType: parsed.data.leaveType,
+          reason: parsed.data.reason || null,
+          approveUrl,
+          rejectUrl,
+          subjectOverride: renderMailTemplateString(leaveAppTemplate.subject, templateVars),
+          bodyTextOverride: renderMailTemplateString(leaveAppTemplate.bodyTemplate, templateVars),
+        })
+      : { sent: false, configured: true, error: 'Outlook email disabled in Settings -> Mail.' };
 
     const finalLeave = await withDbRetry(() =>
       prisma.leaveRequest.update({
@@ -339,8 +371,6 @@ export async function POST(request: Request) {
     );
 
     // Notify approvers inside portal Mail/Notifications + Desktop Web Push
-    const typeLabel = parsed.data.leaveType === 'HALF_DAY' ? 'Half Day Leave' : 'Full Day Leave';
-    const readableDate = formatLeaveDisplayDate(parsed.data.date);
     const formalMailBody = buildLeaveApplicationText({
       applicantName: applicant.name,
       leaveDate: parsed.data.date,

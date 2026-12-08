@@ -487,3 +487,19 @@ model LeaveRequest {
   @@index([status])
   @@index([createdAt(sort: Desc)])
 }
+
+model OutlookMailTemplate {
+  key            String   @id // 'LEAVE_APPLICATION' | 'LEAVE_DECISION' | 'CHECKIN_REMINDER' | 'OVERDUE_TASK'
+  isEnabled      Boolean  @default(true)
+  fromMode       String   @default("FIXED") // 'FIXED' | 'APPLICANT' | 'APPROVER'
+  fromEmail      String   @default("hr@mangotreetechnology.com")
+  includeManager Boolean  @default(true)
+  toEmails       String[] @default([])
+  ccEmails       String[] @default([])
+  subject        String
+  bodyTemplate   String
+  updatedById    String?
+  updatedByName  String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}

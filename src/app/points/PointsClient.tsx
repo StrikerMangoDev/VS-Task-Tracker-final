@@ -2,27 +2,27 @@
 
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { 
-  Award, 
-  Target, 
-  Sparkles, 
-  ShieldCheck, 
-  TrendingUp, 
-  Clock, 
-  Users, 
-  Brain, 
-  CheckCircle2, 
-  AlertTriangle, 
-  XCircle, 
-  FileText, 
-  Calculator, 
-  RotateCcw, 
-  UserCheck, 
-  Briefcase, 
-  Plus, 
-  Trash2, 
-  Calendar, 
-  Layers, 
+import {
+  Award,
+  Target,
+  Sparkles,
+  ShieldCheck,
+  TrendingUp,
+  Clock,
+  Users,
+  Brain,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  FileText,
+  Calculator,
+  RotateCcw,
+  UserCheck,
+  Briefcase,
+  Plus,
+  Trash2,
+  Calendar,
+  Layers,
   Loader2
 } from 'lucide-react';
 import { format } from 'date-fns';
@@ -298,7 +298,7 @@ export default function PointsClient({
           const parsed = JSON.parse(stored) as DeductionRecord[];
           return isTeamMember ? parsed.filter(r => r.memberId === currentUser.id) : parsed;
         }
-      } catch {}
+      } catch { }
     }
     return [];
   });
@@ -336,9 +336,9 @@ export default function PointsClient({
           setRecords(mapped);
           try {
             localStorage.setItem(storageKey, JSON.stringify(mapped));
-          } catch {}
+          } catch { }
         }
-      } catch {}
+      } catch { }
     }
     syncRecords();
     return () => {
@@ -350,7 +350,7 @@ export default function PointsClient({
     setRecords(newRecords);
     try {
       localStorage.setItem(storageKey, JSON.stringify(newRecords));
-    } catch {}
+    } catch { }
   };
 
   // Toast state for on-screen feedback
@@ -454,7 +454,7 @@ export default function PointsClient({
       saveRecords(updated);
       setIsAddModalOpen(false);
       setDeductionReason('');
-      
+
       // Dispatch update event for Header points badge & approvals widget
       window.dispatchEvent(new Event('points-updated'));
       showToast('Deduction submitted! Sent to Super Admin for verification.', 'success');
@@ -604,57 +604,6 @@ export default function PointsClient({
           </div>
         </div>
       )}
-
-      {/* Top Main Hero Banner */}
-      <div className={cn(
-        "relative rounded-3xl p-6 sm:p-8 overflow-hidden transition-all shadow-sm border",
-        isSimple 
-          ? "bg-white border-[#E8E5DF]" 
-          : "glass-card-static border-white/40 shadow-xl"
-      )}>
-        {/* Subtle Decorative Gradient Glow */}
-        <div className="absolute -top-16 -right-16 w-64 h-64 bg-amber-400/15 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-16 -left-16 w-64 h-64 bg-orange-500/10 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
-          <div className="space-y-2 max-w-3xl">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-100/90 text-amber-800 text-xs font-bold uppercase tracking-wider border border-amber-300/80 shadow-2xs">
-              <Award className="h-3.5 w-3.5 text-amber-600" />
-              <span>Official Performance Evaluation System</span>
-            </div>
-
-            <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-gray-900 tracking-tight flex items-center gap-3">
-              <span>Monthly Employee Performance Evaluation Policy</span>
-            </h1>
-
-            <p className="text-sm sm:text-base text-gray-600 leading-relaxed font-normal">
-              Every employee starts each month with <strong>100 performance points</strong>. These points are evaluated based on work quality, productivity, attendance, ownership, and target completion.
-            </p>
-
-            <div className="pt-1 flex flex-wrap items-center gap-3 text-xs text-gray-500">
-              <span className="flex items-center gap-1.5 font-semibold text-gray-700 bg-black/5 px-2.5 py-1 rounded-lg">
-                <Calendar className="h-3.5 w-3.5 text-amber-600" />
-                <span>Active Cycle: {currentMonthStr}</span>
-              </span>
-              <span className="flex items-center gap-1.5 font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                <span>100 Fresh Points Every Month</span>
-              </span>
-            </div>
-          </div>
-
-          {/* Quick Score Highlight Card */}
-          <div className="flex flex-row lg:flex-col items-center justify-center p-5 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-lg shadow-orange-500/20 shrink-0 w-full sm:w-auto min-w-[200px] gap-3">
-            <div className="p-3 bg-white/20 rounded-xl backdrop-blur-xs">
-              <Award className="h-8 w-8 text-amber-100" />
-            </div>
-            <div className="text-center">
-              <div className="text-3xl font-black tracking-tight leading-none">100 Pts</div>
-              <div className="text-xs font-semibold text-amber-100 mt-1 uppercase tracking-wider">Starting Baseline</div>
-            </div>
-          </div>
-        </div>
-      </div>
 
       {/* Navigation Tabs */}
       <div className="flex items-center gap-2 border-b border-gray-200/80 pb-3 overflow-x-auto no-scrollbar whitespace-nowrap">
@@ -838,7 +787,7 @@ export default function PointsClient({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
               {RATING_TIERS.map((tier) => (
-                <div 
+                <div
                   key={tier.rating}
                   className="rounded-2xl p-4 border border-gray-200/80 bg-white/70 flex flex-col justify-between hover:scale-[1.02] transition-transform shadow-2xs"
                 >
@@ -919,7 +868,7 @@ export default function PointsClient({
                   const pointsRemaining = param.points - currentDeduction;
 
                   return (
-                    <div 
+                    <div
                       key={param.id}
                       className="p-4 rounded-2xl bg-white/60 border border-gray-200/70 hover:border-amber-300/80 transition-all space-y-3"
                     >
@@ -940,8 +889,8 @@ export default function PointsClient({
                           </span>
                           <span className={cn(
                             "text-xs font-black px-2.5 py-1 rounded-lg border",
-                            currentDeduction > 0 
-                              ? "bg-rose-50 text-rose-700 border-rose-200" 
+                            currentDeduction > 0
+                              ? "bg-rose-50 text-rose-700 border-rose-200"
                               : "bg-emerald-50 text-emerald-700 border-emerald-200"
                           )}>
                             {pointsRemaining} / {param.points} pts
@@ -1245,7 +1194,7 @@ export default function PointsClient({
                         <Plus className="h-4 w-4" /> Deduct
                       </button>
                     ) : (
-                      <span 
+                      <span
                         className="text-gray-600 text-xs font-bold flex items-center gap-1 select-none"
                         title={`Only ${member.manager?.name || 'Assigned Manager'} can cut points for this user`}
                       >
@@ -1320,70 +1269,70 @@ export default function PointsClient({
                     {records.map((r) => {
                       const canDeleteRow = isSuperAdmin || manageableMembers.some(m => m.id === r.memberId);
                       return (
-                      <tr key={r.id} className="hover:bg-white/70 transition-colors">
-                        <td className="py-3.5 px-4 text-gray-950 font-bold whitespace-nowrap">{r.date}</td>
-                        <td className="py-3.5 px-4 font-black text-gray-950 text-xs">{r.memberName}</td>
-                        <td className="py-3.5 px-4 text-center font-black text-rose-600 text-sm whitespace-nowrap">
-                          -{r.pointsDeducted} pts
-                        </td>
-                        <td className="py-3.5 px-4 text-gray-950 font-semibold max-w-xs">{r.reason}</td>
-                        <td className="py-3.5 px-4 text-gray-950 font-bold">{r.recordedBy}</td>
-                        <td className="py-3.5 px-4 whitespace-nowrap">
-                          {r.status === 'PENDING' ? (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black bg-amber-100 text-amber-950 border border-amber-300 shadow-2xs">
-                              <Clock className="h-3.5 w-3.5 text-amber-700 animate-pulse" />
-                              <span>Pending Verification</span>
-                            </span>
-                          ) : r.status === 'APPROVED' ? (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black bg-emerald-100 text-emerald-950 border border-emerald-300">
-                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
-                              <span>Verified & Deducted</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black bg-rose-100 text-rose-950 border border-rose-300" title={r.rejectionReason || 'Denied by Super Admin'}>
-                              <XCircle className="h-3.5 w-3.5 text-rose-700" />
-                              <span>Denied (No Cut)</span>
-                            </span>
-                          )}
-                        </td>
-                        {canShowActionColumn && (
-                          <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                            <div className="flex items-center justify-center gap-1.5">
-                              {isSuperAdmin && r.status === 'PENDING' && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleVerifyRecord(r.id, 'APPROVE')}
-                                    className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-black shadow-xs transition-all cursor-pointer flex items-center gap-1"
-                                    title="Approve & Apply Deduction"
-                                  >
-                                    <CheckCircle2 className="h-3.5 w-3.5" /> Approve
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleVerifyRecord(r.id, 'REJECT')}
-                                    className="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-black shadow-xs transition-all cursor-pointer flex items-center gap-1"
-                                    title="Deny Deduction (Points will NOT be cut)"
-                                  >
-                                    <XCircle className="h-3.5 w-3.5" /> Deny
-                                  </button>
-                                </>
-                              )}
-                              {canDeleteRow && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteRecord(r.id)}
-                                  className="p-1.5 text-gray-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                                  title="Delete this record"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </button>
-                              )}
-                            </div>
+                        <tr key={r.id} className="hover:bg-white/70 transition-colors">
+                          <td className="py-3.5 px-4 text-gray-950 font-bold whitespace-nowrap">{r.date}</td>
+                          <td className="py-3.5 px-4 font-black text-gray-950 text-xs">{r.memberName}</td>
+                          <td className="py-3.5 px-4 text-center font-black text-rose-600 text-sm whitespace-nowrap">
+                            -{r.pointsDeducted} pts
                           </td>
-                        )}
-                      </tr>
-                    );
+                          <td className="py-3.5 px-4 text-gray-950 font-semibold max-w-xs">{r.reason}</td>
+                          <td className="py-3.5 px-4 text-gray-950 font-bold">{r.recordedBy}</td>
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            {r.status === 'PENDING' ? (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black bg-amber-100 text-amber-950 border border-amber-300 shadow-2xs">
+                                <Clock className="h-3.5 w-3.5 text-amber-700 animate-pulse" />
+                                <span>Pending Verification</span>
+                              </span>
+                            ) : r.status === 'APPROVED' ? (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black bg-emerald-100 text-emerald-950 border border-emerald-300">
+                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
+                                <span>Verified & Deducted</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black bg-rose-100 text-rose-950 border border-rose-300" title={r.rejectionReason || 'Denied by Super Admin'}>
+                                <XCircle className="h-3.5 w-3.5 text-rose-700" />
+                                <span>Denied (No Cut)</span>
+                              </span>
+                            )}
+                          </td>
+                          {canShowActionColumn && (
+                            <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                              <div className="flex items-center justify-center gap-1.5">
+                                {isSuperAdmin && r.status === 'PENDING' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleVerifyRecord(r.id, 'APPROVE')}
+                                      className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-black shadow-xs transition-all cursor-pointer flex items-center gap-1"
+                                      title="Approve & Apply Deduction"
+                                    >
+                                      <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleVerifyRecord(r.id, 'REJECT')}
+                                      className="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-black shadow-xs transition-all cursor-pointer flex items-center gap-1"
+                                      title="Deny Deduction (Points will NOT be cut)"
+                                    >
+                                      <XCircle className="h-3.5 w-3.5" /> Deny
+                                    </button>
+                                  </>
+                                )}
+                                {canDeleteRow && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteRecord(r.id)}
+                                    className="p-1.5 text-gray-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                    title="Delete this record"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      );
                     })}
                   </tbody>
                 </table>
@@ -1393,11 +1342,11 @@ export default function PointsClient({
 
           {/* Record Deduction Modal */}
           {isAddModalOpen && typeof document !== 'undefined' && createPortal(
-            <div 
+            <div
               className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
               onClick={() => setIsAddModalOpen(false)}
             >
-              <div 
+              <div
                 className="relative w-full max-w-lg p-6 sm:p-7 rounded-3xl bg-white shadow-2xl border border-indigo-200 animate-in fade-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto"
                 onClick={(e) => e.stopPropagation()}
               >
@@ -1538,11 +1487,11 @@ export default function PointsClient({
 
       {/* Super Admin Verification Modal (Approve / Deny) */}
       {verifyModal && typeof document !== 'undefined' && createPortal(
-        <div 
+        <div
           className="fixed inset-0 z-[120] overflow-y-auto flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-200"
           onClick={() => !verifyingAction && setVerifyModal(null)}
         >
-          <div 
+          <div
             className="relative w-full max-w-md p-6 sm:p-7 rounded-3xl bg-white shadow-2xl border border-gray-100 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1675,11 +1624,11 @@ export default function PointsClient({
 
       {/* Delete Record Confirmation Modal */}
       {deleteModalRecord && typeof document !== 'undefined' && createPortal(
-        <div 
+        <div
           className="fixed inset-0 z-[120] overflow-y-auto flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-200"
           onClick={() => !deletingRecord && setDeleteModalRecord(null)}
         >
-          <div 
+          <div
             className="relative w-full max-w-md p-6 sm:p-7 rounded-3xl bg-white shadow-2xl border border-gray-100 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >

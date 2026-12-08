@@ -17,7 +17,7 @@ interface ActiveNotice {
 }
 
 export default function HeaderNoticeTicker() {
-  const { isSimple, isLuxury } = useTheme();
+  const { isSimple, isLuxury, isSunrise } = useTheme();
   const [notices, setNotices] = useState<ActiveNotice[]>([]);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
@@ -82,9 +82,11 @@ export default function HeaderNoticeTicker() {
         'mtt-notice-ticker w-full flex items-center gap-2.5 rounded-2xl px-3.5 py-2 min-w-0 overflow-hidden',
         isSimple
           ? 'bg-amber-50 border border-amber-300/90 text-amber-950 shadow-2xs'
-          : isLuxury
-            ? 'bg-white/75 border border-amber-300/85 text-black shadow-xs backdrop-blur-md'
-            : 'bg-white/55 border border-white/70 text-black shadow-xs backdrop-blur-md'
+          : isSunrise
+            ? 'bg-white/12 border border-white/20 text-amber-100 shadow-xs backdrop-blur-md'
+            : isLuxury
+              ? 'bg-white/75 border border-amber-300/85 text-black shadow-xs backdrop-blur-md'
+              : 'bg-white/55 border border-white/70 text-black shadow-xs backdrop-blur-md'
       )}
       title={liveNotices.map((n) => n.message).join(' | ')}
     >

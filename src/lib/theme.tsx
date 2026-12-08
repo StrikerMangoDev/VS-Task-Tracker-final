@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
 
-export type ThemeMode = 'glassi' | 'simple' | 'luxury';
+export type ThemeMode = 'glassi' | 'simple' | 'luxury' | 'sunrise';
 
 interface ThemeContextType {
   theme: ThemeMode;
@@ -10,6 +10,7 @@ interface ThemeContextType {
   isGlassy: boolean;
   isSimple: boolean;
   isLuxury: boolean;
+  isSunrise: boolean;
 }
 
 const ThemeContext = createContext<ThemeContextType>({
@@ -18,6 +19,7 @@ const ThemeContext = createContext<ThemeContextType>({
   isGlassy: false,
   isSimple: false,
   isLuxury: true,
+  isSunrise: false,
 });
 
 export function ThemeProvider({ 
@@ -30,9 +32,17 @@ export function ThemeProvider({
   const [theme, setThemeState] = useState<ThemeMode>(() => {
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem('app-theme') as ThemeMode;
-      if (stored === 'glassi' || stored === 'simple' || stored === 'luxury') return stored;
+      if (stored === 'glassi' || stored === 'simple' || stored === 'luxury' || stored === 'sunrise') return stored;
     }
-    return (initialTheme === 'simple' ? 'simple' : initialTheme === 'glassi' ? 'glassi' : 'luxury');
+    return (
+      initialTheme === 'simple'
+        ? 'simple'
+        : initialTheme === 'glassi'
+          ? 'glassi'
+          : initialTheme === 'sunrise'
+            ? 'sunrise'
+            : 'luxury'
+    );
   });
 
   const applyTheme = (mode: ThemeMode) => {
@@ -42,11 +52,11 @@ export function ThemeProvider({
       document.cookie = `app_theme=${mode}; path=/; max-age=31536000; SameSite=Lax`;
       
       const root = document.documentElement;
-      root.classList.remove('theme-glassi', 'theme-simple', 'theme-luxury');
+      root.classList.remove('theme-glassi', 'theme-simple', 'theme-luxury', 'theme-sunrise');
       root.classList.add(`theme-${mode}`);
 
       // Also set on body
-      document.body.classList.remove('theme-glassi', 'theme-simple', 'theme-luxury');
+      document.body.classList.remove('theme-glassi', 'theme-simple', 'theme-luxury', 'theme-sunrise');
       document.body.classList.add(`theme-${mode}`);
     }
   };
@@ -61,9 +71,15 @@ export function ThemeProvider({
     }
 
     const stored = localStorage.getItem('app-theme') as ThemeMode;
-    const effective = (stored === 'glassi' || stored === 'simple' || stored === 'luxury') 
-      ? stored 
-      : (initialTheme === 'simple' ? 'simple' : initialTheme === 'glassi' ? 'glassi' : 'luxury');
+    const effective: ThemeMode = (stored === 'glassi' || stored === 'simple' || stored === 'luxury' || stored === 'sunrise')
+      ? stored
+      : (initialTheme === 'simple'
+          ? 'simple'
+          : initialTheme === 'glassi'
+            ? 'glassi'
+            : initialTheme === 'sunrise'
+              ? 'sunrise'
+              : 'luxury');
     applyTheme(effective);
   }, []);
 
@@ -75,6 +91,7 @@ export function ThemeProvider({
         isGlassy: theme === 'glassi',
         isSimple: theme === 'simple',
         isLuxury: theme === 'luxury',
+        isSunrise: theme === 'sunrise',
       }}
     >
       {children}

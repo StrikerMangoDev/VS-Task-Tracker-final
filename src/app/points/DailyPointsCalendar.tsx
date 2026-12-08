@@ -86,7 +86,7 @@ export function DailyPointsCalendar({
   onDeleteRecord,
   onVerifyRecord
 }: DailyPointsCalendarProps) {
-  const { isSimple } = useTheme();
+  const { isSimple, isSunrise } = useTheme();
 
   // Active Month State
   const [currentDate, setCurrentDate] = useState<Date>(new Date());
@@ -364,7 +364,15 @@ export function DailyPointsCalendar({
         <div className="grid grid-cols-7 gap-2 sm:gap-3">
           {/* Empty cells before month start */}
           {Array.from({ length: firstDayIndex }).map((_, i) => (
-            <div key={`empty-${i}`} className="min-h-[90px] sm:min-h-[115px] rounded-2xl bg-gray-50/40 border border-dashed border-gray-200/60 opacity-40" />
+            <div
+              key={`empty-${i}`}
+              className={cn(
+                "min-h-[90px] sm:min-h-[115px] rounded-2xl border border-dashed",
+                isSunrise
+                  ? "bg-white/45 border-[#DFCDB8]"
+                  : "bg-gray-50/40 border-gray-200/60 opacity-40"
+              )}
+            />
           ))}
 
           {/* Actual Month Days */}
@@ -378,12 +386,16 @@ export function DailyPointsCalendar({
                 onClick={() => setInspectedDateStr(day.dateKey)}
                 className={cn(
                   "min-h-[90px] sm:min-h-[115px] p-2.5 sm:p-3 rounded-2xl border flex flex-col justify-between transition-all cursor-pointer group relative",
-                  day.isToday && "ring-2 ring-amber-500 border-amber-400 bg-amber-50/40 shadow-sm",
+                  day.isToday && "ring-2 ring-amber-500 border-amber-400 bg-amber-50/60 shadow-sm",
                   hasDeductions 
-                    ? "bg-rose-50/70 border-rose-200/80 hover:bg-rose-100/70 hover:shadow-md" 
+                    ? "bg-rose-50/85 border-rose-300/90 hover:bg-rose-100/80 hover:shadow-md" 
                     : day.isPastOrToday 
-                      ? "bg-white/80 border-gray-200 hover:bg-white hover:shadow-md hover:border-gray-300" 
-                      : "bg-gray-50/60 border-gray-200/70 opacity-70 hover:opacity-100 hover:bg-white"
+                      ? isSunrise
+                        ? "bg-white/95 border-[#DFCDB8] hover:bg-white hover:shadow-md hover:border-amber-400 shadow-2xs"
+                        : "bg-white/80 border-gray-200 hover:bg-white hover:shadow-md hover:border-gray-300" 
+                      : isSunrise
+                        ? "bg-white/88 border-[#E2D3C0] hover:bg-white hover:shadow-md hover:border-amber-300 shadow-2xs"
+                        : "bg-gray-50/60 border-gray-200/70 opacity-70 hover:opacity-100 hover:bg-white"
                 )}
               >
                 {/* Cell Header: Day Number & Today tag */}
@@ -401,7 +413,10 @@ export function DailyPointsCalendar({
                     </span>
                   )}
 
-                  <span className="text-[10px] font-bold text-gray-400 hidden sm:inline">
+                  <span className={cn(
+                    "text-[10px] font-bold hidden sm:inline",
+                    isSunrise ? "text-gray-600" : "text-gray-400"
+                  )}>
                     +{dailyQuota}
                   </span>
                 </div>
@@ -424,7 +439,7 @@ export function DailyPointsCalendar({
                         <Clock className="h-3 w-3 text-amber-600 animate-pulse" />
                         <span>⏳ -{day.dayPendingPts} pts</span>
                       </div>
-                      <div className="text-[10px] font-semibold text-gray-400 hidden sm:block">
+                      <div className="text-[10px] font-semibold text-gray-500 hidden sm:block">
                         Pending Admin
                       </div>
                     </div>
@@ -434,15 +449,24 @@ export function DailyPointsCalendar({
                       <span className="hidden sm:inline">{dailyQuota} / {dailyQuota} pts</span>
                     </div>
                   ) : (
-                    <div className="text-[10px] text-gray-400 font-medium">
+                    <div className={cn(
+                      "text-[10px] font-semibold",
+                      isSunrise ? "text-gray-700" : "text-gray-400 font-medium"
+                    )}>
                       {dailyQuota} pts
                     </div>
                   )}
                 </div>
 
                 {/* Cell Footer: Mini Action */}
-                <div className="flex items-center justify-between text-[10px] pt-1 border-t border-black/5">
-                  <span className="text-gray-400 group-hover:text-gray-700 font-medium transition-colors">
+                <div className={cn(
+                  "flex items-center justify-between text-[10px] pt-1 border-t",
+                  isSunrise ? "border-amber-200/60" : "border-black/5"
+                )}>
+                  <span className={cn(
+                    "font-semibold transition-colors",
+                    isSunrise ? "text-gray-600 group-hover:text-gray-900" : "text-gray-400 group-hover:text-gray-700 font-medium"
+                  )}>
                     {day.records.length > 0 ? `${day.records.length} cut` : 'Details'}
                   </span>
 

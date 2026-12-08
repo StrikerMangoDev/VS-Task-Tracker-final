@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { syncPendingCheckInMailForToday } from '@/lib/attendance-alerts';
+import { syncOverdueTaskOutlookEmails } from '@/lib/overdue-task-alerts';
 
 export async function GET() {
   try {
@@ -11,6 +12,7 @@ export async function GET() {
     }
 
     await syncPendingCheckInMailForToday().catch(() => {});
+    syncOverdueTaskOutlookEmails().catch(() => {});
 
     const count = await prisma.notification.count({
       where: { 

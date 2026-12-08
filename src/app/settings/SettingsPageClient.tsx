@@ -26,6 +26,7 @@ import TaskHistoryTab from '@/components/settings/TaskHistoryTab';
 import DailyQuotesSettings from '@/components/settings/DailyQuotesSettings';
 import NoticeBoardSettings from '@/components/settings/NoticeBoardSettings';
 import RecurringTasksTab from '@/components/settings/RecurringTasksTab';
+import MailSettingsTab from '@/components/settings/MailSettingsTab';
 import { useTheme } from '@/lib/theme';
 
 export default function SettingsPageClient({ user, modules, initialDepartments, availableManagers, initialUsers, roles, hasGlobalAccess }: any) {
@@ -226,6 +227,7 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
   }
   if (isNoticeAdmin) {
     availableTabs.push('Notice Board');
+    availableTabs.push('Mail');
   }
   if (isSEODepartment) {
     availableTabs.push('For');
@@ -544,7 +546,7 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-amber-100 text-black border border-amber-300 capitalize">
-                          {theme === 'luxury' ? 'Luxury' : theme === 'simple' ? 'Simple' : 'Glassy'}
+                          {theme === 'luxury' ? 'Luxury' : theme === 'sunrise' ? 'Sunrise' : theme === 'simple' ? 'Simple' : 'Glassy'}
                         </span>
                         <ChevronRight className="h-4 w-4 text-black group-hover:text-black transition-colors" />
                       </div>
@@ -717,6 +719,13 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
         {activeTab === 'Notice Board' && isNoticeAdmin && (
           <div className="col-span-12">
             <NoticeBoardSettings />
+          </div>
+        )}
+
+        {/* Render Outlook Mail Configuration Tab Content (Admin only) */}
+        {activeTab === 'Mail' && isNoticeAdmin && (
+          <div className="col-span-12">
+            <MailSettingsTab teamUsers={initialUsers} />
           </div>
         )}
 

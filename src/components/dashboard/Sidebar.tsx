@@ -60,7 +60,7 @@ export default function Sidebar({
   const router = useRouter();
   const searchParams = useSearchParams();
   const currentDeptParam = searchParams.get('dept');
-  const { isSimple, isLuxury } = useTheme();
+  const { isSimple, isLuxury, isSunrise } = useTheme();
   const { isCollapsed, setIsCollapsed } = useSidebar();
 
   const [unreadNotifications, setUnreadNotifications] = useState(0);
@@ -172,15 +172,23 @@ export default function Sidebar({
           isCollapsed ? "-translate-x-full pointer-events-none" : "translate-x-0",
           isSimple
             ? "bg-[#FAF9F6] border-r border-t border-b border-[#E8E5DF] shadow-md rounded-r-[2.5rem]"
-            : isLuxury
-              ? "bg-white/30 backdrop-blur-2xl border border-white/60 shadow-2xl rounded-3xl"
-              : "sidebar-bg border-r border-t border-b border-white/30 shadow-2xl rounded-r-[2.5rem]"
+            : isSunrise
+              ? "sidebar-bg rounded-r-[24px] text-white"
+              : isLuxury
+                ? "bg-white/30 backdrop-blur-2xl border border-white/60 shadow-2xl rounded-3xl"
+                : "sidebar-bg border-r border-t border-b border-white/30 shadow-2xl rounded-r-[2.5rem]"
         )}
       >
         <div
           className={cn(
             "relative flex shrink-0 flex-col items-center justify-center pt-5 pb-3.5 px-3",
-            isSimple ? "border-b border-[#E8E5DF]" : isLuxury ? "border-b border-white/30" : "border-b border-white/20"
+            isSimple
+              ? "border-b border-[#E8E5DF]"
+              : isSunrise
+                ? "border-b border-white/10"
+                : isLuxury
+                  ? "border-b border-white/30"
+                  : "border-b border-white/20"
           )}
         >
           {/* Collapse button < */}
@@ -188,23 +196,27 @@ export default function Sidebar({
             type="button"
             onClick={() => setIsCollapsed(true)}
             className={cn(
-              "absolute right-3.5 top-3.5 h-7 w-7 rounded-lg flex items-center justify-center transition-all cursor-pointer group shadow-2xs z-10",
+              "absolute right-2.5 top-2.5 h-7 w-7 rounded-full flex items-center justify-center transition-all cursor-pointer group shadow-2xs z-10",
               isSimple
-                ? "bg-[#F5F3ED] border border-[#E8E5DF] text-gray-600 hover:bg-[#EFECE4] hover:text-gray-900"
-                : isLuxury
-                  ? "bg-white/40 border border-white/50 text-gray-800 hover:bg-white/70 hover:text-black backdrop-blur-md shadow-xs"
-                  : "bg-white/60 border border-white/40 text-gray-600 hover:bg-white hover:text-gray-900 backdrop-blur-md"
+                ? "bg-[#F5F3ED] border border-[#E8E5DF] text-gray-600 hover:bg-[#EFECE4] hover:text-gray-900 rounded-lg"
+                : isSunrise
+                  ? "bg-white/15 border border-white/20 text-white/90 hover:bg-white/25 hover:text-white backdrop-blur-md"
+                  : isLuxury
+                    ? "bg-white/40 border border-white/50 text-gray-800 hover:bg-white/70 hover:text-black backdrop-blur-md shadow-xs rounded-lg"
+                    : "bg-white/60 border border-white/40 text-gray-600 hover:bg-white hover:text-gray-900 backdrop-blur-md rounded-lg"
             )}
             title="Collapse sidebar (<)"
             aria-label="Collapse sidebar"
           >
-            <ChevronLeft className="h-4 w-4 transition-transform group-hover:-translate-x-0.5 text-gray-700" />
+            <ChevronLeft className={cn("h-4 w-4 transition-transform group-hover:-translate-x-0.5", isSunrise ? "text-white" : "text-gray-700")} />
           </button>
 
-          <div
-            className="flex flex-col items-center justify-center w-full pt-1"
-          >
-            <MangoLogo priority className="w-full max-w-[205px]" />
+          <div className="flex flex-col items-center justify-center w-full pt-1">
+            <MangoLogo
+              priority
+              className={cn("w-full", isSunrise ? "max-w-[222px]" : "max-w-[205px]")}
+              darkMode={isSunrise}
+            />
           </div>
         </div>
         <div className="flex flex-1 flex-col overflow-y-auto pt-6 pb-4">
@@ -250,7 +262,9 @@ export default function Sidebar({
                           className={cn(
                             isSimple
                               ? isActive ? 'text-[#DE5B49]' : 'text-gray-500'
-                              : isActive ? 'text-[#000]' : 'text-[#4A4A68]',
+                              : isSunrise
+                                ? isActive ? 'text-white' : 'text-slate-300'
+                                : isActive ? 'text-[#000]' : 'text-[#4A4A68]',
                             'mr-3 h-5 w-5 flex-shrink-0'
                           )}
                           aria-hidden="true"
@@ -262,7 +276,9 @@ export default function Sidebar({
                           "h-4 w-4 transition-transform duration-200",
                           isSimple
                             ? isActive ? 'text-[#DE5B49]' : 'text-gray-400'
-                            : isActive ? "text-[#000]" : "text-[#4A4A68]",
+                            : isSunrise
+                              ? isActive ? 'text-white' : 'text-slate-400'
+                              : isActive ? "text-[#000]" : "text-[#4A4A68]",
                           deptDropdownOpen ? "rotate-180" : ""
                         )}
                       />
@@ -325,7 +341,9 @@ export default function Sidebar({
                       className={cn(
                         isSimple
                           ? isActive ? 'text-[#DE5B49]' : 'text-gray-500'
-                          : isActive ? 'text-[#000]' : 'text-[#4A4A68]',
+                          : isSunrise
+                            ? isActive ? 'text-white' : 'text-slate-300'
+                            : isActive ? 'text-[#000]' : 'text-[#4A4A68]',
                         'mr-3 h-5 w-5 flex-shrink-0'
                       )}
                       aria-hidden="true"
@@ -338,7 +356,10 @@ export default function Sidebar({
                     </span>
                   )}
                   {item.name === 'Chat' && unreadChatCount > 0 && (
-                    <span className="ml-2 text-[10px] font-black px-1.5 py-0.5 rounded-full bg-[#CC9630] text-white shrink-0 shadow-xs animate-pulse">
+                    <span className={cn(
+                      "ml-2 text-[10px] font-black px-1.5 py-0.5 rounded-full text-white shrink-0 shadow-xs",
+                      isSunrise ? "bg-red-500" : "bg-[#CC9630] animate-pulse"
+                    )}>
                       {unreadChatCount}
                     </span>
                   )}
@@ -368,7 +389,9 @@ export default function Sidebar({
                       className={cn(
                         isSimple
                           ? isActive ? 'text-[#DE5B49]' : 'text-gray-500'
-                          : isActive ? 'text-[#000]' : 'text-[#4A4A68]',
+                          : isSunrise
+                            ? isActive ? 'text-white' : 'text-slate-300'
+                            : isActive ? 'text-[#000]' : 'text-[#4A4A68]',
                         'mr-3 h-5 w-5 flex-shrink-0'
                       )}
                       aria-hidden="true"

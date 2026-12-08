@@ -24,7 +24,7 @@ interface HeaderProps {
 
 export default function DashboardHeader({ user }: HeaderProps) {
   const router = useRouter();
-  const { theme, setTheme, isSimple, isLuxury } = useTheme();
+  const { theme, setTheme, isSimple, isLuxury, isSunrise } = useTheme();
   const { isCollapsed, setIsCollapsed } = useSidebar();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -42,15 +42,38 @@ export default function DashboardHeader({ user }: HeaderProps) {
     router.push('/login');
   };
 
+  const themeLabel =
+    theme === 'luxury'
+      ? 'Luxury'
+      : theme === 'sunrise'
+        ? 'Sunrise'
+        : theme === 'simple'
+          ? 'Simple'
+          : 'Glassy';
+
   return (
     <header 
+      style={
+        isSunrise
+          ? {
+              backgroundColor: '#111827',
+              backgroundImage:
+                "linear-gradient(90deg, rgba(15, 21, 35, 0.94) 0%, rgba(18, 24, 38, 0.88) 50%, rgba(22, 24, 34, 0.56) 76%, rgba(19, 22, 32, 0.78) 100%), url('/sunrise-sidebar-bg.jpg')",
+              backgroundSize: 'cover',
+              backgroundPosition: 'center 80%',
+              backgroundRepeat: 'no-repeat',
+            }
+          : undefined
+      }
       className={cn(
         "flex h-16 items-center justify-between px-6 z-50 sticky top-0 transition-all",
         isSimple
           ? "bg-[#FAF9F6] border-b border-[#E8E5DF] shadow-2xs"
-          : isLuxury
-            ? "mx-3 sm:mx-4 mt-3 rounded-2xl border border-white/60 bg-white/30 backdrop-blur-xl shadow-lg text-gray-900"
-            : "glass-header rounded-b-[2rem] mx-2"
+          : isSunrise
+            ? "mx-3 sm:mx-4 mt-3 mb-1 rounded-2xl border border-white/15 shadow-[0_10px_28px_rgba(17,24,39,0.24)] text-white"
+            : isLuxury
+              ? "mx-3 sm:mx-4 mt-3 rounded-2xl border border-white/60 bg-white/30 backdrop-blur-xl shadow-lg text-gray-900"
+              : "glass-header rounded-b-[2rem] mx-2"
       )}
     >
       <div className="flex items-center gap-3 shrink-0">
@@ -64,15 +87,20 @@ export default function DashboardHeader({ user }: HeaderProps) {
               "h-8 w-8 rounded-lg flex items-center justify-center transition-all cursor-pointer group shadow-2xs mr-1",
               isSimple 
                 ? "bg-[#FAF9F6] border border-[#E8E5DF] text-gray-700 hover:bg-[#EFECE4]" 
-                : "border border-gray-200/80 bg-white/50 hover:bg-white text-gray-700"
+                : isSunrise
+                  ? "bg-white/15 border border-white/25 text-white hover:bg-white/25"
+                  : "border border-gray-200/80 bg-white/50 hover:bg-white text-gray-700"
             )}
           >
-            <ChevronRight className="h-4.5 w-4.5 transition-transform group-hover:translate-x-0.5 text-gray-700" />
+            <ChevronRight className={cn("h-4.5 w-4.5 transition-transform group-hover:translate-x-0.5", isSunrise ? "text-white" : "text-gray-700")} />
           </button>
         )}
-        <h1 className="text-base font-bold text-gray-900 whitespace-nowrap">Daily Work Portal</h1>
+        <h1 className={cn("text-base font-bold whitespace-nowrap", isSunrise ? "text-white" : "text-gray-900")}>Daily Work Portal</h1>
         {user.department && (
-          <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-700 whitespace-nowrap">
+          <span className={cn(
+            "rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap",
+            isSunrise ? "bg-white/15 text-slate-100 border border-white/20" : "bg-gray-100 text-gray-700"
+          )}>
             {user.department}
           </span>
         )}
@@ -102,7 +130,8 @@ export default function DashboardHeader({ user }: HeaderProps) {
           variant="ghost" 
           size="sm" 
           onClick={() => {
-            if (theme === 'luxury') setTheme('glassi');
+            if (theme === 'luxury') setTheme('sunrise');
+            else if (theme === 'sunrise') setTheme('glassi');
             else if (theme === 'glassi') setTheme('simple');
             else setTheme('luxury');
           }} 
@@ -110,29 +139,31 @@ export default function DashboardHeader({ user }: HeaderProps) {
             "h-8 px-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer",
             isSimple 
               ? "bg-[#F5F3ED] border border-[#E8E5DF] text-gray-700 hover:bg-[#EFECE4]" 
-              : isLuxury
-                ? "border border-amber-300/80 bg-white/75 hover:bg-white text-amber-900 shadow-xs"
-                : "border border-gray-200/80 bg-white/50 hover:bg-white text-gray-700"
+              : isSunrise
+                ? "border border-amber-300/40 bg-white/12 hover:bg-white/20 text-amber-200 backdrop-blur-md shadow-xs"
+                : isLuxury
+                  ? "border border-amber-300/80 bg-white/75 hover:bg-white text-amber-900 shadow-xs"
+                  : "border border-gray-200/80 bg-white/50 hover:bg-white text-gray-700"
           )}
-          title={`Click to switch theme (Current: ${theme === 'luxury' ? 'Luxury' : theme === 'simple' ? 'Simple' : 'Glassy'})`}
+          title={`Click to switch theme (Current: ${themeLabel})`}
         >
-          <Palette className="h-3.5 w-3.5 text-[#DE5B49]" />
-          <span className="capitalize">{theme === 'luxury' ? 'Luxury' : theme === 'simple' ? 'Simple' : 'Glassy'}</span>
+          <Palette className={cn("h-3.5 w-3.5", isSunrise ? "text-[#F59E0B]" : "text-[#DE5B49]")} />
+          <span className="capitalize">{themeLabel}</span>
         </Button>
 
         {/* User profile */}
-        <div className={cn("flex items-center gap-2.5 border-l pl-3", isSimple ? "border-[#E8E5DF]" : "border-gray-200")}>
+        <div className={cn("flex items-center gap-2.5 border-l pl-3", isSimple ? "border-[#E8E5DF]" : isSunrise ? "border-white/20" : "border-gray-200")}>
           <div className="flex items-center gap-2">
             {user.avatarUrl ? (
-              <img src={user.avatarUrl} alt={user.name} className="w-8 h-8 rounded-full object-cover border border-gray-200 shadow-2xs" />
+              <img src={user.avatarUrl} alt={user.name} className={cn("w-8 h-8 rounded-full object-cover border shadow-2xs", isSunrise ? "border-white/30" : "border-gray-200")} />
             ) : (
-              <div className="w-8 h-8 rounded-full bg-[#E5E7EB] flex items-center justify-center text-xs font-bold text-gray-700">
+              <div className={cn("w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold", isSunrise ? "bg-white/15 text-white border border-white/25" : "bg-[#E5E7EB] text-gray-700")}>
                 {user.name?.substring(0, 2).toUpperCase()}
               </div>
             )}
             <div className="text-left hidden sm:block">
-              <p className="text-xs font-bold leading-tight text-gray-900">{user.name}</p>
-              <p className="text-[10px] text-gray-400 font-medium uppercase tracking-wider">{user.role}</p>
+              <p className={cn("text-xs font-bold leading-tight", isSunrise ? "text-white" : "text-gray-900")}>{user.name}</p>
+              <p className={cn("text-[10px] font-medium uppercase tracking-wider", isSunrise ? "text-slate-300" : "text-gray-400")}>{user.role}</p>
             </div>
           </div>
 
@@ -140,7 +171,10 @@ export default function DashboardHeader({ user }: HeaderProps) {
             variant="ghost" 
             size="icon" 
             onClick={() => setShowLogoutModal(true)} 
-            className="h-8 w-8 text-red-500 hover:text-red-600 hover:bg-red-50 rounded-lg ml-1 cursor-pointer"
+            className={cn(
+              "h-8 w-8 rounded-lg ml-1 cursor-pointer",
+              isSunrise ? "text-rose-300 hover:text-rose-200 hover:bg-white/15" : "text-red-500 hover:text-red-600 hover:bg-red-50"
+            )}
             title="Logout"
           >
             <LogOut className="h-4 w-4" />

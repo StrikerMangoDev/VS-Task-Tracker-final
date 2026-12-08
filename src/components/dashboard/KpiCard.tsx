@@ -18,7 +18,7 @@ interface KpiCardProps {
 }
 
 export function KpiCard({ title, value, subtitle, icon, trend, className }: KpiCardProps) {
-  const { isSimple, isLuxury } = useTheme();
+  const { isSimple, isLuxury, isSunrise } = useTheme();
 
   if (isSimple) {
     let iconBg = 'bg-[#FFF0ED] text-[#DE5B49]';
@@ -59,21 +59,30 @@ export function KpiCard({ title, value, subtitle, icon, trend, className }: KpiC
   return (
     <Card className={cn(
       "rounded-2xl transition-all",
-      isLuxury 
-        ? "bg-white/30 backdrop-blur-xl border border-white/60 shadow-lg text-gray-900" 
-        : "glass-card rounded-2xl bg-transparent",
+      isSunrise
+        ? "bg-white/95 backdrop-blur-xl border border-[#E5D3BC] shadow-[0_6px_22px_rgba(170,110,45,0.08)] text-[#1E2430]"
+        : isLuxury 
+          ? "bg-white/30 backdrop-blur-xl border border-white/60 shadow-lg text-gray-900" 
+          : "glass-card rounded-2xl bg-transparent",
       className
     )}>
       <CardContent className="p-6">
         <div className="flex items-center justify-between">
           <div>
-            <p className={cn("text-sm font-semibold mb-1", isLuxury ? "text-gray-700" : "text-muted-foreground")}>{title}</p>
+            <p className={cn(
+              "text-sm font-semibold mb-1",
+              isSunrise ? "text-gray-600" : isLuxury ? "text-gray-700" : "text-muted-foreground"
+            )}>{title}</p>
             <h3 className="text-2xl font-black text-gray-950">{value}</h3>
           </div>
           {icon && (
             <div className={cn(
               "h-12 w-12 rounded-full flex items-center justify-center shadow-xs",
-              isLuxury ? "bg-white/40 border border-white/60 backdrop-blur-sm" : "bg-orange-50 text-[#D4AF37]"
+              isSunrise
+                ? "bg-amber-50 border border-amber-200/80 text-[#EA7B12]"
+                : isLuxury
+                  ? "bg-white/40 border border-white/60 backdrop-blur-sm"
+                  : "bg-orange-50 text-[#D4AF37]"
             )}>
               {icon}
             </div>
@@ -86,7 +95,7 @@ export function KpiCard({ title, value, subtitle, icon, trend, className }: KpiC
                 {trend.isPositive ? "+" : "-"}{Math.abs(trend.value)}%
               </span>
             )}
-            {subtitle && <span className={cn(isLuxury ? "text-gray-600 font-medium" : "text-muted-foreground")}>{subtitle}</span>}
+            {subtitle && <span className={cn((isLuxury || isSunrise) ? "text-gray-600 font-medium" : "text-muted-foreground")}>{subtitle}</span>}
           </div>
         )}
       </CardContent>

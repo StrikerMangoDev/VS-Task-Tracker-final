@@ -1158,6 +1158,211 @@ body.theme-luxury .glass-input,
   font-weight: 700 !important;
 }
 
+/* ========================================================
+   THEME: SUNRISE (Warm Sunset Horizon + Dark Charcoal Sidebar)
+   ======================================================== */
+html.theme-sunrise,
+html.theme-sunrise body,
+body.theme-sunrise,
+.theme-sunrise {
+  color: #1E2430;
+}
+
+/* Frosted Warm Ivory Cards in Sunrise */
+html.theme-sunrise .glass-card,
+body.theme-sunrise .glass-card,
+.theme-sunrise .glass-card,
+html.theme-sunrise .glass-card-static,
+body.theme-sunrise .glass-card-static,
+.theme-sunrise .glass-card-static,
+html.theme-sunrise .glass-card-95,
+body.theme-sunrise .glass-card-95,
+.theme-sunrise .glass-card-95,
+html.theme-sunrise .glass-card-transparent,
+body.theme-sunrise .glass-card-transparent,
+.theme-sunrise .glass-card-transparent,
+html.theme-sunrise .glass-board,
+body.theme-sunrise .glass-board,
+.theme-sunrise .glass-board,
+html.theme-sunrise .glass-panel-gray,
+body.theme-sunrise .glass-panel-gray,
+.theme-sunrise .glass-panel-gray {
+  background: rgba(255, 255, 255, 0.92) !important;
+  backdrop-filter: blur(22px) !important;
+  -webkit-backdrop-filter: blur(22px) !important;
+  border-color: rgba(217, 186, 148, 0.50);
+  box-shadow: 0 10px 28px rgba(170, 110, 45, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+  border-radius: 20px !important;
+  color: #1E2430;
+}
+
+/* Header in Sunrise - Matching Dark Sidebar + Sunset Artwork */
+html.theme-sunrise .glass-header,
+body.theme-sunrise .glass-header,
+.theme-sunrise .glass-header {
+  background-color: #111827 !important;
+  background-image:
+    linear-gradient(
+      90deg,
+      rgba(15, 21, 35, 0.94) 0%,
+      rgba(18, 24, 38, 0.88) 50%,
+      rgba(22, 24, 34, 0.56) 76%,
+      rgba(19, 22, 32, 0.78) 100%
+    ),
+    url('/sunrise-sidebar-bg.jpg') !important;
+  background-size: cover !important;
+  background-position: center 80% !important;
+  background-repeat: no-repeat !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: 0 10px 28px rgba(17, 24, 39, 0.24) !important;
+  border-radius: 18px !important;
+  color: #FFFFFF;
+}
+
+/* Dark Charcoal-Slate Sidebar with Sunrise Artwork in Sunrise */
+html.theme-sunrise .sidebar-bg,
+body.theme-sunrise .sidebar-bg,
+.theme-sunrise .sidebar-bg {
+  background-color: #111827 !important;
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(15, 21, 35, 0.96) 0%,
+      rgba(17, 24, 39, 0.93) 50%,
+      rgba(19, 25, 38, 0.80) 68%,
+      rgba(22, 24, 34, 0.28) 83%,
+      rgba(0, 0, 0, 0.0) 100%
+    ),
+    url('/sunrise-sidebar-bg.jpg') !important;
+  background-size: cover !important;
+  background-position: center bottom !important;
+  background-repeat: no-repeat !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  box-shadow: 8px 0 32px rgba(17, 24, 39, 0.28) !important;
+}
+
+.theme-sunrise .sidebar-btn {
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  color: rgba(241, 245, 249, 0.92) !important;
+  font-weight: 500 !important;
+  border-radius: 12px !important;
+}
+
+.theme-sunrise .sidebar-btn svg,
+.theme-sunrise .sidebar-btn span {
+  color: rgba(241, 245, 249, 0.92) !important;
+}
+
+.theme-sunrise .sidebar-btn:hover {
+  background: rgba(255, 255, 255, 0.10) !important;
+  color: #FFFFFF !important;
+}
+
+.theme-sunrise .sidebar-btn:hover svg,
+.theme-sunrise .sidebar-btn:hover span {
+  color: #FFFFFF !important;
+}
+
+.theme-sunrise .sidebar-btn-active {
+  background: linear-gradient(90deg, #F59E0B 0%, #FB923C 50%, #EA580C 100%) !important;
+  border: 1px solid rgba(255, 224, 178, 0.40) !important;
+  border-left: none !important;
+  box-shadow: 0 8px 22px rgba(245, 158, 11, 0.42) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  color: #FFFFFF !important;
+  font-weight: 700 !important;
+  border-radius: 12px !important;
+  opacity: 1 !important;
+}
+
+.theme-sunrise .sidebar-btn-active svg,
+.theme-sunrise .sidebar-btn-active span {
+  color: #FFFFFF !important;
+}
+
+.theme-sunrise .team-btn-active {
+  background: linear-gradient(90deg, #F59E0B 0%, #EA7B12 100%) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 4px 12px rgba(234, 123, 18, 0.32) !important;
+}
+
+.theme-sunrise .pill-btn {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  color: #E2E8F0 !important;
+}
+
+.theme-sunrise .pill-btn:hover {
+  background: rgba(255, 255, 255, 0.15) !important;
+  color: #FFFFFF !important;
+}
+
+/* Inputs & Primary Buttons in Sunrise */
+html.theme-sunrise .glass-input,
+body.theme-sunrise .glass-input,
+.theme-sunrise .glass-input {
+  background: rgba(255, 255, 255, 0.92) !important;
+  border: 1px solid rgba(229, 217, 200, 0.95) !important;
+  color: #1E2430 !important;
+  -webkit-text-fill-color: #1E2430 !important;
+}
+
+.theme-sunrise .btn-gold {
+  background: linear-gradient(90deg, #F59E0B 0%, #EA7B12 100%) !important;
+  border-color: rgba(245, 158, 11, 0.6) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 6px 18px rgba(234, 123, 18, 0.28) !important;
+}
+
+.theme-sunrise .btn-gold:hover {
+  background: linear-gradient(90deg, #D97706 0%, #C25E0A 100%) !important;
+}
+
+.theme-sunrise .glass-row {
+  background: rgba(255, 255, 255, 0.72) !important;
+  border-color: rgba(236, 224, 208, 0.85) !important;
+}
+
+.theme-sunrise .glass-row:hover {
+  background: rgba(255, 248, 238, 0.95) !important;
+}
+
+/* Crisp readable muted text & subtle warm borders across pages in Sunrise */
+.theme-sunrise main .text-gray-400,
+.theme-sunrise main .text-slate-400 {
+  color: #5B6475 !important;
+}
+
+.theme-sunrise main .text-gray-500,
+.theme-sunrise main .text-slate-500,
+.theme-sunrise main .text-muted-foreground {
+  color: #475569 !important;
+}
+
+.theme-sunrise main .border-white\/50,
+.theme-sunrise main .border-white\/40,
+.theme-sunrise main .border-white\/60 {
+  border-color: rgba(217, 186, 148, 0.48) !important;
+}
+
+/* Keep translucent nested surfaces crisp & bright (avoid muddy grayish haze) */
+.theme-sunrise main .bg-white\/30,
+.theme-sunrise main .bg-white\/40,
+.theme-sunrise main .bg-white\/50 {
+  background-color: rgba(255, 255, 255, 0.86) !important;
+}
+
+.theme-sunrise main .bg-gray-50\/70,
+.theme-sunrise main .bg-gray-50\/80 {
+  background-color: rgba(255, 251, 245, 0.92) !important;
+  border-color: rgba(226, 200, 168, 0.55) !important;
+}
+
 @keyframes mtt-notice-run {
   0% {
     transform: translateX(0%);

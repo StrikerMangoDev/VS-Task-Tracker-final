@@ -3,6 +3,7 @@ import { formatLeaveDisplayDate } from '@/lib/leave-requests';
 export interface LeaveOutlookEmailPayload {
   senderEmail: string;
   senderName: string;
+  replyToEmail?: string;
   departmentName: string;
   recipientEmails: string[];
   ccEmails?: string[];
@@ -11,18 +12,69 @@ export interface LeaveOutlookEmailPayload {
   reason?: string | null;
   approveUrl: string;
   rejectUrl: string;
+  subjectOverride?: string;
+  bodyTextOverride?: string;
 }
 
 export interface LeaveDecisionOutlookEmailPayload {
   senderEmail: string;
   applicantEmail: string;
   applicantName: string;
+  extraToEmails?: string[];
   ccEmails?: string[];
   decision: 'APPROVED' | 'REJECTED';
   approverName: string;
   leaveDate: string;
   leaveType: 'ABSENT' | 'HALF_DAY';
   decisionNote?: string | null;
+  subjectOverride?: string;
+  bodyTextOverride?: string;
+}
+
+export interface CheckInReminderOutlookEmailPayload {
+  senderEmail?: string;
+  recipientEmail: string;
+  recipientName: string;
+  extraToEmails?: string[];
+  ccEmails?: string[];
+  portalUrl: string;
+  subjectOverride?: string;
+  bodyTextOverride?: string;
+}
+
+export interface OverdueTaskOutlookEmailPayload {
+  senderEmail?: string;
+  recipientEmail: string;
+  recipientName: string;
+  extraToEmails?: string[];
+  ccEmails?: string[];
+  taskName: string;
+  dueDateFormatted: string;
+  currentStatus: string;
+  portalUrl?: string;
+  subjectOverride?: string;
+  bodyTextOverride?: string;
+}
+
+const PLACEHOLDER_EMAIL_DOMAINS = new Set([
+  'company.com',
+  'example.com',
+  'example.org',
+  'example.net',
+  'test.com',
+  'user.com',
+]);
+
+export function isDeliverableWorkEmail(
+  email: string | null | undefined,
+  excludeEmail?: string
+): boolean {
+  if (!email) return false;
+  const cleaned = email.trim().toLowerCase();
+  if (!cleaned || !cleaned.includes('@')) return false;
+  if (excludeEmail && cleaned === excludeEmail.trim().toLowerCase()) return false;
+  const domain = cleaned.split('@')[1] || '';
+  return Boolean(domain) && !PLACEHOLDER_EMAIL_DOMAINS.has(domain);
 }
 
 export interface GraphMailResult {
@@ -100,6 +152,22 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function renderParagraphsFromText(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return '<div style="height: 10px;"></div>';
+      const escaped = escapeHtml(trimmed);
+      const linked = escaped.replace(
+        /(https?:\/\/[^\s<]+)/g,
+        '<a href="$1" style="color: #b45309; font-weight: 700; text-decoration: underline;">$1</a>'
+      );
+      return `<p style="margin: 0 0 8px;">${linked}</p>`;
+    })
+    .join('');
+}
+
 function buildLeaveCardShellHtml(
   payload: LeaveOutlookEmailPayload,
   actionSectionHtml: string,
@@ -108,19 +176,15 @@ function buildLeaveCardShellHtml(
   const typeLabel = payload.leaveType === 'HALF_DAY' ? 'Half Day Leave' : 'Full Day Leave';
   const leavePhrase = payload.leaveType === 'HALF_DAY' ? 'half-day leave' : 'leave';
   const safeName = escapeHtml(payload.senderName);
-  const safeEmail = escapeHtml(payload.senderEmail);
+  const safeEmail = escapeHtml(payload.replyToEmail || payload.senderEmail);
   const safeDept = escapeHtml(payload.departmentName || 'General');
   const safeDate = escapeHtml(formatLeaveDisplayDate(payload.leaveDate));
   const trimmedReason = payload.reason?.trim() || '';
   const reasonSentence = trimmedReason ? ` due to <strong>${escapeHtml(trimmedReason)}</strong>` : '';
 
-  return `
-    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #fffdf8; border: 1px solid #e6d5b8; border-radius: 14px; overflow: hidden;">
-      <div style="background: linear-gradient(135deg, #4b260e, #a47148); padding: 18px 24px; color: #ffffff;">
-        <p style="margin: 0; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; opacity: 0.9;">Mango Tree Daily Work Portal</p>
-        <h2 style="margin: 6px 0 0; font-size: 19px;">Leave Application — ${safeName}</h2>
-      </div>
-      <div style="padding: 24px; color: #1f2421; font-size: 14px; line-height: 1.65;">
+  const customBodyHtml = payload.bodyTextOverride?.trim()
+    ? `<div style="margin-bottom: 18px;">${renderParagraphsFromText(payload.bodyTextOverride)}</div>`
+    : `
         <p style="margin: 0 0 14px;">Dear HR Team,</p>
         <p style="margin: 0 0 14px;">
           I would like to formally request ${leavePhrase} for <strong>${safeDate}</strong>${reasonSentence}.
@@ -136,7 +200,16 @@ function buildLeaveCardShellHtml(
           Best Regards,<br />
           <strong>${safeName}</strong><br />
           <span style="font-size: 12px; color: #6e5534;">${safeDept} • ${safeEmail}</span>
-        </p>
+        </p>`;
+
+  return `
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #fffdf8; border: 1px solid #e6d5b8; border-radius: 14px; overflow: hidden;">
+      <div style="background: linear-gradient(135deg, #4b260e, #a47148); padding: 18px 24px; color: #ffffff;">
+        <p style="margin: 0; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; opacity: 0.9;">Mango Tree Daily Work Portal</p>
+        <h2 style="margin: 6px 0 0; font-size: 19px;">Leave Application — ${safeName}</h2>
+      </div>
+      <div style="padding: 24px; color: #1f2421; font-size: 14px; line-height: 1.65;">
+        ${customBodyHtml}
 
         <div style="background: #faf4e8; border: 1px solid #ead8b8; border-radius: 10px; padding: 12px 16px; margin-bottom: ${actionSectionHtml ? '18px' : '4px'}; font-size: 13px;">
           <strong>Leave Summary:</strong> ${typeLabel} &nbsp;|&nbsp; <strong>Date:</strong> ${safeDate}
@@ -250,9 +323,10 @@ export async function sendLeaveApprovalOutlookEmail(
     const accessToken = await getGraphAccessToken();
     const typeLabel = payload.leaveType === 'HALF_DAY' ? 'Half Day Leave' : 'Full Day Leave';
     const readableDate = formatLeaveDisplayDate(payload.leaveDate);
-    const subject = `Leave Application: ${payload.senderName} - ${readableDate} (${typeLabel})`;
+    const subject = payload.subjectOverride?.trim() || `Leave Application: ${payload.senderName} - ${readableDate} (${typeLabel})`;
+    const replyToAddr = payload.replyToEmail || payload.senderEmail;
 
-    // 1. Clean application email from the employee's own Outlook (no Approve/Reject buttons in Sent Items)
+    // 1. Clean application email from configured sender / employee Outlook (no Approve/Reject buttons in Sent Items)
     const letterRes = await postGraphSendMail(accessToken, payload.senderEmail, {
       message: {
         subject,
@@ -264,7 +338,7 @@ export async function sendLeaveApprovalOutlookEmail(
         ...(ccRecipients.length > 0
           ? { ccRecipients: ccRecipients.map((address) => ({ emailAddress: { address } })) }
           : {}),
-        replyTo: [{ emailAddress: { address: payload.senderEmail, name: payload.senderName } }],
+        replyTo: [{ emailAddress: { address: replyToAddr, name: payload.senderName } }],
       },
       saveToSentItems: true,
     });
@@ -274,9 +348,9 @@ export async function sendLeaveApprovalOutlookEmail(
     }
 
     // 2. Action buttons email sent ONLY to To & CC approvers (excluding the applicant, with saveToSentItems: false)
-    const senderLower = payload.senderEmail.trim().toLowerCase();
-    const actionTo = recipients.filter((e) => e.toLowerCase() !== senderLower);
-    const actionCc = ccRecipients.filter((e) => e.toLowerCase() !== senderLower);
+    const excludeLower = (payload.replyToEmail || payload.senderEmail).trim().toLowerCase();
+    const actionTo = recipients.filter((e) => e.toLowerCase() !== excludeLower);
+    const actionCc = ccRecipients.filter((e) => e.toLowerCase() !== excludeLower);
     const allActionRecipients = [...actionTo, ...actionCc];
     const actionMailbox = allActionRecipients[0];
 
@@ -294,7 +368,7 @@ export async function sendLeaveApprovalOutlookEmail(
           ...(actionTo.length > 0 && actionCc.length > 0
             ? { ccRecipients: actionCc.map((address) => ({ emailAddress: { address } })) }
             : {}),
-          replyTo: [{ emailAddress: { address: payload.senderEmail, name: payload.senderName } }],
+          replyTo: [{ emailAddress: { address: replyToAddr, name: payload.senderName } }],
         },
         saveToSentItems: false,
       }).catch(() => {});
@@ -325,6 +399,16 @@ function buildLeaveDecisionEmailHtml(payload: LeaveDecisionOutlookEmailPayload):
   const statusBoxBorder = isApproved ? '#a7f3d0' : '#fecdd3';
   const statusBoxText = isApproved ? '#065f46' : '#9f1239';
 
+  const decisionBodyHtml = payload.bodyTextOverride?.trim()
+    ? `<div style="margin-bottom: 14px;">${renderParagraphsFromText(payload.bodyTextOverride)}</div>`
+    : `
+        <p style="margin: 0 0 14px;">Dear ${safeName},</p>
+        <p style="margin: 0 0 14px;">
+          Your ${leavePhrase} request for <strong>${safeDate}</strong> has been <strong>${isApproved ? 'Approved' : 'Rejected'}</strong> by <strong>${safeApprover}</strong>.
+        </p>
+        ${safeNote ? `<p style="margin: 0 0 14px;"><strong>Remarks:</strong> ${safeNote}</p>` : ''}
+        <p style="margin: 0;">Best Regards,<br /><strong>${safeApprover}</strong></p>`;
+
   return `
     <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #fffdf8; border: 1px solid #e6d5b8; border-radius: 14px; overflow: hidden;">
       <div style="background: ${accentBg}; padding: 18px 24px; color: #ffffff;">
@@ -334,16 +418,11 @@ function buildLeaveDecisionEmailHtml(payload: LeaveDecisionOutlookEmailPayload):
         <h2 style="margin: 8px 0 0; font-size: 19px;">Leave Request ${isApproved ? 'Approved' : 'Rejected'} — ${safeName}</h2>
       </div>
       <div style="padding: 24px; color: #1f2421; font-size: 14px; line-height: 1.65;">
-        <p style="margin: 0 0 14px;">Dear ${safeName},</p>
-        <p style="margin: 0 0 14px;">
-          Your ${leavePhrase} request for <strong>${safeDate}</strong> has been <strong>${isApproved ? 'Approved' : 'Rejected'}</strong> by <strong>${safeApprover}</strong>.
-        </p>
-        ${safeNote ? `<p style="margin: 0 0 14px;"><strong>Remarks:</strong> ${safeNote}</p>` : ''}
-        <div style="background: ${statusBoxBg}; border: 1px solid ${statusBoxBorder}; color: ${statusBoxText}; border-radius: 10px; padding: 14px 16px; margin: 16px 0; font-size: 13px;">
+        ${decisionBodyHtml}
+        <div style="background: ${statusBoxBg}; border: 1px solid ${statusBoxBorder}; color: ${statusBoxText}; border-radius: 10px; padding: 14px 16px; margin: 16px 0 0; font-size: 13px;">
           <strong>Status: ${isApproved ? '&#10004; APPROVED' : '&#10006; REJECTED'}</strong> (${typeLabel} on ${safeDate})<br />
           <span style="font-size: 12px;">This request is now finalized &amp; locked. It cannot be approved or rejected again.</span>
         </div>
-        <p style="margin: 0;">Best Regards,<br /><strong>${safeApprover}</strong></p>
       </div>
       <div style="background: #f5efe4; padding: 12px 24px; font-size: 11px; color: #7a6852;">
         Mango Tree Daily Work Portal • Final Leave Decision Notification
@@ -367,18 +446,24 @@ export async function sendLeaveDecisionOutlookEmail(
     };
   }
 
-  const toEmail = payload.applicantEmail.trim();
-  const sender = payload.senderEmail.trim() || toEmail;
-  if (!toEmail || !sender) {
+  const sender = payload.senderEmail.trim() || payload.applicantEmail.trim();
+  const toSet = new Map<string, string>();
+  for (const addr of [payload.applicantEmail, ...(payload.extraToEmails || [])]) {
+    const cleaned = addr.trim();
+    if (cleaned && !toSet.has(cleaned.toLowerCase())) {
+      toSet.set(cleaned.toLowerCase(), cleaned);
+    }
+  }
+  const toRecipients = Array.from(toSet.values());
+  if (toRecipients.length === 0 || !sender) {
     return { sent: false, configured: true, error: 'Missing email address for confirmation mail.' };
   }
 
-  const toKey = toEmail.toLowerCase();
   const ccSet = new Map<string, string>();
   for (const e of payload.ccEmails || []) {
     const cleaned = e.trim();
     const key = cleaned.toLowerCase();
-    if (cleaned && key !== toKey && !ccSet.has(key)) {
+    if (cleaned && !toSet.has(key) && !ccSet.has(key)) {
       ccSet.set(key, cleaned);
     }
   }
@@ -388,7 +473,9 @@ export async function sendLeaveDecisionOutlookEmail(
     const accessToken = await getGraphAccessToken();
     const typeLabel = payload.leaveType === 'HALF_DAY' ? 'Half Day Leave' : 'Full Day Leave';
     const isApproved = payload.decision === 'APPROVED';
-    const subject = `Leave ${isApproved ? 'Approved' : 'Rejected'}: ${payload.applicantName} - ${formatLeaveDisplayDate(payload.leaveDate)} (${typeLabel})`;
+    const subject =
+      payload.subjectOverride?.trim() ||
+      `Leave ${isApproved ? 'Approved' : 'Rejected'}: ${payload.applicantName} - ${formatLeaveDisplayDate(payload.leaveDate)} (${typeLabel})`;
 
     const graphBody = {
       message: {
@@ -397,7 +484,7 @@ export async function sendLeaveDecisionOutlookEmail(
           contentType: 'HTML',
           content: buildLeaveDecisionEmailHtml(payload),
         },
-        toRecipients: [{ emailAddress: { address: toEmail } }],
+        toRecipients: toRecipients.map((address) => ({ emailAddress: { address } })),
         ...(ccRecipients.length > 0
           ? {
               ccRecipients: ccRecipients.map((address) => ({
@@ -437,6 +524,248 @@ export async function sendLeaveDecisionOutlookEmail(
       sent: false,
       configured: true,
       error: err instanceof Error ? err.message : 'Failed to send leave decision confirmation mail',
+    };
+  }
+}
+
+function buildCheckInReminderEmailHtml(payload: CheckInReminderOutlookEmailPayload): string {
+  const safeName = escapeHtml(payload.recipientName || 'Team Member');
+  const safePortalUrl = escapeHtml(payload.portalUrl);
+
+  const customBodyHtml = payload.bodyTextOverride?.trim()
+    ? `<div style="margin-bottom: 18px;">${renderParagraphsFromText(payload.bodyTextOverride)}</div>`
+    : `
+        <p style="margin: 0 0 14px;">Dear ${safeName},</p>
+        <p style="margin: 0 0 14px;">
+          This is to inform you that you have not checked in on the Attendance Tracker yet.
+        </p>
+        <p style="margin: 0 0 16px;">
+          Please log in to the portal and complete your check-in immediately to ensure your attendance is recorded correctly.
+        </p>
+        <div style="background: #faf4e8; border: 1px solid #ead8b8; border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px;">
+          <strong>Portal:</strong> <a href="${safePortalUrl}" style="color: #b45309; font-weight: 700; text-decoration: underline;">${safePortalUrl}</a>
+        </div>
+        <p style="margin: 0 0 16px; color: #4b5563;">
+          If you have already checked in, please ignore this email.
+        </p>
+        <p style="margin: 0;">
+          Regards,<br />
+          <strong>HR / Admin Team</strong><br />
+          Mango Tree Technology LLP
+        </p>`;
+
+  return `
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #fffdf8; border: 1px solid #e6d5b8; border-radius: 14px; overflow: hidden;">
+      <div style="background: linear-gradient(135deg, #4b260e, #ea7b12); padding: 18px 24px; color: #ffffff;">
+        <p style="margin: 0; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; opacity: 0.9;">Mango Tree Daily Work Portal</p>
+        <h2 style="margin: 6px 0 0; font-size: 19px;">${escapeHtml(payload.subjectOverride?.trim() || 'Reminder: Attendance Check-In Pending')}</h2>
+      </div>
+      <div style="padding: 24px; color: #1f2421; font-size: 14px; line-height: 1.65;">
+        ${customBodyHtml}
+        <div style="margin: 16px 0 0;">
+          <a href="${safePortalUrl}" style="display: inline-block; padding: 11px 20px; border-radius: 10px; background: #ea7b12; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 14px;">
+            Open Attendance Tracker
+          </a>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Sends an Outlook attendance check-in reminder email from HR (hr@mangotreetechnology.com)
+ * to a user who has not checked in by 10:30 AM IST.
+ */
+export async function sendCheckInReminderOutlookEmail(
+  payload: CheckInReminderOutlookEmailPayload
+): Promise<GraphMailResult> {
+  if (!isMicrosoftGraphConfigured()) {
+    return {
+      sent: false,
+      configured: false,
+      error: 'Microsoft Graph is not configured.',
+    };
+  }
+
+  const sender = (payload.senderEmail || 'hr@mangotreetechnology.com').trim();
+  const toSet = new Map<string, string>();
+  for (const addr of [payload.recipientEmail, ...(payload.extraToEmails || [])]) {
+    const cleaned = addr.trim();
+    if (cleaned && !toSet.has(cleaned.toLowerCase())) {
+      toSet.set(cleaned.toLowerCase(), cleaned);
+    }
+  }
+  const toRecipients = Array.from(toSet.values());
+  if (!sender || toRecipients.length === 0) {
+    return {
+      sent: false,
+      configured: true,
+      error: 'Missing sender or recipient email address.',
+    };
+  }
+
+  const ccSet = new Map<string, string>();
+  for (const cc of payload.ccEmails || []) {
+    const cleaned = cc.trim();
+    const key = cleaned.toLowerCase();
+    if (cleaned && !toSet.has(key) && !ccSet.has(key)) {
+      ccSet.set(key, cleaned);
+    }
+  }
+  const ccRecipients = Array.from(ccSet.values());
+
+  try {
+    const accessToken = await getGraphAccessToken();
+    const res = await postGraphSendMail(accessToken, sender, {
+      message: {
+        subject: payload.subjectOverride?.trim() || 'Reminder: Attendance Check-In Pending',
+        body: {
+          contentType: 'HTML',
+          content: buildCheckInReminderEmailHtml(payload),
+        },
+        toRecipients: toRecipients.map((address) => ({ emailAddress: { address } })),
+        ...(ccRecipients.length > 0
+          ? { ccRecipients: ccRecipients.map((address) => ({ emailAddress: { address } })) }
+          : {}),
+      },
+      saveToSentItems: true,
+    });
+
+    if (!res.ok) {
+      return { sent: false, configured: true, error: res.error };
+    }
+    return { sent: true, configured: true };
+  } catch (err: unknown) {
+    return {
+      sent: false,
+      configured: true,
+      error: err instanceof Error ? err.message : 'Failed to send check-in reminder email',
+    };
+  }
+}
+
+function buildOverdueTaskEmailHtml(payload: OverdueTaskOutlookEmailPayload): string {
+  const safeName = escapeHtml(payload.recipientName || 'Team Member');
+  const safeTaskName = escapeHtml(payload.taskName || 'Assigned Task');
+  const safeDueDate = escapeHtml(payload.dueDateFormatted);
+  const safeStatus = escapeHtml(payload.currentStatus || 'PENDING');
+  const safePortalUrl = payload.portalUrl ? escapeHtml(payload.portalUrl) : '';
+
+  const customBodyHtml = payload.bodyTextOverride?.trim()
+    ? `<div style="margin-bottom: 16px;">${renderParagraphsFromText(payload.bodyTextOverride)}</div>`
+    : `
+        <p style="margin: 0 0 14px;">Hi ${safeName},</p>
+        <p style="margin: 0 0 16px;">
+          This is to inform you that the due date for your assigned task has passed, and the task is still pending.
+        </p>
+
+        <div style="background: #fff7ed; border: 1px solid #fed7aa; border-radius: 10px; padding: 14px 18px; margin-bottom: 18px; font-size: 13.5px;">
+          <p style="margin: 0 0 8px; font-weight: 800; color: #9a3412;">Task Details:</p>
+          <p style="margin: 0 0 6px;"><strong>Task Name:</strong> ${safeTaskName}</p>
+          <p style="margin: 0 0 6px;"><strong>Due Date:</strong> ${safeDueDate}</p>
+          <p style="margin: 0;"><strong>Current Status:</strong> <span style="color: #b91c1c; font-weight: 700;">${safeStatus}</span></p>
+        </div>
+
+        <p style="margin: 0 0 14px;">
+          Please review the task and complete it as soon as possible. If you are facing any challenges or delays, kindly inform your reporting manager.
+        </p>
+        <p style="margin: 0 0 18px;">
+          Please ensure that all pending tasks are completed within the revised timeline.
+        </p>
+        <p style="margin: 0;">
+          Regards,<br />
+          <strong>Admin Team</strong><br />
+          Mango Tree Technology LLP
+        </p>`;
+
+  return `
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #fffdf8; border: 1px solid #e6d5b8; border-radius: 14px; overflow: hidden;">
+      <div style="background: linear-gradient(135deg, #7c2d12, #ea580c); padding: 18px 24px; color: #ffffff;">
+        <p style="margin: 0; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; opacity: 0.9;">Mango Tree Daily Work Portal</p>
+        <h2 style="margin: 6px 0 0; font-size: 19px;">Overdue Task Alert: ${safeTaskName}</h2>
+      </div>
+      <div style="padding: 24px; color: #1f2421; font-size: 14px; line-height: 1.65;">
+        ${customBodyHtml}
+        ${safePortalUrl ? `
+        <div style="margin: 16px 0 0;">
+          <a href="${safePortalUrl}" style="display: inline-block; padding: 10px 18px; border-radius: 10px; background: #ea580c; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 13.5px;">
+            View Task in Portal
+          </a>
+        </div>` : ''}
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Sends an Outlook overdue task notification from hr@mangotreetechnology.com
+ * to the task assignee with configured CC recipients.
+ */
+export async function sendOverdueTaskOutlookEmail(
+  payload: OverdueTaskOutlookEmailPayload
+): Promise<GraphMailResult> {
+  if (!isMicrosoftGraphConfigured()) {
+    return {
+      sent: false,
+      configured: false,
+      error: 'Microsoft Graph is not configured.',
+    };
+  }
+
+  const sender = (payload.senderEmail || 'hr@mangotreetechnology.com').trim();
+  const toSet = new Map<string, string>();
+  for (const addr of [payload.recipientEmail, ...(payload.extraToEmails || [])]) {
+    const cleaned = addr.trim();
+    if (cleaned && !toSet.has(cleaned.toLowerCase())) {
+      toSet.set(cleaned.toLowerCase(), cleaned);
+    }
+  }
+  const toRecipients = Array.from(toSet.values());
+  if (!sender || toRecipients.length === 0) {
+    return {
+      sent: false,
+      configured: true,
+      error: 'Missing sender or recipient email address.',
+    };
+  }
+
+  const ccSet = new Map<string, string>();
+  const rawCcList = payload.ccEmails !== undefined ? payload.ccEmails : ['garvit@mangotreetechnology.com'];
+  for (const cc of rawCcList) {
+    const cleaned = cc.trim();
+    const key = cleaned.toLowerCase();
+    if (cleaned && !toSet.has(key) && !ccSet.has(key)) {
+      ccSet.set(key, cleaned);
+    }
+  }
+  const ccRecipients = Array.from(ccSet.values());
+
+  try {
+    const accessToken = await getGraphAccessToken();
+    const res = await postGraphSendMail(accessToken, sender, {
+      message: {
+        subject: payload.subjectOverride?.trim() || `Due Task Alert: ${payload.taskName} (Due Date Passed)`,
+        body: {
+          contentType: 'HTML',
+          content: buildOverdueTaskEmailHtml(payload),
+        },
+        toRecipients: toRecipients.map((address) => ({ emailAddress: { address } })),
+        ...(ccRecipients.length > 0
+          ? { ccRecipients: ccRecipients.map((address) => ({ emailAddress: { address } })) }
+          : {}),
+      },
+      saveToSentItems: true,
+    });
+
+    if (!res.ok) {
+      return { sent: false, configured: true, error: res.error };
+    }
+    return { sent: true, configured: true };
+  } catch (err: unknown) {
+    return {
+      sent: false,
+      configured: true,
+      error: err instanceof Error ? err.message : 'Failed to send overdue task alert email',
     };
   }
 }
