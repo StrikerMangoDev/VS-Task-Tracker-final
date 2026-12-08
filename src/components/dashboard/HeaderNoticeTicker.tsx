@@ -83,7 +83,7 @@ export default function HeaderNoticeTicker() {
         isSimple
           ? 'bg-amber-50 border border-amber-300/90 text-amber-950 shadow-2xs'
           : isSunrise
-            ? 'bg-white/12 border border-white/20 text-amber-100 shadow-xs backdrop-blur-md'
+            ? 'bg-white/12 border border-white/20 text-white shadow-xs backdrop-blur-md'
             : isLuxury
               ? 'bg-white/75 border border-amber-300/85 text-black shadow-xs backdrop-blur-md'
               : 'bg-white/55 border border-white/70 text-black shadow-xs backdrop-blur-md'
@@ -96,7 +96,10 @@ export default function HeaderNoticeTicker() {
       </span>
       <div className="flex-1 min-w-0 overflow-hidden">
         <span
-          className="mtt-notice-track text-sm xl:text-[15px] font-extrabold tracking-[0.01em] text-black leading-snug"
+          className={cn(
+            'mtt-notice-track text-sm xl:text-[15px] font-extrabold tracking-[0.01em] leading-snug',
+            isSunrise ? 'text-white' : isSimple ? 'text-amber-950' : 'text-black'
+          )}
           style={{ animationDuration: `${durationSec}s` }}
         >
           {combinedText}

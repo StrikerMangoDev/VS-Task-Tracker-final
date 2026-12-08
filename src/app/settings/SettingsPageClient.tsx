@@ -237,17 +237,6 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
 
   return (
     <div className="space-y-6 max-w-[1400px] mx-auto pb-12">
-      {/* Header */}
-      <div>
-        <div className="flex items-center text-sm mb-2 text-black font-semibold">
-          <span className="text-[#A47148] font-bold">Home</span>
-          <span className="mx-2 text-black">&gt;</span>
-          <span className="text-black font-bold">Settings</span>
-        </div>
-        <h2 className="text-2xl font-black tracking-tight text-black">Settings</h2>
-        <p className="text-black font-bold text-sm">Manage your profile, notification preferences and department view settings.</p>
-      </div>
-
       {/* Tabs */}
       <div className="flex bg-white/40 backdrop-blur-xl border border-white/60 rounded-xl p-1.5 w-fit mb-6 overflow-x-auto shadow-sm">
         {availableTabs.map(tab => (
