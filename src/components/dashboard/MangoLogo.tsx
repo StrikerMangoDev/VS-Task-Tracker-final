@@ -389,21 +389,23 @@ export default function MangoLogo({ className = '', priority = false, userName, 
             fill
             sizes="222px"
             className="w-full h-full object-contain pointer-events-none"
-            style={{ clipPath: 'circle(36% at 50% 35.5%)' }}
+            style={{ clipPath: 'circle(35% at 50% 35%)' }}
             priority={priority}
           />
           {/* Light-on-dark wordmark matching Sunrise charcoal sidebar */}
           <div className="absolute inset-x-0 -bottom-2 top-[70%] flex flex-col items-center justify-center text-center pointer-events-none select-none">
-            <div className="flex items-center justify-center font-black tracking-tight text-[24px] leading-none">
+            <div className="flex items-center justify-center font-black tracking-tight text-[24px] leading-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
               <span className="text-white">MANG</span>
               <span className="inline-block w-[32px]" />
-              <span className="text-[#F59E0B]">TREE</span>
+              <span className="bg-gradient-to-b from-[#86EFAC] via-[#4ADE80] to-[#22C55E] bg-clip-text text-transparent">
+                TREE
+              </span>
             </div>
-            <div className="text-[11.5px] font-bold tracking-[0.28em] text-white/95 mt-1.5 leading-none">
+            <div className="text-[11.5px] font-bold tracking-[0.28em] text-white mt-1.5 leading-none">
               TECHNOLOGY
             </div>
-            <div className="w-[92%] h-[2px] my-1.5 bg-gradient-to-r from-emerald-500 via-amber-400 to-[#EA7B12] rounded-full opacity-95" />
-            <div className="text-[9.5px] font-bold tracking-[0.15em] text-slate-300 leading-none">
+            <div className="w-[92%] h-[2px] my-1.5 bg-gradient-to-r from-[#4ADE80] via-amber-400 to-[#EA7B12] rounded-full opacity-95" />
+            <div className="text-[9.5px] font-bold tracking-[0.15em] text-white leading-none">
               PLAN <span className="text-[#F59E0B]">|</span> TRACK <span className="text-[#F59E0B]">|</span> ACHIEVE
             </div>
           </div>

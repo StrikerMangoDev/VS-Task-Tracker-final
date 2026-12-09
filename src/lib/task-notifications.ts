@@ -1,6 +1,12 @@
 import { randomUUID } from 'crypto';
 import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { sendWebPushToUsers } from '@/lib/web-push';
+import {
+  isDeliverableWorkEmail,
+  isMicrosoftGraphConfigured,
+  sendTaskAssignedOutlookEmail,
+} from '@/lib/microsoft-graph';
+import { getOutlookMailTemplate, renderMailTemplateString } from '@/lib/outlook-mail-templates';
 
 export const TASK_ASSIGNED_TITLE_PREFIX = 'New Task Assigned:';
 
@@ -8,10 +14,18 @@ export interface TaskAssignmentNotificationItem {
   taskId: string;
   taskTitle: string;
   assigneeId: string | null | undefined;
+  departmentId?: string | null;
+  departmentName?: string | null;
   timelineType?: string | null;
   startDate?: Date | string | null;
   dueDate?: Date | string | null;
   description?: string | null;
+}
+
+function resolvePortalBaseUrl(): string {
+  const configured = process.env.APP_BASE_URL?.trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  return 'https://ehroyg4sornspjktkmrelsol5a.apigateway.ap-mumbai-1.oci.customer-oci.com';
 }
 
 function formatIstDateTime(value: Date | string | null | undefined): string | null {
@@ -67,13 +81,38 @@ export async function notifyUsersOfTaskAssignment(params: {
   }
 
   const uniqueAssigneeIds = Array.from(new Set(targetItems.map((i) => i.assigneeId)));
-  const recipients = await withDbRetry(() =>
-    prisma.user.findMany({
-      where: { id: { in: uniqueAssigneeIds }, status: 'ACTIVE' },
-      select: { id: true, name: true, role: { select: { name: true } } },
-    })
+  const uniqueDeptIds = Array.from(
+    new Set(targetItems.map((i) => i.departmentId).filter((id): id is string => Boolean(id)))
+  );
+
+  const [assigner, recipients, depts] = await withDbRetry(() =>
+    Promise.all([
+      prisma.user.findUnique({
+        where: { id: assignerId },
+        select: { id: true, name: true, email: true },
+      }),
+      prisma.user.findMany({
+        where: { id: { in: uniqueAssigneeIds }, status: 'ACTIVE' },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: { select: { name: true } },
+          department: { select: { name: true } },
+        },
+      }),
+      uniqueDeptIds.length > 0
+        ? prisma.department.findMany({
+            where: { id: { in: uniqueDeptIds } },
+            select: { id: true, name: true },
+          })
+        : Promise.resolve([]),
+    ])
   );
   const recipientMap = new Map(recipients.map((r) => [r.id, r]));
+  const deptNameMap = new Map(depts.map((d) => [d.id, d.name]));
+  const resolvedAssignerName = assigner?.name || assignerName || 'Manager';
+  const resolvedAssignerEmail = assigner?.email?.trim() || '';
 
   const rows = targetItems
     .filter((item) => recipientMap.has(item.assigneeId))
@@ -84,16 +123,23 @@ export async function notifyUsersOfTaskAssignment(params: {
       const startStr = formatIstDateTime(item.startDate);
       const dueStr = formatIstDateTime(item.dueDate);
       const note = extractReadableNote(item.description);
-      const recipientInfo = recipientMap.get(item.assigneeId);
-      const recipientName = recipientInfo?.name || 'Team Member';
+      const recipientInfo = recipientMap.get(item.assigneeId)!;
+      const recipientName = recipientInfo.name || 'Team Member';
+      const departmentName =
+        item.departmentName ||
+        (item.departmentId ? deptNameMap.get(item.departmentId) : undefined) ||
+        recipientInfo.department?.name ||
+        'General';
       const batchId = randomUUID();
 
       const detailLines = [
         isReassignment
-          ? `A task has been reassigned to you by ${assignerName}.`
-          : `You have been assigned a new task by ${assignerName}.`,
+          ? `A task has been reassigned to you by ${resolvedAssignerName}.`
+          : `You have been assigned a new task by ${resolvedAssignerName}.`,
         '',
         `Task: ${cleanTitle}`,
+        `Assigned By: ${resolvedAssignerName}`,
+        `Department: ${departmentName}`,
         `Timeline: ${timeline}`,
         startStr ? `Start: ${startStr}` : null,
         `Due: ${dueStr || 'No Fixed Due Date'}`,
@@ -103,15 +149,15 @@ export async function notifyUsersOfTaskAssignment(params: {
       ].filter((line): line is string => line !== null);
 
       const pushBody = [
-        `By ${assignerName}`,
+        `By ${resolvedAssignerName}`,
         timeline,
         dueStr ? `Due: ${dueStr}` : null,
       ]
         .filter(Boolean)
         .join(' • ');
 
-      const roleName = recipientInfo?.role?.name || '';
-      const targetUrl = ['ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'DATA_ANALYST'].includes(roleName)
+      const roleName = recipientInfo.role?.name || '';
+      const targetUrl = ['ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'DATA_ANALYST', 'SUPER_MANAGER'].includes(roleName)
         ? '/admin/departments'
         : '/departments/my';
 
@@ -119,7 +165,7 @@ export async function notifyUsersOfTaskAssignment(params: {
         row: {
           userId: item.assigneeId,
           senderId: assignerId,
-          senderName: assignerName || 'Manager',
+          senderName: resolvedAssignerName,
           recipientName,
           toList: recipientName,
           batchId,
@@ -134,6 +180,17 @@ export async function notifyUsersOfTaskAssignment(params: {
             url: targetUrl,
             tag: `mtt-task-${item.taskId}-${item.assigneeId}`,
           },
+        },
+        outlook: {
+          recipientEmail: recipientInfo.email,
+          recipientName,
+          taskName: cleanTitle,
+          departmentName,
+          timeline,
+          startDateFormatted: startStr || 'Immediate',
+          dueDateFormatted: dueStr || 'No Fixed Due Date',
+          details: note,
+          targetUrl,
         },
       };
     });
@@ -151,6 +208,64 @@ export async function notifyUsersOfTaskAssignment(params: {
   await Promise.allSettled(
     rows.map((r) => sendWebPushToUsers([r.push.userId], r.push.payload))
   );
+
+  if (isMicrosoftGraphConfigured()) {
+    try {
+      const tmpl = await getOutlookMailTemplate('TASK_ASSIGNED');
+      if (tmpl.isEnabled) {
+        const senderEmail =
+          tmpl.fromMode === 'ASSIGNER' && isDeliverableWorkEmail(resolvedAssignerEmail)
+            ? resolvedAssignerEmail
+            : tmpl.fromEmail;
+        const baseUrl = resolvePortalBaseUrl();
+
+        const emailPayloads = rows
+          .filter((r) => isDeliverableWorkEmail(r.outlook.recipientEmail))
+          .map((r) => {
+            const portalUrl = `${baseUrl}${r.outlook.targetUrl}`;
+            const vars = {
+              '{{User Name}}': r.outlook.recipientName,
+              '{{Assigned By}}': resolvedAssignerName,
+              '{{Assigned By Email}}': resolvedAssignerEmail || senderEmail,
+              '{{Task Name}}': r.outlook.taskName,
+              '{{Department}}': r.outlook.departmentName,
+              '{{Timeline}}': r.outlook.timeline,
+              '{{Start Date}}': r.outlook.startDateFormatted,
+              '{{Due Date}}': r.outlook.dueDateFormatted,
+              '{{Details}}': r.outlook.details ? `Details: ${r.outlook.details}` : '',
+              '{{Portal Link}}': portalUrl,
+            };
+
+            return {
+              senderEmail,
+              fallbackSenderEmail: tmpl.fromEmail,
+              assignerName: resolvedAssignerName,
+              assignerEmail: resolvedAssignerEmail || senderEmail,
+              recipientEmail: r.outlook.recipientEmail,
+              recipientName: r.outlook.recipientName,
+              extraToEmails: tmpl.toEmails,
+              ccEmails: tmpl.ccEmails,
+              taskName: r.outlook.taskName,
+              departmentName: r.outlook.departmentName,
+              timeline: r.outlook.timeline,
+              startDateFormatted: r.outlook.startDateFormatted,
+              dueDateFormatted: r.outlook.dueDateFormatted,
+              details: r.outlook.details,
+              portalUrl,
+              isReassignment,
+              subjectOverride: renderMailTemplateString(tmpl.subject, vars),
+              bodyTextOverride: renderMailTemplateString(tmpl.bodyTemplate, vars),
+            };
+          });
+
+        if (emailPayloads.length > 0) {
+          await Promise.allSettled(emailPayloads.map((payload) => sendTaskAssignedOutlookEmail(payload)));
+        }
+      }
+    } catch (mailErr) {
+      console.error('Task assignment Outlook email error:', mailErr);
+    }
+  }
 
   return rows.length;
 }

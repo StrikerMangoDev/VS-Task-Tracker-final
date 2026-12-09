@@ -38,6 +38,7 @@ import {
   Mail
 } from 'lucide-react';
 import HolidayUploadModal, { HolidayRecord } from '@/components/dashboard/HolidayUploadModal';
+import DepartmentFilterBar from '@/components/dashboard/DepartmentFilterBar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -60,7 +61,7 @@ import {
   SelectValue
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
-import { getIstDateString } from '@/lib/date/ist';
+import { getIstDateString, getIstAutoCheckoutMs, formatIstTime, formatIstLongDate, sanitizeBreaksForDate } from '@/lib/date/ist';
 import { buildGoogleMapsUrl, formatShortLocation, getBrowserLocation } from '@/lib/location';
 import { useTheme } from '@/lib/theme';
 
@@ -511,34 +512,9 @@ export default function AttendanceClient({
     };
   }, [currentMonthDate]);
 
-  // Helpers for time formatting
+  // Helpers for time formatting (strictly IST so SSR and browser render identical times)
   const formatTimeOnly = (dateVal: number | string | Date | null | undefined, includeSeconds = false) => {
-    if (!dateVal) return '--:--';
-    const pattern = includeSeconds ? 'hh:mm:ss a' : 'hh:mm a';
-    try {
-      if (dateVal instanceof Date) {
-        return isNaN(dateVal.getTime()) ? '--:--' : format(dateVal, pattern);
-      }
-      if (typeof dateVal === 'number') {
-        const d = new Date(dateVal);
-        return isNaN(d.getTime()) ? '--:--' : format(d, pattern);
-      }
-      if (typeof dateVal === 'string') {
-        const num = Number(dateVal);
-        if (!isNaN(num) && dateVal.trim() !== '') {
-          return format(new Date(num), pattern);
-        }
-        const nativeDate = new Date(dateVal);
-        if (!isNaN(nativeDate.getTime())) {
-          return format(nativeDate, pattern);
-        }
-        const d = parseISO(dateVal);
-        if (!isNaN(d.getTime())) return format(d, pattern);
-      }
-      return '--:--';
-    } catch {
-      return '--:--';
-    }
+    return formatIstTime(dateVal, includeSeconds);
   };
 
   const formatBreakTimeRange = (startTime: number | string | Date, endTime?: number | string | Date) => {
@@ -586,7 +562,10 @@ export default function AttendanceClient({
     const coTime = record.checkOutTime ? new Date(record.checkOutTime).getTime() : null;
     const cbStart = record.currentBreakStart ? new Date(record.currentBreakStart).getTime() : null;
 
-    const pastBreaks = Array.isArray(record.breaks) ? record.breaks : [];
+    const pastBreaks = sanitizeBreaksForDate(
+      Array.isArray(record.breaks) ? record.breaks : [],
+      record.date || todayStr
+    );
     const totalPastBreaksSec = pastBreaks.reduce((acc, b) => acc + (b.durationSeconds || 0), 0);
 
     // 1. Explicit check-out was recorded
@@ -605,8 +584,7 @@ export default function AttendanceClient({
     // 2. Auto Check-Out at 7:10 PM (19:10) rule for unstamped records:
     // If it's a past date OR today has reached/passed 7:10 PM
     const recordDateStr = record.date || todayStr;
-    const autoCheckoutDate = new Date(`${recordDateStr}T19:10:00`);
-    const autoCheckoutMs = autoCheckoutDate.getTime();
+    const autoCheckoutMs = getIstAutoCheckoutMs(recordDateStr);
     const nowMs = nowTick;
 
     const isPastDate = recordDateStr < todayStr || (!isToday && recordDateStr !== todayStr);
@@ -1096,7 +1074,10 @@ export default function AttendanceClient({
             checkOutAddress: (parsed.status === 'CHECKED_OUT' ? parsed.checkOutAddress : null) ?? rec?.checkOutAddress ?? null,
             currentBreakType: parsed.currentBreak?.type || rec?.currentBreakType,
             currentBreakStart: parsed.currentBreak?.startTime ? new Date(parsed.currentBreak.startTime).toISOString() : rec?.currentBreakStart,
-            breaks: (Array.isArray(parsed.breaks) && parsed.breaks.length > 0) ? parsed.breaks : rec?.breaks,
+            breaks: sanitizeBreaksForDate(
+              (Array.isArray(parsed.breaks) && parsed.breaks.length > 0) ? parsed.breaks : rec?.breaks,
+              todayStr
+            ),
             createdAt: rec?.createdAt || new Date().toISOString()
           } as AttendanceRecord;
         }
@@ -1458,74 +1439,6 @@ export default function AttendanceClient({
     );
   };
 
-  const renderDepartmentPills = () => (
-    <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin">
-      <button
-        type="button"
-        onClick={() => setSelectedDepartment('all')}
-        className={cn(
-          "px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shrink-0 cursor-pointer shadow-2xs",
-          selectedDepartment === 'all'
-            ? isSunrise
-              ? "bg-gradient-to-r from-[#5C2D0C] via-[#9E5218] to-[#EA7B12] text-white shadow-md"
-              : isSimple
-                ? "bg-[#DE5B49] text-white shadow-xs"
-                : "bg-gray-900 text-white shadow-xs"
-            : isSimple
-              ? "bg-white hover:bg-gray-50 text-gray-700 border border-[#E8E5DF]"
-              : isSunrise
-                ? "bg-white/85 hover:bg-white text-gray-700 border border-white/95 shadow-2xs"
-                : "bg-white/50 hover:bg-white/80 text-gray-800 border border-white/60 backdrop-blur-md"
-        )}
-        title="View all team members across all departments"
-      >
-        <Building2 className="h-3.5 w-3.5" />
-        <span>All Departments</span>
-        <span className={cn(
-          "px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none",
-          selectedDepartment === 'all' ? "bg-white/25 text-white" : "bg-gray-200 text-gray-700"
-        )}>
-          {teamMembers.length}
-        </span>
-      </button>
-
-      {departmentPages.map((dept, idx) => {
-        const isCurrent = selectedDepartment.toLowerCase() === dept.name.toLowerCase();
-        return (
-          <button
-            key={dept.name}
-            type="button"
-            onClick={() => setSelectedDepartment(dept.name)}
-            className={cn(
-              "px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shrink-0 cursor-pointer shadow-2xs",
-              isCurrent
-                ? isSunrise
-                  ? "bg-gradient-to-r from-[#F59E0B] to-[#EA7B12] text-white shadow-sm ring-2 ring-orange-300/40"
-                  : isSimple
-                    ? "bg-[#DE5B49] text-white shadow-xs"
-                    : "bg-[#CC9630] text-white shadow-sm ring-2 ring-[#CC9630]/30"
-                : isSimple
-                  ? "bg-white hover:bg-gray-50 text-gray-700 border border-[#E8E5DF]"
-                  : isSunrise
-                    ? "bg-white/85 hover:bg-white text-gray-700 border border-white/95"
-                    : "bg-white/50 hover:bg-white/80 text-gray-800 border border-white/60 backdrop-blur-md"
-            )}
-            title={`Page ${idx + 1}: ${dept.name} Department (${dept.count} members)`}
-          >
-            <Building2 className={cn("h-3.5 w-3.5 shrink-0", isCurrent ? "text-white" : isSimple ? "text-[#DE5B49]" : isSunrise ? "text-[#EA7B12]" : "text-[#CC9630]")} />
-            <span>{dept.name}</span>
-            <span className={cn(
-              "px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none",
-              isCurrent ? "bg-black/20 text-white" : isSunrise ? "bg-[#F3EEE8] text-gray-700" : "bg-gray-200 text-gray-700"
-            )}>
-              {dept.count}
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-
   return (
     <div className={cn(
       "space-y-3 transition-all",
@@ -1535,6 +1448,16 @@ export default function AttendanceClient({
           ? "bg-transparent px-3 md:px-4 pt-1 pb-4"
           : "bg-transparent px-2 md:px-3 pt-1 pb-4"
     )}>
+      {(isGlobalAdmin || (isManagerOrAdmin && departmentPages.length > 1)) && (
+        <DepartmentFilterBar
+          departments={departmentPages.map((d) => ({ id: d.name, name: d.name, count: d.count }))}
+          selectedId={selectedDepartment}
+          onSelect={setSelectedDepartment}
+          includeAll
+          allLabel="All Departments"
+          allCount={teamMembers.length}
+        />
+      )}
 
 
       {/* Quick Action Banner: Toggleable across all themes */}
@@ -1557,7 +1480,7 @@ export default function AttendanceClient({
                 <span className="text-[11px] text-gray-500 font-medium">Logged in as: <strong className="text-gray-800">{currentUser.name}</strong></span>
               </div>
               <h2 className="text-base md:text-lg font-black text-gray-900 leading-tight">
-                Your Attendance for Today ({format(new Date(), 'dd MMMM yyyy')})
+                Your Attendance for Today ({formatIstLongDate()})
               </h2>
               <div className="flex items-center gap-2 text-xs flex-wrap">
                 <span className="text-gray-600 text-[11px]">Current Status:</span>
@@ -2085,7 +2008,6 @@ export default function AttendanceClient({
               </div>
             </div>
           )}
-          {renderDepartmentPills()}
 
           {/* Members Table - Page-wise by Department */}
           <div className={cn(
@@ -2360,7 +2282,10 @@ export default function AttendanceClient({
                               currentBreakStart: (parsed.status === 'ON_BREAK' && parsed.currentBreak?.startTime)
                                 ? new Date(parsed.currentBreak.startTime).toISOString()
                                 : rawRecord?.currentBreakStart,
-                              breaks: (Array.isArray(parsed.breaks) && parsed.breaks.length > 0) ? parsed.breaks : rawRecord?.breaks,
+                              breaks: sanitizeBreaksForDate(
+                                (Array.isArray(parsed.breaks) && parsed.breaks.length > 0) ? parsed.breaks : rawRecord?.breaks,
+                                todayStr
+                              ),
                               createdAt: rawRecord?.createdAt || new Date().toISOString()
                             };
                           }
@@ -2406,7 +2331,10 @@ export default function AttendanceClient({
                     const isHoliday = computedStatus === 'HOLIDAY';
                     const isAbsent = !record || computedStatus === 'ABSENT';
 
-                    const breaksList = Array.isArray(record?.breaks) ? record.breaks : [];
+                    const breaksList = sanitizeBreaksForDate(
+                      Array.isArray(record?.breaks) ? record.breaks : [],
+                      selectedSheetDate
+                    );
                     const hasBreaks = breaksList.length > 0;
 
                     return (

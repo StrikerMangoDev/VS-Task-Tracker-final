@@ -205,14 +205,18 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
 
   const userRoleName = (user?.role?.name || '').toUpperCase();
   const userDeptName = (user?.department?.name || '').toLowerCase();
+  const managedDeptNames: string[] = Array.isArray(user?.managedDepartments)
+    ? user.managedDepartments.map((md: any) => (md.department?.name || '').toLowerCase()).filter(Boolean)
+    : [];
+  const allUserDeptNames = [userDeptName, ...managedDeptNames].filter(Boolean);
 
   const isSuperAdminOrGlobal = ['SUPER_ADMIN', 'ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'].includes(userRoleName);
   const isNoticeAdmin = ['SUPER_ADMIN', 'ADMIN', 'SUPERADMIN', 'CEO'].includes(userRoleName);
-  const isSocialMediaManager = (userRoleName === 'DEPARTMENT_MANAGER' || userRoleName === 'MANAGER') && userDeptName.includes('social');
-  const isSEODepartment = userDeptName.includes('seo');
+  const isSocialMediaManager = (userRoleName === 'DEPARTMENT_MANAGER' || userRoleName === 'MANAGER' || userRoleName === 'SUPER_MANAGER') && allUserDeptNames.some((n) => n.includes('social'));
+  const isSEODepartment = allUserDeptNames.some((n) => n.includes('seo'));
   const canAccessSocialMediaTabs = isSuperAdminOrGlobal || isSocialMediaManager;
 
-  const isManagerOrAdmin = ['DEPARTMENT_MANAGER', 'MANAGER', 'TL', 'ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'DATA_ANALYST'].includes(userRoleName);
+  const isManagerOrAdmin = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'MANAGER', 'TL', 'ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'DATA_ANALYST'].includes(userRoleName);
 
   const baseTabs = ['Profile', 'Theme', 'Department View', 'Users'];
   if (isManagerOrAdmin) {

@@ -3,8 +3,9 @@ import { verifyToken, getCachedUser } from '@/lib/auth/jwt';
 import { prisma } from '@/lib/db/prisma';
 import { getActiveUsers, invalidateUsersCache } from '@/lib/db/cache';
 import AttendanceClient, { TeamMember, AttendanceRecord } from './AttendanceClient';
-import { format } from 'date-fns';
+import { getIstDateString, sanitizeBreaksForDate } from '@/lib/date/ist';
 import { syncPendingCheckInMailForToday } from '@/lib/attendance-alerts';
+import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -33,9 +34,9 @@ export default async function AttendancePage() {
   }
 
   const roleName = currentUser.role?.name || '';
-  const isManagerOrAdmin = ['ADMIN', 'CEO', 'DATA_ANALYST', 'DEPARTMENT_MANAGER', 'TL'].includes(roleName);
+  const isManagerOrAdmin = ['ADMIN', 'CEO', 'DATA_ANALYST', 'SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'TL'].includes(roleName);
   const hasGlobalAccess = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(roleName);
-  const currentMonthStr = format(new Date(), 'yyyy-MM');
+  const currentMonthStr = getIstDateString().slice(0, 7);
 
   let accessibleUsers: TeamMember[] = [];
   let initialAttendances: AttendanceRecord[] = [];
@@ -117,6 +118,20 @@ export default async function AttendancePage() {
     if (hasGlobalAccess) {
       accessibleUsers = allActiveUsers;
       activeDepartments = depts.filter(d => !d.parentId);
+    } else if (roleName === 'SUPER_MANAGER') {
+      const expandedScope = await resolveExpandedUserDepartmentIds(currentUser.id);
+      const familyDeptIds = new Set<string>(expandedScope.allDepartmentIds);
+      accessibleUsers = allActiveUsers.filter(
+        (u: any) =>
+          (u.departmentId && familyDeptIds.has(u.departmentId)) ||
+          (u.department?.parentId && familyDeptIds.has(u.department.parentId)) ||
+          (Array.isArray(u.managedDepartments) &&
+            u.managedDepartments.some((md: any) => familyDeptIds.has(md.departmentId))) ||
+          u.id === currentUser.id
+      );
+      activeDepartments = depts.filter(
+        (d) => !d.parentId && (familyDeptIds.has(d.id) || expandedScope.rootDepartmentIds.includes(d.id))
+      );
     } else if (isManagerOrAdmin && currentUser.departmentId) {
       // Resolve the department family:
       // If current department has a parent, the parent is the root (e.g. Social Media for Posting/Editing/Graphics)
@@ -160,6 +175,10 @@ export default async function AttendancePage() {
 
     initialAttendances = filteredRaw.map(a => ({
       ...a,
+      breaks: sanitizeBreaksForDate(
+        Array.isArray(a.breaks) ? (a.breaks as Array<{ type?: string; startTime?: number | string | Date; endTime?: number | string | Date; durationSeconds?: number }>) : [],
+        a.date
+      ),
       status: (['PRESENT', 'HALF_DAY', 'ABSENT'].includes(a.status) ? a.status : 'PRESENT') as 'PRESENT' | 'HALF_DAY' | 'ABSENT'
     }));
 

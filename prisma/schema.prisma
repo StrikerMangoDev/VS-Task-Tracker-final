@@ -19,6 +19,7 @@ model User {
   
   departmentId   String?
   department     Department?  @relation(fields: [departmentId], references: [id])
+  managedDepartments UserDepartment[]
   
   managerId      String?
   manager        User?        @relation("UserManager", fields: [managerId], references: [id])
@@ -74,10 +75,24 @@ model Department {
   subDepartments Department[] @relation("SubDepartments")
 
   users       User[]
+  superManagers UserDepartment[]
   modules     Module[]
   reports     DailyReport[]
   tasks       Task[]       @relation("DepartmentTasks")
   hubResources DepartmentHubResource[]
+}
+
+model UserDepartment {
+  userId       String
+  departmentId String
+  assignedAt   DateTime   @default(now())
+
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+
+  @@id([userId, departmentId])
+  @@index([userId])
+  @@index([departmentId])
 }
 
 model Module {

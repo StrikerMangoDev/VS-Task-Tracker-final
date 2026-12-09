@@ -17,7 +17,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const allowedManagers = ['DEPARTMENT_MANAGER', 'MANAGER', 'ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'];
+    const allowedManagers = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'MANAGER', 'ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'];
     const isManagerOrAdmin = allowedManagers.includes(session.role);
     const isTeamMember = session.role === 'TEAM_MEMBER';
 
@@ -159,17 +159,36 @@ export async function POST(request: Request) {
     const neededModuleIds = Array.from(new Set(assignments.map(a => a.moduleId).filter(Boolean)));
     const neededUserIds = Array.from(new Set(assignments.map(a => a.userId).filter(Boolean)));
     
-    const [prefetchedModules, prefetchedUsers] = await Promise.all([
+    const [prefetchedModules, prefetchedUsers, allActiveModules] = await Promise.all([
       neededModuleIds.length > 0 
-        ? prisma.module.findMany({ where: { id: { in: neededModuleIds } }, select: { id: true, departmentId: true } })
+        ? prisma.module.findMany({
+            where: { id: { in: neededModuleIds } },
+            select: { id: true, departmentId: true, department: { select: { id: true, parentId: true } } }
+          })
         : Promise.resolve([]),
       neededUserIds.length > 0
-        ? prisma.user.findMany({ where: { id: { in: neededUserIds } }, select: { id: true, departmentId: true } })
-        : Promise.resolve([])
+        ? prisma.user.findMany({
+            where: { id: { in: neededUserIds } },
+            select: { id: true, departmentId: true, department: { select: { id: true, parentId: true } } }
+          })
+        : Promise.resolve([]),
+      prisma.module.findMany({
+        where: { isActive: true },
+        select: { id: true, departmentId: true },
+        orderBy: { name: 'asc' }
+      })
     ]);
 
     const moduleDeptMap = new Map(prefetchedModules.map(m => [m.id, m.departmentId]));
+    const moduleParentDeptMap = new Map(prefetchedModules.map(m => [m.id, m.department?.parentId || null]));
     const userDeptMap = new Map(prefetchedUsers.map(u => [u.id, u.departmentId]));
+    const userParentDeptMap = new Map(prefetchedUsers.map(u => [u.id, u.department?.parentId || null]));
+    const firstModuleByDept = new Map<string, string>();
+    for (const mod of allActiveModules) {
+      if (mod.departmentId && !firstModuleByDept.has(mod.departmentId)) {
+        firstModuleByDept.set(mod.departmentId, mod.id);
+      }
+    }
 
     const createdTasks = await Promise.all(
       assignments.map(async (assignment) => {
@@ -260,10 +279,34 @@ export async function POST(request: Request) {
         const bannerTag = assignment.bannerTarget ? `BANNER_TARGET:${assignment.bannerTarget} | ` : '';
 
         const moduleDeptId = assignment.moduleId ? moduleDeptMap.get(assignment.moduleId) : undefined;
-        let targetDeptId = moduleDeptId || departmentId || session.departmentId;
-        if (!targetDeptId && assignment.userId) {
-          targetDeptId = userDeptMap.get(assignment.userId);
+        const moduleParentDeptId = assignment.moduleId ? moduleParentDeptMap.get(assignment.moduleId) : null;
+        const assigneeDeptId = assignment.userId ? userDeptMap.get(assignment.userId) : undefined;
+        const assigneeParentDeptId = assignment.userId ? userParentDeptMap.get(assignment.userId) : null;
+
+        const isSameDeptFamily = Boolean(
+          assigneeDeptId && moduleDeptId && (
+            assigneeDeptId === moduleDeptId ||
+            assigneeParentDeptId === moduleDeptId ||
+            moduleParentDeptId === assigneeDeptId ||
+            (assigneeParentDeptId && moduleParentDeptId && assigneeParentDeptId === moduleParentDeptId)
+          )
+        );
+        const isCrossDeptAssignment = Boolean(assigneeDeptId && moduleDeptId && !isSameDeptFamily);
+
+        let targetDeptId = isCrossDeptAssignment
+          ? assigneeDeptId
+          : (moduleDeptId || departmentId || session.departmentId);
+        if (!targetDeptId && assigneeDeptId) {
+          targetDeptId = assigneeDeptId;
         }
+
+        const effectiveModuleId = isCrossDeptAssignment
+          ? (
+              firstModuleByDept.get(assigneeDeptId!) ||
+              (assigneeParentDeptId ? firstModuleByDept.get(assigneeParentDeptId) : undefined) ||
+              assignment.moduleId
+            )
+          : assignment.moduleId;
 
         const checklistItems = assignment.keyPoints || assignment.checklist || [];
         const checklistTag = Array.isArray(checklistItems) && checklistItems.length > 0
@@ -280,7 +323,7 @@ export async function POST(request: Request) {
           prisma.task.create({
             data: {
               title: finalTitle,
-              description: `${forTag}${brandTag}${typeTag}${nameTag}${assignByTag}${startTag}${timelineTag}${weekDaysTag}${monthDayTag}${taskGroupTag}${checklistTag}${descTag}TARGET:${assignment.target} | ${shortTag}${longTag}${postTag}${carouselTag}${thumbnailTag}${bannerTag}MODULE:${assignment.moduleId} | CHANNEL:${assignment.channelId || 'NONE'} | ${readableDesc}`,
+              description: `${forTag}${brandTag}${typeTag}${nameTag}${assignByTag}${startTag}${timelineTag}${weekDaysTag}${monthDayTag}${taskGroupTag}${checklistTag}${descTag}TARGET:${assignment.target} | ${shortTag}${longTag}${postTag}${carouselTag}${thumbnailTag}${bannerTag}MODULE:${effectiveModuleId} | CHANNEL:${assignment.channelId || 'NONE'} | ${readableDesc}`,
               priority: 'HIGH',
               status: 'ASSIGNED',
               frequency: timelineType,
@@ -328,6 +371,7 @@ export async function POST(request: Request) {
         taskId: t.id,
         taskTitle: t.title,
         assigneeId: t.assignedToId,
+        departmentId: t.departmentId,
         timelineType: t.frequency,
         startDate: t.startDate,
         dueDate: t.dueDate,

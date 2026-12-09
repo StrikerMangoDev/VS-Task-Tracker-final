@@ -35,6 +35,7 @@ async function main() {
     { name: 'ADMIN' },
     { name: 'CEO' },
     { name: 'DATA_ANALYST' },
+    { name: 'SUPER_MANAGER' },
     { name: 'DEPARTMENT_MANAGER' },
     { name: 'TL' },
     { name: 'TEAM_MEMBER' }

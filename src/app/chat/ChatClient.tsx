@@ -211,7 +211,7 @@ export default function ChatClient({
   );
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const canAccessManagementChat = ['DEPARTMENT_MANAGER', 'DATA_ANALYST', 'ADMIN', 'CEO'].includes(userRole);
+  const canAccessManagementChat = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'DATA_ANALYST', 'ADMIN', 'CEO'].includes(userRole);
 
   // Fetch conversations and unread counts
   const fetchConversations = async (isInitial = false) => {

@@ -18,14 +18,26 @@ export const getCachedUser = cache(async (userId: string) => {
   try {
     return await prisma.user.findUnique({
       where: { id: userId },
-      include: { role: true, department: true }
+      include: {
+        role: true,
+        department: true,
+        managedDepartments: {
+          include: { department: { select: { id: true, name: true, parentId: true } } },
+        },
+      }
     });
   } catch (err: any) {
     if (err?.code === 'P2024' || err?.message?.includes('Timed out fetching a new connection')) {
       await new Promise(r => setTimeout(r, 400));
       return await prisma.user.findUnique({
         where: { id: userId },
-        include: { role: true, department: true }
+        include: {
+          role: true,
+          department: true,
+          managedDepartments: {
+            include: { department: { select: { id: true, name: true, parentId: true } } },
+          },
+        }
       });
     }
     throw err;

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { TASK_ASSIGNED_TITLE_PREFIX } from '@/lib/task-notifications';
+import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -38,16 +39,20 @@ export async function GET() {
     }
 
     const recentChatCutoff = new Date(Date.now() - 10 * 60_000);
-    const canSeeMgmtChat = ['DEPARTMENT_MANAGER', 'DATA_ANALYST', 'ADMIN', 'CEO'].includes(session.role);
+    const canSeeMgmtChat = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'DATA_ANALYST', 'ADMIN', 'CEO'].includes(session.role);
     const isGlobalTeamObserver = ['ADMIN', 'CEO'].includes(session.role);
 
-    const dbUser = await withDbRetry(() =>
-      prisma.user.findUnique({
-        where: { id: session.userId },
-        select: { departmentId: true },
-      })
-    );
-    const relatedDeptIds = await resolveTeamDepartmentIds(dbUser?.departmentId ?? session.departmentId ?? null);
+    const relatedDeptIds = session.role === 'SUPER_MANAGER'
+      ? (await resolveExpandedUserDepartmentIds(session.userId)).allDepartmentIds
+      : await (async () => {
+          const dbUser = await withDbRetry(() =>
+            prisma.user.findUnique({
+              where: { id: session.userId },
+              select: { departmentId: true },
+            })
+          );
+          return resolveTeamDepartmentIds(dbUser?.departmentId ?? session.departmentId ?? null);
+        })();
 
     const [unreadNotifs, rawChatMsgs] = await Promise.all([
       withDbRetry(() =>

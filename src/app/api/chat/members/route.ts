@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
+import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 
 async function getRelatedDepartmentInfo(departmentId: string | null) {
   if (!departmentId) {
@@ -61,6 +62,17 @@ export async function GET(request: Request) {
       let teamMemberFilter: any = {};
       if (['ADMIN', 'CEO'].includes(user.role.name)) {
         teamMemberFilter = { status: 'ACTIVE' };
+      } else if (user.role.name === 'SUPER_MANAGER') {
+        const scope = await resolveExpandedUserDepartmentIds(user.id);
+        teamMemberFilter = scope.allDepartmentIds.length > 0
+          ? {
+              OR: [
+                { departmentId: { in: scope.allDepartmentIds } },
+                { managedDepartments: { some: { departmentId: { in: scope.allDepartmentIds } } } },
+              ],
+              status: 'ACTIVE',
+            }
+          : { status: 'ACTIVE' };
       } else if (user.departmentId) {
         const { relatedDepartmentIds } = await getRelatedDepartmentInfo(user.departmentId);
         teamMemberFilter = { 
@@ -84,7 +96,7 @@ export async function GET(request: Request) {
         orderBy: { name: 'asc' }
       });
     } else if (group === 'management') {
-      const allowedRoles = ['DEPARTMENT_MANAGER', 'DATA_ANALYST', 'ADMIN', 'CEO'];
+      const allowedRoles = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'DATA_ANALYST', 'ADMIN', 'CEO'];
       if (!allowedRoles.includes(user.role.name)) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
       }

@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { z } from 'zod';
 import { sendWebPushToUsers } from '@/lib/web-push';
+import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 
 const chatQuerySchema = z.object({
   group: z.string().optional(),
@@ -103,7 +104,7 @@ export async function GET(request: Request) {
     } else {
       targetGroup = parsed.group || 'team';
       if (targetGroup === 'management') {
-        const allowedRoles = ['DEPARTMENT_MANAGER', 'DATA_ANALYST', 'ADMIN', 'CEO'];
+        const allowedRoles = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'DATA_ANALYST', 'ADMIN', 'CEO'];
         if (!allowedRoles.includes(user.role.name)) {
           return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
         }
@@ -115,6 +116,16 @@ export async function GET(request: Request) {
       if (['ADMIN', 'CEO'].includes(user.role.name)) {
         // Admin and CEO oversee all departments and can see all team and general messages
         teamDepartmentFilter = {};
+      } else if (user.role.name === 'SUPER_MANAGER') {
+        const scope = await resolveExpandedUserDepartmentIds(user.id);
+        teamDepartmentFilter = scope.allDepartmentIds.length > 0
+          ? {
+              OR: [
+                { departmentId: { in: scope.allDepartmentIds } },
+                { departmentId: null }
+              ]
+            }
+          : { departmentId: null };
       } else if (user.departmentId) {
         const { relatedDepartmentIds } = await getRelatedDepartmentInfo(user.departmentId);
         teamDepartmentFilter = {
@@ -198,7 +209,7 @@ export async function POST(request: Request) {
     } else {
       targetGroup = group || 'team';
       if (targetGroup === 'management') {
-        const allowedRoles = ['DEPARTMENT_MANAGER', 'DATA_ANALYST', 'ADMIN', 'CEO'];
+        const allowedRoles = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'DATA_ANALYST', 'ADMIN', 'CEO'];
         if (!allowedRoles.includes(user.role.name)) {
           return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
         }
@@ -245,7 +256,7 @@ export async function POST(request: Request) {
         where: {
           id: { not: user.id },
           status: 'ACTIVE',
-          role: { name: { in: ['DEPARTMENT_MANAGER', 'DATA_ANALYST', 'ADMIN', 'CEO'] } },
+          role: { name: { in: ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'DATA_ANALYST', 'ADMIN', 'CEO'] } },
         },
         select: { id: true },
       });

@@ -3,7 +3,7 @@ import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { syncPendingCheckInMailForToday } from '@/lib/attendance-alerts';
-import { getIstDateString, getCalendarDayDiff } from '@/lib/date/ist';
+import { getIstDateString, getCalendarDayDiff, getIstAutoCheckoutMs, sanitizeBreaksForDate } from '@/lib/date/ist';
 import { isValidCoordinatePair } from '@/lib/location';
 import { reverseGeocodeLocation } from '@/lib/server-location';
 
@@ -94,7 +94,7 @@ export async function GET(request: Request) {
     }
 
     // Role-based visibility
-    const isManagerOrAdmin = ['ADMIN', 'CEO', 'DATA_ANALYST', 'SUPER_ADMIN', 'DEPARTMENT_MANAGER', 'TL'].includes(session.role);
+    const isManagerOrAdmin = ['ADMIN', 'CEO', 'DATA_ANALYST', 'SUPER_ADMIN', 'SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'TL'].includes(session.role);
     
     if (userId) {
       if (!isManagerOrAdmin && userId !== session.userId) {
@@ -124,7 +124,14 @@ export async function GET(request: Request) {
       });
     };
 
-    const records = await withDbRetry(findRecords);
+    const rawRecords = await withDbRetry(findRecords);
+    const records = rawRecords.map((r) => ({
+      ...r,
+      breaks: sanitizeBreaksForDate(
+        Array.isArray(r.breaks) ? (r.breaks as Array<{ type?: string; startTime?: number | string | Date; endTime?: number | string | Date; durationSeconds?: number }>) : [],
+        r.date
+      ),
+    }));
 
     return NextResponse.json(
       { attendances: records, serverDate: getIstDateString() },
@@ -192,7 +199,7 @@ export async function POST(request: Request) {
     const isLivePortalAction = typeof action === 'string' && LIVE_PORTAL_ACTIONS.has(action);
 
     // Permissions
-    const isManagerOrAdmin = ['ADMIN', 'CEO', 'DATA_ANALYST', 'SUPER_ADMIN', 'DEPARTMENT_MANAGER', 'TL'].includes(session.role);
+    const isManagerOrAdmin = ['ADMIN', 'CEO', 'DATA_ANALYST', 'SUPER_ADMIN', 'SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'TL'].includes(session.role);
 
     // RULE 1: Past dates can only be regularized/marked by Managers & Admin
     // Never block active workday actions (check-in / break / check-out) due to server/client clock drift.
@@ -246,6 +253,14 @@ export async function POST(request: Request) {
     ];
 
     if (action === 'CHECK_OUT') {
+      const serverNow = new Date();
+      if (isAutoCheckout && !existing?.checkInTime) {
+        return NextResponse.json(
+          { error: 'Cannot auto check-out without an active check-in for this date.' },
+          { status: 400 }
+        );
+      }
+
       const parsedOutLat = checkOutLat !== undefined && checkOutLat !== null ? Number(checkOutLat) : null;
       const parsedOutLng = checkOutLng !== undefined && checkOutLng !== null ? Number(checkOutLng) : null;
       const hasValidOutLoc = isValidCoordinatePair(parsedOutLat, parsedOutLng);
@@ -271,19 +286,21 @@ export async function POST(request: Request) {
       }
 
       let cTime: Date;
-      if (checkInTime) {
+      if (existing?.checkInTime) {
+        cTime = new Date(existing.checkInTime);
+      } else if (checkInTime) {
         cTime = new Date(checkInTime);
         createData.checkInTime = cTime;
         updateData.checkInTime = cTime;
-      } else if (existing?.checkInTime) {
-        cTime = new Date(existing.checkInTime);
       } else {
-        cTime = existing?.createdAt ? new Date(existing.createdAt) : new Date();
+        cTime = existing?.createdAt ? new Date(existing.createdAt) : serverNow;
         createData.checkInTime = cTime;
         updateData.checkInTime = cTime;
       }
 
-      const coTime = checkOutTime ? new Date(checkOutTime) : new Date();
+      const coTime = isAutoCheckout
+        ? new Date(Math.max(cTime.getTime(), getIstAutoCheckoutMs(date)))
+        : serverNow;
       createData.checkOutTime = coTime;
       updateData.checkOutTime = coTime;
       createData.currentBreakType = null;
@@ -291,19 +308,39 @@ export async function POST(request: Request) {
       createData.currentBreakStart = null;
       updateData.currentBreakStart = null;
 
-      // Calculate working time: (checkOut - checkIn) minus all completed breaks
-      const allBreaks = breaks !== undefined ? breaks : (Array.isArray(existing?.breaks) ? existing.breaks : []);
-      const totalBreaksSec = Array.isArray(allBreaks)
-        ? allBreaks.reduce((acc: number, b: any) => acc + (Number(b.durationSeconds) || 0), 0)
-        : 0;
+      // Authoritative break calculation: start from existing DB breaks and close any open break using coTime
+      const rawBreaks: Array<{ type: string; startTime: number; endTime?: number; durationSeconds: number }> = Array.isArray(existing?.breaks)
+        ? [...(existing.breaks as Array<{ type: string; startTime: number; endTime?: number; durationSeconds: number }>)]
+        : (isAutoCheckout && Array.isArray(breaks) ? [...breaks] : []);
+      const allBreaks = sanitizeBreaksForDate(rawBreaks, date);
 
+      if (existing?.currentBreakStart) {
+        const openStartMs = new Date(existing.currentBreakStart).getTime();
+        if (getIstDateString(new Date(openStartMs)) === date) {
+          const cappedEndMs = Math.max(openStartMs, coTime.getTime());
+          const durSec = Math.max(0, Math.floor((cappedEndMs - openStartMs) / 1000));
+          allBreaks.push({
+            type: existing.currentBreakType || 'Break',
+            startTime: openStartMs,
+            endTime: cappedEndMs,
+            durationSeconds: durSec,
+          });
+        }
+      }
+
+      createData.breaks = allBreaks;
+      updateData.breaks = allBreaks;
+
+      // Calculate working time: (checkOut - checkIn) minus all completed breaks
+      const totalBreaksSec = allBreaks.reduce((acc, b) => acc + (Number(b.durationSeconds) || 0), 0);
       const workingSec = Math.max(0, Math.floor((coTime.getTime() - cTime.getTime()) / 1000) - totalBreaksSec);
-      
+
       // 6.5 hours = 6.5 * 3600 = 23400 seconds
       const finalStatus = workingSec >= 6.5 * 3600 ? 'PRESENT' : 'HALF_DAY';
       createData.status = finalStatus;
       updateData.status = finalStatus;
     } else if (action === 'CHECK_IN') {
+      const serverNow = new Date();
       const hasActiveCheckIn = Boolean(
         existing?.checkInTime && !existing?.checkOutTime && existing?.status !== 'ABSENT'
       );
@@ -318,9 +355,7 @@ export async function POST(request: Request) {
         );
       }
 
-      const cTime = hasActiveCheckIn
-        ? new Date(existing!.checkInTime!)
-        : (checkInTime ? new Date(checkInTime) : new Date());
+      const cTime = hasActiveCheckIn ? new Date(existing!.checkInTime!) : serverNow;
       createData.checkInTime = cTime;
       updateData.checkInTime = cTime;
       createData.status = 'PRESENT';
@@ -352,15 +387,69 @@ export async function POST(request: Request) {
         updateData.currentBreakType = null;
         createData.currentBreakStart = null;
         updateData.currentBreakStart = null;
+        const cleanExistingBreaks = existing?.checkInTime && existing.status !== 'ABSENT' && Array.isArray(existing.breaks)
+          ? sanitizeBreaksForDate(existing.breaks as Array<{ type: string; startTime: number }>, date)
+          : [];
+        createData.breaks = cleanExistingBreaks;
+        updateData.breaks = cleanExistingBreaks;
       }
-    } else if (action === 'START_BREAK' || action === 'END_BREAK') {
+    } else if (action === 'START_BREAK') {
+      const serverNow = new Date();
       createData.status = 'PRESENT';
       updateData.status = 'PRESENT';
-      if (checkInTime && !existing?.checkInTime) {
-        const cTime = new Date(checkInTime);
-        createData.checkInTime = cTime;
-        updateData.checkInTime = cTime;
+      if (!existing?.checkInTime) {
+        createData.checkInTime = serverNow;
+        updateData.checkInTime = serverNow;
       }
+      const nextBreakType = existing?.currentBreakStart
+        ? (existing.currentBreakType || currentBreakType || 'Break')
+        : (currentBreakType || 'Break');
+      const nextBreakStart = existing?.currentBreakStart
+        ? new Date(existing.currentBreakStart)
+        : serverNow;
+      createData.currentBreakType = nextBreakType;
+      updateData.currentBreakType = nextBreakType;
+      createData.currentBreakStart = nextBreakStart;
+      updateData.currentBreakStart = nextBreakStart;
+    } else if (action === 'END_BREAK') {
+      const serverNow = new Date();
+      createData.status = 'PRESENT';
+      updateData.status = 'PRESENT';
+      if (!existing?.checkInTime) {
+        createData.checkInTime = serverNow;
+        updateData.checkInTime = serverNow;
+      }
+
+      const rawPrevBreaks: Array<{ type: string; startTime: number; endTime?: number; durationSeconds: number }> = Array.isArray(existing?.breaks)
+        ? [...(existing.breaks as Array<{ type: string; startTime: number; endTime?: number; durationSeconds: number }>)]
+        : [];
+      const nextBreaks = sanitizeBreaksForDate(rawPrevBreaks, date);
+
+      const activeBreakStart = existing?.currentBreakStart
+        ? new Date(existing.currentBreakStart)
+        : (currentBreakStart ? new Date(currentBreakStart) : null);
+
+      if (activeBreakStart && !Number.isNaN(activeBreakStart.getTime())) {
+        const startMs = activeBreakStart.getTime();
+        const endMs = Math.max(startMs, serverNow.getTime());
+        const durationSeconds = Math.max(0, Math.floor((endMs - startMs) / 1000));
+        const newBreak = {
+          type: existing?.currentBreakType || currentBreakType || 'Break',
+          startTime: startMs,
+          endTime: endMs,
+          durationSeconds,
+        };
+        if (sanitizeBreaksForDate([newBreak], date).length > 0) {
+          nextBreaks.push(newBreak);
+        }
+      }
+
+      createData.breaks = nextBreaks;
+      updateData.breaks = nextBreaks;
+      createData.currentBreakType = null;
+      updateData.currentBreakType = null;
+      createData.currentBreakStart = null;
+      updateData.currentBreakStart = null;
     } else if (requestedStatus === 'ABSENT' && !action) {
       // Explicitly marked absent by manager/admin or user
       createData.status = 'ABSENT';
@@ -404,20 +493,22 @@ export async function POST(request: Request) {
       }
     }
 
-    if (currentBreakType !== undefined) {
-      createData.currentBreakType = currentBreakType;
-      updateData.currentBreakType = currentBreakType;
-    }
+    if (!isLivePortalAction) {
+      if (currentBreakType !== undefined) {
+        createData.currentBreakType = currentBreakType;
+        updateData.currentBreakType = currentBreakType;
+      }
 
-    if (currentBreakStart !== undefined) {
-      const cbTime = currentBreakStart ? new Date(currentBreakStart) : null;
-      createData.currentBreakStart = cbTime;
-      updateData.currentBreakStart = cbTime;
-    }
+      if (currentBreakStart !== undefined) {
+        const cbTime = currentBreakStart ? new Date(currentBreakStart) : null;
+        createData.currentBreakStart = cbTime;
+        updateData.currentBreakStart = cbTime;
+      }
 
-    if (breaks !== undefined) {
-      createData.breaks = breaks;
-      updateData.breaks = breaks;
+      if (breaks !== undefined) {
+        createData.breaks = breaks;
+        updateData.breaks = breaks;
+      }
     }
 
     // Upsert attendance record and sync break-paused tasks atomically

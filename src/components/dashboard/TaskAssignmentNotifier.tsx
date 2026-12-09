@@ -6,7 +6,7 @@ import { Bell, BellRing, Briefcase, Mail, MessageSquare, X } from 'lucide-react'
 import { cn } from '@/lib/utils';
 import { useTheme } from '@/lib/theme';
 
-const subscribeNoop = () => () => {};
+const subscribeNoop = () => () => { };
 
 type AlertKind = 'TASK' | 'MAIL' | 'CHAT';
 
@@ -110,7 +110,7 @@ export default function TaskAssignmentNotifier({ userId, userRole }: TaskAssignm
     pathnameRef.current = pathname;
   }, [pathname]);
 
-  const tasksPath = ['ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'DATA_ANALYST'].includes(userRole)
+  const tasksPath = ['ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'DATA_ANALYST', 'SUPER_MANAGER'].includes(userRole)
     ? '/admin/departments'
     : '/departments/my';
   const storageKey = `mtt_seen_portal_alerts_${userId}`;
@@ -145,7 +145,7 @@ export default function TaskAssignmentNotifier({ userId, userRole }: TaskAssignm
           hasBootstrappedRef.current = true;
         }
       }
-    } catch {}
+    } catch { }
   }, [storageKey]);
 
   const ensureWebPushSubscribed = useCallback(async () => {
@@ -203,7 +203,7 @@ export default function TaskAssignmentNotifier({ userId, userRole }: TaskAssignm
     if (permission === 'granted') {
       ensureWebPushSubscribed();
     } else if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
+      navigator.serviceWorker.register('/sw.js').catch(() => { });
     }
   }, [permission, ensureWebPushSubscribed]);
 
@@ -212,7 +212,7 @@ export default function TaskAssignmentNotifier({ userId, userRole }: TaskAssignm
       const latest = Array.from(seenIdsRef.current).slice(-MAX_SEEN_IDS);
       seenIdsRef.current = new Set(latest);
       localStorage.setItem(storageKey, JSON.stringify(latest));
-    } catch {}
+    } catch { }
   }, [storageKey]);
 
   const getAlertRoute = useCallback(
@@ -241,7 +241,7 @@ export default function TaskAssignmentNotifier({ userId, userRole }: TaskAssignm
         notif.onclick = () => {
           try {
             window.focus();
-          } catch {}
+          } catch { }
           notif.close();
           router.push(targetRoute);
         };
@@ -386,14 +386,14 @@ export default function TaskAssignmentNotifier({ userId, userRole }: TaskAssignm
         playAlertChime();
         await ensureWebPushSubscribed();
       }
-    } catch {}
+    } catch { }
   };
 
   const handleDismissPrompt = () => {
     setPromptDismissed(true);
     try {
       sessionStorage.setItem(promptDismissKey, '1');
-    } catch {}
+    } catch { }
   };
 
   const dismissToast = (id: string) => {

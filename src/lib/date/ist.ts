@@ -32,3 +32,77 @@ export function getCalendarDayDiff(targetDateStr: string, baseDateStr: string): 
 export function getIstAutoCheckoutMs(dateStr: string): number {
   return new Date(`${dateStr}T19:10:00+05:30`).getTime();
 }
+
+function parseTimestamp(dateVal: number | string | Date | null | undefined): Date | null {
+  if (dateVal === null || dateVal === undefined || dateVal === '') return null;
+  if (dateVal instanceof Date) {
+    return Number.isNaN(dateVal.getTime()) ? null : dateVal;
+  }
+  if (typeof dateVal === 'number') {
+    const d = new Date(dateVal);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof dateVal === 'string') {
+    const trimmed = dateVal.trim();
+    if (!trimmed) return null;
+    const num = Number(trimmed);
+    if (!Number.isNaN(num)) {
+      const d = new Date(num);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+    const d = new Date(trimmed);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  return null;
+}
+
+/**
+ * Formats a timestamp strictly in IST (Asia/Kolkata), ensuring SSR and client render identical times.
+ */
+export function formatIstTime(
+  dateVal: number | string | Date | null | undefined,
+  includeSeconds = false
+): string {
+  const d = parseTimestamp(dateVal);
+  if (!d) return '--:--';
+
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(includeSeconds ? { second: '2-digit' } : {}),
+    hour12: true,
+  })
+    .format(d)
+    .replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase());
+}
+
+/**
+ * Formats a full IST display date like "09 December 2026".
+ */
+export function formatIstLongDate(date: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+  }).format(date);
+}
+
+/**
+ * Filters a break array so only breaks whose startTime falls on `dateStr` (YYYY-MM-DD in IST) remain.
+ * Prevents stale breaks carried over from a previous day's open tab from appearing on today's attendance.
+ */
+export function sanitizeBreaksForDate<T extends { startTime?: number | string | Date | null }>(
+  breaks: T[] | null | undefined,
+  dateStr: string | null | undefined
+): T[] {
+  if (!Array.isArray(breaks) || breaks.length === 0) return [];
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return breaks;
+
+  return breaks.filter((b) => {
+    const startDate = parseTimestamp(b?.startTime);
+    if (!startDate) return false;
+    return getIstDateString(startDate) === dateStr;
+  });
+}

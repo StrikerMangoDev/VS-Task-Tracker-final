@@ -3,8 +3,9 @@ import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db/prisma';
 import { getUploadSession, uploadErrorResponse } from '@/lib/upload-response';
 import { receiveUpload } from '@/lib/uploads';
+import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 
-const ADMIN_AVATAR_ROLES = new Set(['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DEPARTMENT_MANAGER']);
+const ADMIN_AVATAR_ROLES = new Set(['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'SUPER_MANAGER', 'DEPARTMENT_MANAGER']);
 
 async function resolveAvatarTarget(
   request: Request,
@@ -39,6 +40,14 @@ async function resolveAvatarTarget(
 
   if (session.role === 'DEPARTMENT_MANAGER' && targetUser.departmentId !== session.departmentId) {
     return { ok: false, response: NextResponse.json({ error: 'Forbidden: User is in another department' }, { status: 403 }) };
+  }
+
+  if (session.role === 'SUPER_MANAGER') {
+    const scope = await resolveExpandedUserDepartmentIds(session.userId);
+    const allowedSet = new Set(scope.allDepartmentIds);
+    if (!targetUser.departmentId || !allowedSet.has(targetUser.departmentId)) {
+      return { ok: false, response: NextResponse.json({ error: 'Forbidden: User is outside your assigned departments' }, { status: 403 }) };
+    }
   }
 
   return {

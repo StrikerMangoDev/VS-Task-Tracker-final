@@ -14,6 +14,7 @@ export const GLOBAL_POINT_ADMIN_ROLES = [
 ] as const;
 
 export const MANAGER_POINT_VIEW_ROLES = [
+  'SUPER_MANAGER',
   'DEPARTMENT_MANAGER',
   'TL',
 ] as const;

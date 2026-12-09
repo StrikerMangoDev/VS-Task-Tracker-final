@@ -15,15 +15,13 @@ import {
   AlertTriangle,
   XCircle,
   FileText,
-  Calculator,
-  RotateCcw,
   UserCheck,
   Briefcase,
   Plus,
   Trash2,
-  Calendar,
   Layers,
-  Loader2
+  Loader2,
+  ClipboardList
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
@@ -33,7 +31,8 @@ import {
   isGlobalPointViewRole,
   isManagerPointViewRole,
 } from '@/lib/points/roles';
-import { DailyPointsCalendar } from './DailyPointsCalendar';
+import { MonthlyPointsListTab } from './MonthlyPointsListTab';
+import DepartmentFilterBar from '@/components/dashboard/DepartmentFilterBar';
 
 interface UserInfo {
   id: string;
@@ -49,7 +48,7 @@ interface TeamMember {
   email: string;
   avatarUrl?: string | null;
   role: { name: string };
-  department?: { id: string; name: string } | null;
+  department?: { id: string; name: string; parent?: { id: string; name: string } | null } | null;
   managerId?: string | null;
   manager?: { id: string; name: string; role?: { name: string } } | null;
 }
@@ -216,15 +215,15 @@ export default function PointsClient({
   teamMembers?: TeamMember[];
 }) {
   const { isSimple } = useTheme();
-  const [activeTab, setActiveTab] = useState<'calendar' | 'policy' | 'calculator' | 'guidelines' | 'team'>(() => {
+  const [activeTab, setActiveTab] = useState<'monthly' | 'policy' | 'guidelines' | 'team'>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const tabParam = params.get('tab');
-      if (tabParam === 'team' || tabParam === 'policy' || tabParam === 'calculator' || tabParam === 'guidelines') {
+      if (tabParam === 'team' || tabParam === 'monthly' || tabParam === 'policy' || tabParam === 'guidelines') {
         return tabParam;
       }
     }
-    return 'calendar';
+    return 'monthly';
   });
 
   useEffect(() => {
@@ -257,37 +256,39 @@ export default function PointsClient({
   const isDataAnalyst = currentUser.role === 'DATA_ANALYST';
   const storageKey = `mtt_performance_deductions_${currentUser.id}`;
 
-  // Authorization check: Only the designated reporting manager (or global admin/CEO) can cut/deduct points
+  // Authorization check: Reporting manager, Super Manager (within their assigned depts), or global admin/CEO can deduct points
+  const isSuperManager = currentUser.role === 'SUPER_MANAGER';
   const canDeductForMember = useCallback((member: TeamMember) => {
-    if (isGlobalAdmin) return true;
+    if (isGlobalAdmin || isSuperManager) return true;
     return Boolean(member.managerId && member.managerId === currentUser.id);
-  }, [isGlobalAdmin, currentUser.id]);
+  }, [isGlobalAdmin, isSuperManager, currentUser.id]);
 
-  // Members that current user is authorized to deduct points for
+  const [selectedDepartment, setSelectedDepartment] = useState<string>('all');
+
+  const getMainDeptName = useCallback((m: TeamMember) => {
+    return m.department?.parent?.name || m.department?.name || 'Department';
+  }, []);
+
+  const departmentFilterItems = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const m of teamMembers) {
+      const deptName = m.department?.parent?.name || m.department?.name;
+      if (!deptName) continue;
+      counts.set(deptName, (counts.get(deptName) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([name, count]) => ({ id: name, name, count }));
+  }, [teamMembers]);
+
+  const filteredTeamMembers = useMemo(() => {
+    if (selectedDepartment === 'all') return teamMembers;
+    return teamMembers.filter((m) => getMainDeptName(m) === selectedDepartment);
+  }, [teamMembers, selectedDepartment, getMainDeptName]);
+
   const manageableMembers = useMemo(() => {
     return teamMembers.filter(m => canDeductForMember(m));
   }, [teamMembers, canDeductForMember]);
-
-  // Calculator State (Deductions per parameter)
-  const [deductions, setDeductions] = useState<Record<number, number>>({
-    1: 0,
-    2: 0,
-    3: 0,
-    4: 0,
-    5: 0,
-    6: 0,
-    7: 0
-  });
-
-  const totalDeducted = useMemo(() => {
-    return Object.values(deductions).reduce((sum, val) => sum + (Number(val) || 0), 0);
-  }, [deductions]);
-
-  const calculatedScore = Math.max(0, 100 - totalDeducted);
-
-  const currentTier = useMemo(() => {
-    return RATING_TIERS.find(t => calculatedScore >= t.min && calculatedScore <= t.max) || RATING_TIERS[4];
-  }, [calculatedScore]);
 
   // Recorded Deductions State (initialized with per-user local storage cache if available)
   const [records, setRecords] = useState<DeductionRecord[]>(() => {
@@ -303,6 +304,12 @@ export default function PointsClient({
     return [];
   });
   const [submittingDeduction, setSubmittingDeduction] = useState(false);
+
+  const filteredRecords = useMemo(() => {
+    if (selectedDepartment === 'all') return records;
+    const memberIdSet = new Set(filteredTeamMembers.map((m) => m.id));
+    return records.filter((r) => memberIdSet.has(r.memberId));
+  }, [records, filteredTeamMembers, selectedDepartment]);
 
   // Synchronize records with the database on mount
   useEffect(() => {
@@ -605,20 +612,32 @@ export default function PointsClient({
         </div>
       )}
 
+      {/* Department Switcher Bar (top, matching Department Tasks & Attendance) */}
+      {!isTeamMember && departmentFilterItems.length > 1 && (
+        <DepartmentFilterBar
+          departments={departmentFilterItems}
+          selectedId={selectedDepartment}
+          onSelect={setSelectedDepartment}
+          includeAll
+          allLabel="All Departments"
+          allCount={teamMembers.length}
+        />
+      )}
+
       {/* Navigation Tabs */}
       <div className="flex items-center gap-2 border-b border-gray-200/80 pb-3 overflow-x-auto no-scrollbar whitespace-nowrap">
         <button
           type="button"
-          onClick={() => setActiveTab('calendar')}
+          onClick={() => setActiveTab('monthly')}
           className={cn(
             "flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer select-none shrink-0",
-            activeTab === 'calendar'
+            activeTab === 'monthly'
               ? "bg-amber-500 text-white shadow-md shadow-amber-500/20"
               : "bg-white/60 text-gray-600 hover:bg-white hover:text-gray-900 border border-gray-200/70"
           )}
         >
-          <Calendar className="h-4 w-4" />
-          <span>Daily Points Calendar</span>
+          <ClipboardList className="h-4 w-4" />
+          <span>Monthly Points List</span>
         </button>
 
         <button
@@ -633,20 +652,6 @@ export default function PointsClient({
         >
           <Layers className="h-4 w-4" />
           <span>Point Distribution & Criteria</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('calculator')}
-          className={cn(
-            "flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer select-none shrink-0",
-            activeTab === 'calculator'
-              ? "bg-amber-500 text-white shadow-md shadow-amber-500/20"
-              : "bg-white/60 text-gray-600 hover:bg-white hover:text-gray-900 border border-gray-200/70"
-          )}
-        >
-          <Calculator className="h-4 w-4" />
-          <span>Evaluation Simulator & Score Rating</span>
         </button>
 
         <button
@@ -677,8 +682,8 @@ export default function PointsClient({
             <UserCheck className="h-4 w-4" />
             <span>
               {isTeamMember
-                ? `My Point Deductions (${records.length})`
-                : `Team Evaluations & Records (${teamMembers.length})`}
+                ? `My Point Deductions (${filteredRecords.length})`
+                : `Team Evaluations & Records (${filteredTeamMembers.length})`}
             </span>
             {pendingRecords.length > 0 && (
               <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-black shrink-0 animate-pulse">
@@ -689,18 +694,13 @@ export default function PointsClient({
         )}
       </div>
 
-      {/* TAB 0: DAILY POINTS CALENDAR VIEW */}
-      {activeTab === 'calendar' && (
-        <DailyPointsCalendar
-          currentUser={currentUser}
-          teamMembers={teamMembers}
-          records={records}
-          isManagerOrAdmin={isManagerOrAdmin}
-          isSuperAdmin={isSuperAdmin}
-          canDeductForMember={canDeductForMember}
-          onOpenDeductModal={handleOpenDeductModal}
-          onDeleteRecord={handleDeleteRecord}
-          onVerifyRecord={handleVerifyRecord}
+      {/* TAB 0: MONTHLY POINTS LIST & HISTORY VIEW */}
+      {activeTab === 'monthly' && (
+        <MonthlyPointsListTab
+          currentUserId={currentUser.id}
+          teamMembers={filteredTeamMembers}
+          isTeamMember={isTeamMember}
+          hideDepartmentFilter={departmentFilterItems.length > 1}
         />
       )}
 
@@ -829,155 +829,7 @@ export default function PointsClient({
         </div>
       )}
 
-      {/* TAB 2: INTERACTIVE EVALUATION SIMULATOR & CALCULATOR */}
-      {activeTab === 'calculator' && (
-        <div className="space-y-6 animate-in fade-in duration-200">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left Column: Parameter Deductions Slider / Form */}
-            <div className={cn(
-              "lg:col-span-8 rounded-3xl p-6 border space-y-6",
-              isSimple ? "bg-white border-gray-200" : "glass-card-static border-white/50"
-            )}>
-              <div className="flex items-center justify-between border-b border-gray-200/70 pb-4">
-                <div>
-                  <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-                    <Calculator className="h-5 w-5 text-amber-600" />
-                    <span>Point Deduction & Score Simulator</span>
-                  </h3>
-                  <p className="text-xs text-gray-500 mt-0.5">
-                    Adjust deductions across parameters to preview score outcome and performance rating tier.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setDeductions({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0 })}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 transition-colors cursor-pointer"
-                  title="Reset to 100 Fresh Points"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Reset All</span>
-                </button>
-              </div>
-
-              {/* Parameter Rows */}
-              <div className="space-y-4">
-                {PARAMETERS.map((param) => {
-                  const IconComp = param.icon;
-                  const currentDeduction = deductions[param.id] || 0;
-                  const pointsRemaining = param.points - currentDeduction;
-
-                  return (
-                    <div
-                      key={param.id}
-                      className="p-4 rounded-2xl bg-white/60 border border-gray-200/70 hover:border-amber-300/80 transition-all space-y-3"
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <div className={cn("p-2 rounded-lg text-white bg-gradient-to-br", param.color)}>
-                            <IconComp className="h-4 w-4" />
-                          </div>
-                          <div>
-                            <div className="font-bold text-gray-900 text-sm">{param.name}</div>
-                            <div className="text-[11px] text-gray-500">{param.criteria}</div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-3 shrink-0 self-end sm:self-auto">
-                          <span className="text-xs font-bold text-gray-400">
-                            Max: {param.points} pts
-                          </span>
-                          <span className={cn(
-                            "text-xs font-black px-2.5 py-1 rounded-lg border",
-                            currentDeduction > 0
-                              ? "bg-rose-50 text-rose-700 border-rose-200"
-                              : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                          )}>
-                            {pointsRemaining} / {param.points} pts
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Deduction Slider Control */}
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-xs font-semibold text-gray-600">
-                          <span>Deductions: <strong className="text-rose-600">-{currentDeduction} pts</strong></span>
-                          <span className="text-[11px] text-gray-400">Seriousness: {currentDeduction === 0 ? 'None (Full Points)' : currentDeduction >= param.points ? 'Maximum Deduction' : 'Partial Deduction'}</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={param.points}
-                          step={1}
-                          value={currentDeduction}
-                          onChange={(e) => {
-                            const val = parseInt(e.target.value, 10) || 0;
-                            setDeductions(prev => ({ ...prev, [param.id]: val }));
-                          }}
-                          className="w-full accent-amber-600 cursor-pointer h-2 bg-gray-200 rounded-lg"
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Right Column: Live Result Meter */}
-            <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-6">
-              <div className={cn(
-                "rounded-3xl p-6 border text-center space-y-5 shadow-lg",
-                isSimple ? "bg-white border-gray-200" : "glass-card-static border-white/60 shadow-xl"
-              )}>
-                <div className="text-xs font-bold text-gray-400 uppercase tracking-widest">
-                  Projected Monthly Score
-                </div>
-
-                <div className="relative inline-flex items-center justify-center">
-                  <div className="w-32 h-32 rounded-full border-8 border-gray-100 flex flex-col items-center justify-center relative overflow-hidden bg-white shadow-inner">
-                    <span className="text-4xl font-black text-gray-900 tracking-tight leading-none">
-                      {calculatedScore}
-                    </span>
-                    <span className="text-[11px] font-bold text-gray-400 mt-1 uppercase">
-                      / 100 Pts
-                    </span>
-                  </div>
-                </div>
-
-                {/* Rating Badge */}
-                <div>
-                  <div className={cn("inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-black uppercase tracking-wider border shadow-2xs", currentTier.badgeClass)}>
-                    <Award className="h-4 w-4" />
-                    <span>{currentTier.rating}</span>
-                  </div>
-                  <p className="text-xs text-gray-500 mt-2 px-2 font-medium">
-                    {currentTier.desc}
-                  </p>
-                </div>
-
-                {/* Breakdown Stats */}
-                <div className="grid grid-cols-2 gap-2 pt-3 border-t border-gray-100 text-left">
-                  <div className="p-3 bg-gray-50 rounded-xl">
-                    <div className="text-[10px] font-bold text-gray-400 uppercase">Starting</div>
-                    <div className="text-sm font-black text-gray-800">100 Pts</div>
-                  </div>
-                  <div className="p-3 bg-rose-50 rounded-xl">
-                    <div className="text-[10px] font-bold text-rose-500 uppercase">Deductions</div>
-                    <div className="text-sm font-black text-rose-700">-{totalDeducted} Pts</div>
-                  </div>
-                </div>
-
-                {/* Quick Info Box */}
-                <div className="text-[11px] text-gray-500 bg-amber-50/80 p-3 rounded-xl border border-amber-200/80 text-left leading-relaxed">
-                  <strong>Section 4 Policy:</strong> Points may be deducted if an employee does not meet standards. All deductions must have a valid reason and should be recorded by the manager.
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: GUIDELINES & GENERAL RULES */}
+      {/* TAB 2: GUIDELINES & GENERAL RULES */}
       {activeTab === 'guidelines' && (
         <div className="space-y-6 animate-in fade-in duration-200">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -1124,10 +976,10 @@ export default function PointsClient({
             "grid gap-4",
             isTeamMember ? "grid-cols-1 max-w-md" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
           )}>
-            {teamMembers.map((member) => {
+            {filteredTeamMembers.map((member) => {
               const currentPts = memberPointMap.get(member.id) ?? 100;
               const memberTier = RATING_TIERS.find(t => currentPts >= t.min && currentPts <= t.max) || RATING_TIERS[4];
-              const memberRecords = records.filter(r => r.memberId === member.id);
+              const memberRecords = filteredRecords.filter(r => r.memberId === member.id);
               const isAllowedToDeduct = canDeductForMember(member);
 
               return (
@@ -1234,8 +1086,8 @@ export default function PointsClient({
                 <FileText className="h-5 w-5 text-indigo-600" />
                 <span>
                   {isTeamMember
-                    ? `My Point Deduction Records (${records.length})`
-                    : `Recorded Deductions History (${records.length})`}
+                    ? `My Point Deduction Records (${filteredRecords.length})`
+                    : `Recorded Deductions History (${filteredRecords.length})`}
                 </span>
               </h3>
               <span className="text-xs text-gray-700 font-bold bg-white/80 px-3 py-1 rounded-lg border border-gray-200/80 shadow-2xs">
@@ -1243,7 +1095,7 @@ export default function PointsClient({
               </span>
             </div>
 
-            {records.length === 0 ? (
+            {filteredRecords.length === 0 ? (
               <div className="py-10 text-center text-gray-600 font-bold text-xs bg-white/50 rounded-2xl border border-dashed border-gray-300">
                 {isTeamMember
                   ? 'No point deductions have been recorded for you this month. You currently have 100 points.'
@@ -1266,7 +1118,7 @@ export default function PointsClient({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-200/70 text-gray-900 bg-white/40">
-                    {records.map((r) => {
+                    {filteredRecords.map((r) => {
                       const canDeleteRow = isSuperAdmin || manageableMembers.some(m => m.id === r.memberId);
                       return (
                         <tr key={r.id} className="hover:bg-white/70 transition-colors">

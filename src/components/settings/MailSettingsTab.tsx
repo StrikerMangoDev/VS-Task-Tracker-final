@@ -49,8 +49,20 @@ const SAMPLE_VARIABLES: Record<string, string> = {
   '{{Remarks}}': 'Remarks: Approved as requested.',
   '{{Portal Link}}': 'https://dailyworkportal.mangotreetechnology.com/attendance',
   '{{Task Name}}': 'Daily SEO Audit & Backlink Report',
+  '{{Assigned By}}': 'Anurag Singh',
+  '{{Assigned By Email}}': 'anurag@mangotreetechnology.com',
+  '{{Timeline}}': 'ONE TIME',
+  '{{Start Date}}': '09 Dec 2026, 10:00 am',
   '{{Due Date}}': 'Tue, 08 Dec 2026, 02:00 pm',
   '{{Task Status}}': 'IN PROGRESS',
+  '{{Details}}': 'Details: Please complete keyword gap analysis and share sheet.',
+  '{{Tagged Name}}': 'Rohit Sharma',
+  '{{Tagged Email}}': 'rohit@mangotreetechnology.com',
+  '{{Reported By}}': 'Anurag Singh',
+  '{{Reported By Email}}': 'anurag@mangotreetechnology.com',
+  '{{Classification}}': 'TASK BLOCKER',
+  '{{Assigned To}}': 'Sujit Kumar',
+  '{{Task Reason}}': 'Waiting for design assets approval.',
 };
 
 export default function MailSettingsTab({ teamUsers = [] }: { teamUsers?: TeamEmailOption[] }) {
@@ -269,7 +281,16 @@ export default function MailSettingsTab({ teamUsers = [] }: { teamUsers?: TeamEm
                   <p className="text-[11px] text-gray-600 line-clamp-2">{item.description}</p>
                   <div className="flex flex-wrap gap-1.5 pt-1 text-[10px] font-bold">
                     <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200/70">
-                      From: {item.fromMode === 'FIXED' ? item.fromEmail : item.fromMode === 'APPLICANT' ? 'Applicant' : 'Approver'}
+                      From:{' '}
+                      {item.fromMode === 'FIXED'
+                        ? item.fromEmail
+                        : item.fromMode === 'APPLICANT'
+                          ? 'Applicant'
+                          : item.fromMode === 'ASSIGNER'
+                            ? 'Assigner'
+                            : item.fromMode === 'REPORTER'
+                              ? 'Reporter'
+                              : 'Approver'}
                     </span>
                     <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
                       CC: {item.ccEmails.length}

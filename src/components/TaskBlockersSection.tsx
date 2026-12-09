@@ -18,7 +18,8 @@ import {
   User, 
   X,
   Loader2,
-  ChevronDown
+  ChevronDown,
+  Mail
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
@@ -29,9 +30,11 @@ export interface TaskBlocker {
   type: 'BLOCKER' | 'DEPENDENCY';
   taggedUserId: string;
   taggedUserName: string;
+  taggedUserEmail?: string | null;
   taggedUserRole?: string;
   taggedUserDepartment?: string;
   taggedUserAvatar?: string | null;
+  isExternal?: boolean;
   reason: string;
   status: 'OPEN' | 'RESOLVED';
   createdAt: string;
@@ -91,6 +94,7 @@ export function TaskBlockersSection({
   const [isAdding, setIsAdding] = useState(false);
   const [blockerType, setBlockerType] = useState<'BLOCKER' | 'DEPENDENCY'>('BLOCKER');
   const [selectedUserId, setSelectedUserId] = useState<string>('');
+  const [customEmail, setCustomEmail] = useState<string>('');
   const [userSearchQuery, setUserSearchQuery] = useState<string>('');
   const [isUserDropdownOpen, setIsUserDropdownOpen] = useState(false);
   const [reason, setReason] = useState<string>('');
@@ -144,10 +148,17 @@ export function TaskBlockersSection({
     });
   }, [portalUsers, userSearchQuery]);
 
+  const trimmedQuery = userSearchQuery.trim();
+  const isValidTypedEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedQuery);
+  const exactPortalEmailMatch = useMemo(() => {
+    if (!isValidTypedEmail) return null;
+    return portalUsers.find((u) => (u.email || '').trim().toLowerCase() === trimmedQuery.toLowerCase()) || null;
+  }, [portalUsers, trimmedQuery, isValidTypedEmail]);
+
   const handleAddBlocker = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedUserId) {
-      alert('Please select a team member whose profile is in the portal to tag.');
+    if (!selectedUserId && !customEmail) {
+      alert('Please select a team member or enter a valid email address to tag.');
       return;
     }
     if (!reason.trim()) {
@@ -163,7 +174,8 @@ export function TaskBlockersSection({
         body: JSON.stringify({
           action: 'ADD',
           type: blockerType,
-          taggedUserId: selectedUserId,
+          taggedUserId: selectedUserId || undefined,
+          taggedEmail: !selectedUserId && customEmail ? customEmail : undefined,
           reason: reason.trim()
         })
       });
@@ -173,6 +185,7 @@ export function TaskBlockersSection({
 
       setBlockers(data.blockers);
       setSelectedUserId('');
+      setCustomEmail('');
       setReason('');
       setUserSearchQuery('');
       setIsAdding(false);
@@ -314,6 +327,7 @@ export function TaskBlockersSection({
               onClick={() => {
                 setIsAdding(false);
                 setSelectedUserId('');
+                setCustomEmail('');
                 setReason('');
                 setUserSearchQuery('');
                 setIsUserDropdownOpen(false);
@@ -374,13 +388,13 @@ export function TaskBlockersSection({
             </div>
           </div>
 
-          {/* 2. Tag Member Picker (Searchable from all Portal Profiles) */}
+          {/* 2. Tag Member Picker (Portal Profiles OR Custom Email ID) */}
           <div className="mb-4">
             <label className="text-[11px] font-extrabold uppercase tracking-wider text-gray-700 block mb-1.5">
-              Tag Team Member (From Portal Profiles) *
+              Tag Team Member or Enter Email ID *
             </label>
 
-            {/* Selected User Display Card */}
+            {/* Selected User or Custom Email Display Card */}
             {selectedUserObj ? (
               <div className="flex items-center justify-between p-2.5 px-3 rounded-xl bg-white border-2 border-emerald-500 shadow-xs mb-2">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -404,6 +418,7 @@ export function TaskBlockersSection({
                     </div>
                     <span className="text-[11px] text-gray-500 truncate block">
                       {selectedUserObj.department?.name ? `${selectedUserObj.department.name} Department` : selectedUserObj.email}
+                      {selectedUserObj.email ? ` • ${selectedUserObj.email}` : ''}
                     </span>
                   </div>
                 </div>
@@ -414,6 +429,39 @@ export function TaskBlockersSection({
                   size="sm"
                   onClick={() => {
                     setSelectedUserId('');
+                    setCustomEmail('');
+                    setIsUserDropdownOpen(true);
+                  }}
+                  className="h-7 text-xs font-bold text-gray-500 hover:text-rose-600 hover:bg-rose-50"
+                >
+                  Change
+                </Button>
+              </div>
+            ) : customEmail ? (
+              <div className="flex items-center justify-between p-2.5 px-3 rounded-xl bg-white border-2 border-amber-500 shadow-xs mb-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-800 font-black text-xs flex items-center justify-center border border-amber-300 shrink-0">
+                    <Mail className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-xs font-black text-gray-900 truncate">{customEmail}</span>
+                      <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-900">
+                        Custom Email
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-gray-500 truncate block">
+                      Outlook notification will be sent directly to this email ID
+                    </span>
+                  </div>
+                </div>
+
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setCustomEmail('');
                     setIsUserDropdownOpen(true);
                   }}
                   className="h-7 text-xs font-bold text-gray-500 hover:text-rose-600 hover:bg-rose-50"
@@ -424,7 +472,7 @@ export function TaskBlockersSection({
             ) : null}
 
             {/* Search Input & Dropdown */}
-            {(!selectedUserObj || isUserDropdownOpen) && (
+            {((!selectedUserObj && !customEmail) || isUserDropdownOpen) && (
               <div className="relative">
                 <div className="relative">
                   <Search className="absolute left-3 top-3 h-4 w-4 text-gray-400 pointer-events-none" />
@@ -435,8 +483,17 @@ export function TaskBlockersSection({
                       setUserSearchQuery(e.target.value);
                       setIsUserDropdownOpen(true);
                     }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && isValidTypedEmail && !exactPortalEmailMatch && filteredUsers.length === 0) {
+                        e.preventDefault();
+                        setSelectedUserId('');
+                        setCustomEmail(trimmedQuery.toLowerCase());
+                        setIsUserDropdownOpen(false);
+                        setUserSearchQuery('');
+                      }
+                    }}
                     onFocus={() => setIsUserDropdownOpen(true)}
-                    placeholder="Search by name, role, department or email..."
+                    placeholder="Search portal member OR type any email ID (e.g. name@mangotreetechnology.com)..."
                     className="w-full h-10 pl-9 pr-8 text-xs font-semibold rounded-xl bg-white border border-gray-300 focus:outline-none focus:ring-2 focus:ring-amber-500 shadow-xs"
                   />
                   {userSearchQuery && (
@@ -453,20 +510,53 @@ export function TaskBlockersSection({
                 {/* Dropdown Menu */}
                 {isUserDropdownOpen && (
                   <div className="absolute z-20 left-0 right-0 mt-1.5 max-h-56 overflow-y-auto rounded-xl bg-white border border-gray-200 shadow-xl p-1 divide-y divide-gray-100 animate-in fade-in slide-in-from-top-1">
+                    {isValidTypedEmail && !exactPortalEmailMatch && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedUserId('');
+                          setCustomEmail(trimmedQuery.toLowerCase());
+                          setIsUserDropdownOpen(false);
+                          setUserSearchQuery('');
+                        }}
+                        className="w-full text-left p-2.5 rounded-lg flex items-center justify-between bg-amber-50/80 hover:bg-amber-100 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-7 h-7 rounded-full bg-amber-600 text-white flex items-center justify-center shrink-0">
+                            <Mail className="w-3.5 h-3.5" />
+                          </div>
+                          <div className="min-w-0">
+                            <span className="text-xs font-black text-amber-950 block truncate">
+                              Tag email: {trimmedQuery.toLowerCase()}
+                            </span>
+                            <span className="text-[10px] text-amber-800 block truncate">
+                              No portal profile needed • Sends Outlook alert directly
+                            </span>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-600 text-white shrink-0">
+                          Use Email
+                        </span>
+                      </button>
+                    )}
+
                     {isLoadingUsers ? (
                       <div className="p-3 text-center text-xs text-gray-400 flex items-center justify-center gap-1.5">
                         <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading portal profiles...
                       </div>
                     ) : filteredUsers.length === 0 ? (
-                      <div className="p-3 text-center text-xs text-gray-400">
-                        No team members found matching &quot;{userSearchQuery}&quot;.
-                      </div>
+                      !isValidTypedEmail && (
+                        <div className="p-3 text-center text-xs text-gray-500">
+                          No matching portal profile for &quot;{userSearchQuery}&quot;. Enter a valid email address (e.g. name@company.com) to tag directly.
+                        </div>
+                      )
                     ) : (
                       filteredUsers.map((u: any) => (
                         <button
                           key={u.id}
                           type="button"
                           onClick={() => {
+                            setCustomEmail('');
                             setSelectedUserId(u.id);
                             setIsUserDropdownOpen(false);
                             setUserSearchQuery('');
@@ -487,7 +577,7 @@ export function TaskBlockersSection({
                             <div className="min-w-0">
                               <span className="text-xs font-bold text-gray-900 block truncate">{u.name}</span>
                               <span className="text-[10px] text-gray-500 block truncate">
-                                {u.department?.name || 'General'} {u.role?.name ? `• ${u.role.name}` : ''}
+                                {u.department?.name || 'General'} {u.role?.name ? `• ${u.role.name}` : ''}{u.email ? ` • ${u.email}` : ''}
                               </span>
                             </div>
                           </div>
@@ -526,6 +616,7 @@ export function TaskBlockersSection({
               onClick={() => {
                 setIsAdding(false);
                 setSelectedUserId('');
+                setCustomEmail('');
                 setReason('');
                 setUserSearchQuery('');
                 setIsUserDropdownOpen(false);
@@ -537,7 +628,7 @@ export function TaskBlockersSection({
             <Button
               type="submit"
               size="sm"
-              disabled={isSubmitting || !selectedUserId || !reason.trim()}
+              disabled={isSubmitting || (!selectedUserId && !customEmail) || !reason.trim()}
               className="h-9 px-5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               {isSubmitting ? (
@@ -636,8 +727,13 @@ export function TaskBlockersSection({
                     <div className="min-w-0">
                       <span className="text-xs font-black text-gray-900 block truncate">{b.taggedUserName}</span>
                       <span className="text-[10px] font-bold text-gray-500 block truncate">
-                        {b.taggedUserDepartment || 'General'} {b.taggedUserRole ? `• ${b.taggedUserRole}` : ''}
+                        {b.isExternal ? 'Custom Email • External' : `${b.taggedUserDepartment || 'General'}${b.taggedUserRole ? ` • ${b.taggedUserRole}` : ''}`}
                       </span>
+                      {b.taggedUserEmail && b.taggedUserEmail.toLowerCase() !== b.taggedUserName.toLowerCase() && (
+                        <span className="text-[10px] text-amber-800 font-semibold block truncate">
+                          {b.taggedUserEmail}
+                        </span>
+                      )}
                     </div>
                   </div>
 

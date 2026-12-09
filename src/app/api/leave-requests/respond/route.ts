@@ -12,6 +12,7 @@ const APPROVER_ROLES = new Set([
   'SUPERADMIN',
   'CEO',
   'HR',
+  'SUPER_MANAGER',
   'DEPARTMENT_MANAGER',
   'MANAGER',
   'TL',

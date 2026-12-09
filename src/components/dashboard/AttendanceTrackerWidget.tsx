@@ -22,7 +22,7 @@ import {
 import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
-import { getIstDateString, getIstAutoCheckoutMs } from '@/lib/date/ist';
+import { getIstDateString, getIstAutoCheckoutMs, sanitizeBreaksForDate } from '@/lib/date/ist';
 import { getBrowserLocation } from '@/lib/location';
 import MangoCheckInCelebration from './MangoCheckInCelebration';
 
@@ -172,12 +172,13 @@ export function AttendanceTrackerWidget({
           type: rec.currentBreakType,
           startTime: new Date(rec.currentBreakStart).getTime()
         } : null;
-        const brs: BreakRecord[] = Array.isArray(rec.breaks) ? rec.breaks.map((b: { type: string; startTime: string | number; endTime?: string | number; durationSeconds?: number }) => ({
+        const rawBreaks: BreakRecord[] = Array.isArray(rec.breaks) ? rec.breaks.map((b: { type: string; startTime: string | number; endTime?: string | number; durationSeconds?: number }) => ({
           type: b.type,
           startTime: typeof b.startTime === 'string' ? new Date(b.startTime).getTime() : Number(b.startTime),
           endTime: b.endTime ? (typeof b.endTime === 'string' ? new Date(b.endTime).getTime() : Number(b.endTime)) : undefined,
           durationSeconds: b.durationSeconds || 0
         })) : [];
+        const brs = sanitizeBreaksForDate(rawBreaks, todayDate);
 
         // Auto check-out at 7:10 PM (19:10) IST rule for unstamped records
         const autoCheckoutMs = getIstAutoCheckoutMs(todayDate);
@@ -394,12 +395,16 @@ export function AttendanceTrackerWidget({
       userId?: string;
       date?: string;
       checkInTime?: string | null;
+      checkOutTime?: string | null;
       checkInLat?: number | null;
       checkInLng?: number | null;
       checkInAddress?: string | null;
       checkOutLat?: number | null;
       checkOutLng?: number | null;
       checkOutAddress?: string | null;
+      currentBreakType?: string | null;
+      currentBreakStart?: string | null;
+      breaks?: BreakRecord[] | null;
     };
     updatedTasks?: Array<{ id: string; status: string; startedAt: string | null; timeSpent: number; description: string | null }>;
     error?: string;
@@ -407,7 +412,9 @@ export function AttendanceTrackerWidget({
     if (!userId) {
       return { ok: false, error: 'User session not found. Please refresh and log in again.' };
     }
-    const todayDateStr = getIstDateString();
+    const targetDateStr = typeof payload.date === 'string' && payload.date
+      ? payload.date
+      : getIstDateString();
     let lastError = 'Failed to sync attendance. Please check your internet connection and try again.';
 
     for (let attempt = 0; attempt <= retries; attempt++) {
@@ -416,14 +423,28 @@ export function AttendanceTrackerWidget({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            date: targetDateStr,
             userId,
-            date: todayDateStr,
             ...payload
           })
         });
 
         let data: {
-          attendance?: { userId?: string; checkInTime?: string | null };
+          attendance?: {
+            userId?: string;
+            date?: string;
+            checkInTime?: string | null;
+            checkOutTime?: string | null;
+            checkInLat?: number | null;
+            checkInLng?: number | null;
+            checkInAddress?: string | null;
+            checkOutLat?: number | null;
+            checkOutLng?: number | null;
+            checkOutAddress?: string | null;
+            currentBreakType?: string | null;
+            currentBreakStart?: string | null;
+            breaks?: BreakRecord[] | null;
+          };
           updatedTasks?: Array<{ id: string; status: string; startedAt: string | null; timeSpent: number; description: string | null }>;
           error?: string;
         } | null = null;
@@ -468,7 +489,7 @@ export function AttendanceTrackerWidget({
           );
           try {
             const bc = new BroadcastChannel('vastu-attendance-sync');
-            bc.postMessage({ type: 'ATTENDANCE_UPDATED', userId, date: todayDateStr });
+            bc.postMessage({ type: 'ATTENDANCE_UPDATED', userId, date: targetDateStr });
             bc.close();
           } catch { }
         }
@@ -505,34 +526,52 @@ export function AttendanceTrackerWidget({
 
         const inTimeMs = Number(session.checkInTime);
         const effectiveOutMs = Math.max(inTimeMs, autoCheckoutMs);
-        const updatedBreaks = [...session.breaks];
+        const isStaleDaySession = sessionDate !== todayDateStr;
+        const updatedBreaks = sanitizeBreaksForDate([...session.breaks], sessionDate);
 
         if (session.status === 'ON_BREAK' && session.currentBreak) {
           const bStart = Number(session.currentBreak.startTime) || effectiveOutMs;
           const cappedEnd = Math.min(now, effectiveOutMs);
           const dur = Math.max(0, Math.floor((cappedEnd - bStart) / 1000));
-          updatedBreaks.push({
+          const closedBreak: BreakRecord = {
             type: session.currentBreak.type || 'Break',
             startTime: bStart,
             endTime: cappedEnd,
             durationSeconds: dur
-          });
+          };
+          if (sanitizeBreaksForDate([closedBreak], sessionDate).length > 0) {
+            updatedBreaks.push(closedBreak);
+          }
         }
 
         const totalBreaksSec = updatedBreaks.reduce((acc, b) => acc + (b.durationSeconds || 0), 0);
         const actualWorkSec = Math.max(0, Math.floor((effectiveOutMs - inTimeMs) / 1000) - totalBreaksSec);
 
-        const autoSession: AttendanceSession = {
-          ...session,
-          status: 'CHECKED_OUT',
-          checkOutTime: effectiveOutMs,
-          currentBreak: null,
-          breaks: updatedBreaks,
-        };
+        if (isStaleDaySession) {
+          // Tab slept overnight: close yesterday's session on yesterday's date only, and reset today to IDLE!
+          updateSession({
+            date: todayDateStr,
+            status: 'IDLE',
+            checkInTime: null,
+            checkOutTime: null,
+            currentBreak: null,
+            breaks: [],
+          });
+          setWorkSeconds(0);
+          setBreakSeconds(0);
+        } else {
+          const autoSession: AttendanceSession = {
+            ...session,
+            status: 'CHECKED_OUT',
+            checkOutTime: effectiveOutMs,
+            currentBreak: null,
+            breaks: updatedBreaks,
+          };
 
-        updateSession(autoSession);
-        setWorkSeconds(actualWorkSec);
-        setBreakSeconds(0);
+          updateSession(autoSession);
+          setWorkSeconds(actualWorkSec);
+          setBreakSeconds(0);
+        }
 
         (async () => {
           try {
@@ -540,6 +579,7 @@ export function AttendanceTrackerWidget({
             const loc = await getBrowserLocation({ required: false, timeoutMs: 3500 });
             await syncAttendanceToApi({
               action: 'CHECK_OUT',
+              date: sessionDate,
               isAutoCheckout: true,
               status: actualWorkSec >= 6.5 * 3600 ? 'PRESENT' : 'HALF_DAY',
               checkInTime: new Date(inTimeMs).toISOString(),
@@ -717,12 +757,16 @@ export function AttendanceTrackerWidget({
         return;
       }
 
+      const confirmedBreakStartMs = result.attendance?.currentBreakStart
+        ? new Date(result.attendance.currentBreakStart).getTime()
+        : now;
+
       const nextSession: AttendanceSession = {
         ...sessionRef.current,
         status: 'ON_BREAK',
         currentBreak: {
-          type: breakLabel,
-          startTime: now,
+          type: result.attendance?.currentBreakType || breakLabel,
+          startTime: Number.isNaN(confirmedBreakStartMs) ? now : confirmedBreakStartMs,
         },
       };
       updateSession(nextSession);
@@ -780,11 +824,15 @@ export function AttendanceTrackerWidget({
         return;
       }
 
+      const confirmedBreaks = Array.isArray(result.attendance?.breaks)
+        ? result.attendance.breaks
+        : nextBreaks;
+
       const nextSession: AttendanceSession = {
         ...sessionRef.current,
         status: 'WORKING',
         currentBreak: null,
-        breaks: nextBreaks,
+        breaks: confirmedBreaks,
       };
 
       updateSession(nextSession);
@@ -885,8 +933,16 @@ export function AttendanceTrackerWidget({
           }
         }
       } else if (result.attendance) {
+        const confirmedOutMs = result.attendance.checkOutTime
+          ? new Date(result.attendance.checkOutTime).getTime()
+          : nextSession.checkOutTime;
+        const confirmedBreaks = Array.isArray(result.attendance.breaks)
+          ? result.attendance.breaks
+          : nextSession.breaks;
         updateSession({
           ...nextSession,
+          checkOutTime: confirmedOutMs && !Number.isNaN(confirmedOutMs) ? confirmedOutMs : nextSession.checkOutTime,
+          breaks: confirmedBreaks,
           checkOutLat: result.attendance.checkOutLat ?? loc.lat,
           checkOutLng: result.attendance.checkOutLng ?? loc.lng,
           checkOutAddress: result.attendance.checkOutAddress ?? null,

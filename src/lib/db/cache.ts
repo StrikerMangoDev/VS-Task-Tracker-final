@@ -22,12 +22,18 @@ export const getActiveUsers = unstable_cache(
             parentId: true,
             parent: { select: { id: true, name: true } }
           } 
+        },
+        managedDepartments: {
+          select: {
+            departmentId: true,
+            department: { select: { id: true, name: true, parentId: true } }
+          }
         }
       },
       orderBy: { name: 'asc' }
     });
   },
-  ['active-users-cache-v3'],
+  ['active-users-cache-v4'],
   { revalidate: 300, tags: ['active-users'] }
 );
 

@@ -4,6 +4,7 @@ import { getSession, getCachedUser } from '@/lib/auth/jwt';
 import { format, getDaysInMonth } from 'date-fns';
 import { PointDeduction } from '@prisma/client';
 import { resolveAllowedPointUserIds } from '@/lib/points/scope';
+import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,9 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const targetUserId = searchParams.get('userId') || session.userId;
     const fetchAll = searchParams.get('all') === 'true';
-    const currentMonth = searchParams.get('month') || format(new Date(), 'yyyy-MM');
+    const rawMonth = searchParams.get('month') || '';
+    const defaultMonth = format(new Date(), 'yyyy-MM');
+    const currentMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(rawMonth) ? rawMonth : defaultMonth;
 
     // Parse month to calculate days and daily quota (100 / totalDays)
     const [yearStr, monthNumStr] = currentMonth.split('-');
@@ -30,15 +33,41 @@ export async function GET(req: NextRequest) {
 
     // Return scoped point deduction records for calendar and records view
     if (fetchAll) {
-      const records = await withDbRetry(() =>
-        prisma.pointDeduction.findMany({
-          where: allowedUserIds === null
-            ? { month: currentMonth }
-            : { month: currentMonth, userId: { in: Array.from(allowedUserIds) } },
-          orderBy: { createdAt: 'desc' }
-        })
-      );
+      const monthFilter = {
+        OR: [
+          { month: currentMonth },
+          { date: { startsWith: currentMonth } }
+        ]
+      };
+      const scopedWhere = allowedUserIds === null
+        ? monthFilter
+        : { AND: [monthFilter, { userId: { in: Array.from(allowedUserIds) } }] };
 
+      const [records, distinctMonths] = await Promise.all([
+        withDbRetry(() =>
+          prisma.pointDeduction.findMany({
+            where: scopedWhere,
+            orderBy: { createdAt: 'desc' }
+          })
+        ),
+        withDbRetry(() =>
+          prisma.pointDeduction.findMany({
+            where: allowedUserIds === null ? undefined : { userId: { in: Array.from(allowedUserIds) } },
+            select: { month: true },
+            distinct: ['month']
+          })
+        )
+      ]);
+
+      const nowYear = new Date().getFullYear();
+      const yearSet = new Set<number>([nowYear - 1, nowYear, nowYear + 1]);
+      for (const row of distinctMonths) {
+        const y = Number((row.month || '').slice(0, 4));
+        if (Number.isInteger(y) && y >= 2020 && y <= 2100) {
+          yearSet.add(y);
+        }
+      }
+      const availableYears = Array.from(yearSet).sort((a, b) => b - a);
       const pendingCount = records.filter(r => r.status === 'PENDING').length;
 
       return NextResponse.json({
@@ -47,6 +76,7 @@ export async function GET(req: NextRequest) {
         totalDays,
         dailyQuota,
         pendingCount,
+        availableYears,
         records
       });
     }
@@ -158,6 +188,8 @@ export async function POST(req: NextRequest) {
       select: {
         id: true,
         name: true,
+        departmentId: true,
+        department: { select: { parentId: true } },
         managerId: true,
         manager: { select: { id: true, name: true } },
         role: { select: { name: true } }
@@ -170,9 +202,18 @@ export async function POST(req: NextRequest) {
 
     const isGlobalAdmin = ['ADMIN', 'CEO', 'SUPER_ADMIN'].includes(session.role);
     const isAssignedReportingManager = Boolean(targetUser.managerId && targetUser.managerId === session.userId);
+    let isSuperManagerForTarget = false;
+    if (session.role === 'SUPER_MANAGER') {
+      const scope = await resolveExpandedUserDepartmentIds(session.userId);
+      const allowedSet = new Set(scope.allDepartmentIds);
+      isSuperManagerForTarget = Boolean(
+        (targetUser.departmentId && allowedSet.has(targetUser.departmentId)) ||
+        (targetUser.department?.parentId && allowedSet.has(targetUser.department.parentId))
+      );
+    }
 
-    // Strict rule: Only assigned reporting manager (or global Admin/CEO) can deduct points
-    if (!isGlobalAdmin && !isAssignedReportingManager) {
+    // Strict rule: Only assigned reporting manager, Super Manager of the dept, or global Admin/CEO can deduct points
+    if (!isGlobalAdmin && !isAssignedReportingManager && !isSuperManagerForTarget) {
       return NextResponse.json({ 
         error: `Permission Denied: Only ${targetUser.name}'s assigned Reporting Manager (${targetUser.manager?.name || 'Assigned Manager'}) can deduct their points.` 
       }, { status: 403 });

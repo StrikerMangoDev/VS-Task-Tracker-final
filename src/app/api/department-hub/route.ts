@@ -72,6 +72,18 @@ export async function GET(request: Request) {
             subDepartments: { select: { id: true } },
           },
         },
+        managedDepartments: {
+          select: {
+            departmentId: true,
+            department: {
+              select: {
+                id: true,
+                parentId: true,
+                subDepartments: { select: { id: true } },
+              },
+            },
+          },
+        },
       },
     });
 

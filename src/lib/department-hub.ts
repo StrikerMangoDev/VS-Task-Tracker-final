@@ -38,6 +38,14 @@ export function resolveAllowedHubDepartmentIds(user: {
     parentId?: string | null;
     subDepartments?: Array<{ id: string }>;
   } | null;
+  managedDepartments?: Array<{
+    departmentId?: string;
+    department?: {
+      id?: string;
+      parentId?: string | null;
+      subDepartments?: Array<{ id: string }>;
+    } | null;
+  }>;
 }): string[] {
   const ids = new Set<string>();
   if (user.departmentId) {
@@ -48,11 +56,23 @@ export function resolveAllowedHubDepartmentIds(user: {
   }
   const roleName = (user.role?.name || '').toUpperCase();
   if (
-    (roleName === 'DEPARTMENT_MANAGER' || roleName === 'MANAGER') &&
+    (roleName === 'DEPARTMENT_MANAGER' || roleName === 'MANAGER' || roleName === 'SUPER_MANAGER') &&
     Array.isArray(user.department?.subDepartments)
   ) {
     for (const sub of user.department.subDepartments) {
       ids.add(sub.id);
+    }
+  }
+  if (roleName === 'SUPER_MANAGER' && Array.isArray(user.managedDepartments)) {
+    for (const md of user.managedDepartments) {
+      if (md.departmentId) ids.add(md.departmentId);
+      if (md.department?.id) ids.add(md.department.id);
+      if (md.department?.parentId) ids.add(md.department.parentId);
+      if (Array.isArray(md.department?.subDepartments)) {
+        for (const sub of md.department.subDepartments) {
+          ids.add(sub.id);
+        }
+      }
     }
   }
   return Array.from(ids);

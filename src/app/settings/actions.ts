@@ -6,13 +6,13 @@ import { revalidatePath } from 'next/cache';
 import bcrypt from 'bcryptjs';
 import { getSession } from '@/lib/auth/jwt';
 
-// Helper to require Manager, Admin or CEO role in server actions
+// Helper to require Manager, Super Manager, Admin or CEO role in server actions
 async function requireManagerOrAdmin() {
   const session = await getSession();
   if (!session) {
     throw new Error('Unauthorized: Authentication required');
   }
-  const allowedRoles = ['ADMIN', 'CEO', 'DEPARTMENT_MANAGER'];
+  const allowedRoles = ['ADMIN', 'CEO', 'SUPER_MANAGER', 'DEPARTMENT_MANAGER'];
   if (!allowedRoles.includes(session.role)) {
     throw new Error('Unauthorized: Manager or Admin access required');
   }
@@ -28,6 +28,7 @@ export async function createUser(data: {
   password?: string; 
   roleId: string; 
   departmentId?: string;
+  departmentIds?: string[];
   managerId?: string | null;
 }) {
   try {
@@ -47,19 +48,35 @@ export async function createUser(data: {
 
     const passwordHash = await bcrypt.hash(data.password, 10);
 
-    if (session.role === 'DEPARTMENT_MANAGER') {
-      const targetRole = await prisma.role.findUnique({ where: { id: data.roleId } });
-      if (!targetRole || (targetRole.name !== 'TEAM_MEMBER' && targetRole.name !== 'TL')) {
-        return { success: false, error: 'Department Managers can only create Team Members or Team Leads.' };
+    const roleObj = await prisma.role.findUnique({ where: { id: data.roleId } });
+    if (session.role === 'DEPARTMENT_MANAGER' || session.role === 'SUPER_MANAGER') {
+      if (!roleObj || (roleObj.name !== 'TEAM_MEMBER' && roleObj.name !== 'TL')) {
+        return { success: false, error: 'Managers can only create Team Members or Team Leads.' };
       }
     }
 
-    const roleObj = await prisma.role.findUnique({ where: { id: data.roleId } });
+    const isSuperManagerTarget = roleObj?.name === 'SUPER_MANAGER';
     const isGlobalRole = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(roleObj?.name || '');
 
-    const targetDeptId = (session.role === 'DEPARTMENT_MANAGER' && (!data.departmentId || data.departmentId === 'unassigned'))
-      ? session.departmentId
-      : (data.departmentId || session.departmentId || null);
+    const cleanDeptIds = Array.from(
+      new Set(
+        (Array.isArray(data.departmentIds) ? data.departmentIds : [])
+          .filter((id) => Boolean(id) && id !== 'unassigned')
+      )
+    );
+    if (cleanDeptIds.length === 0 && data.departmentId && data.departmentId !== 'unassigned') {
+      cleanDeptIds.push(data.departmentId);
+    }
+
+    const targetDeptId = isSuperManagerTarget
+      ? (cleanDeptIds[0] || null)
+      : (session.role === 'DEPARTMENT_MANAGER' && (!data.departmentId || data.departmentId === 'unassigned'))
+        ? session.departmentId
+        : (data.departmentId || session.departmentId || null);
+
+    if (isSuperManagerTarget && cleanDeptIds.length === 0) {
+      return { success: false, error: 'Please select at least 1 department for Super Manager.' };
+    }
 
     if (!isGlobalRole && !targetDeptId) {
       return { success: false, error: 'Department is required for this role.' };
@@ -89,11 +106,22 @@ export async function createUser(data: {
         roleId: data.roleId,
         departmentId: targetDeptId,
         managerId: (data.managerId && data.managerId !== 'unassigned' && data.managerId !== 'none') ? data.managerId : null,
-        status: 'ACTIVE'
+        status: 'ACTIVE',
+        ...(isSuperManagerTarget && cleanDeptIds.length > 0
+          ? {
+              managedDepartments: {
+                create: cleanDeptIds.map((departmentId) => ({ departmentId })),
+              },
+            }
+          : {}),
       }
     });
 
+    invalidateUsersCache();
     revalidatePath('/settings');
+    revalidatePath('/admin/departments');
+    revalidatePath('/attendance');
+    revalidatePath('/points');
     return { success: true, user };
   } catch (error: any) {
     return { success: false, error: error.message };
@@ -146,6 +174,7 @@ export async function updateUser(userId: string, data: {
   birthdayAvatarUrl?: string | null;
   roleId: string;
   departmentId?: string;
+  departmentIds?: string[];
   password?: string;
   managerId?: string | null;
 }) {
@@ -161,20 +190,36 @@ export async function updateUser(userId: string, data: {
       return { success: false, error: 'User not found' };
     }
 
-    if (session.role === 'DEPARTMENT_MANAGER') {
-      // If role is being changed to a different role, Department Managers can only assign Team Members or Team Leads
-      // If the user already has this role (e.g. Sujit is already DEPARTMENT_MANAGER), allow the update
+    const targetRole = await prisma.role.findUnique({ where: { id: data.roleId } });
+    if (session.role === 'DEPARTMENT_MANAGER' || session.role === 'SUPER_MANAGER') {
+      // If role is being changed to a different role, Managers can only assign Team Members or Team Leads
       if (existingUser.roleId !== data.roleId) {
-        const targetRole = await prisma.role.findUnique({ where: { id: data.roleId } });
         if (!targetRole || (targetRole.name !== 'TEAM_MEMBER' && targetRole.name !== 'TL')) {
-          return { success: false, error: 'Department Managers can only assign Team Members or Team Leads.' };
+          return { success: false, error: 'Managers can only assign Team Members or Team Leads.' };
         }
       }
     }
 
-    const targetDeptId = (data.departmentId && data.departmentId !== 'unassigned') 
-      ? data.departmentId 
-      : (existingUser.departmentId || null);
+    const isSuperManagerTarget = targetRole?.name === 'SUPER_MANAGER';
+    const cleanDeptIds = Array.from(
+      new Set(
+        (Array.isArray(data.departmentIds) ? data.departmentIds : [])
+          .filter((id) => Boolean(id) && id !== 'unassigned')
+      )
+    );
+    if (cleanDeptIds.length === 0 && data.departmentId && data.departmentId !== 'unassigned') {
+      cleanDeptIds.push(data.departmentId);
+    }
+
+    if (isSuperManagerTarget && cleanDeptIds.length === 0) {
+      return { success: false, error: 'Please select at least 1 department for Super Manager.' };
+    }
+
+    const targetDeptId = isSuperManagerTarget
+      ? (cleanDeptIds[0] || null)
+      : (data.departmentId && data.departmentId !== 'unassigned') 
+        ? data.departmentId 
+        : (existingUser.departmentId || null);
 
     const updateData: any = {
       name: data.name,
@@ -219,14 +264,27 @@ export async function updateUser(userId: string, data: {
       updateData.passwordHash = await bcrypt.hash(data.password, 10);
     }
 
-    const user = await prisma.user.update({
-      where: { id: userId },
-      data: updateData
+    const user = await prisma.$transaction(async (tx) => {
+      const updatedUser = await tx.user.update({
+        where: { id: userId },
+        data: updateData
+      });
+      await tx.userDepartment.deleteMany({ where: { userId } });
+      if (isSuperManagerTarget && cleanDeptIds.length > 0) {
+        await tx.userDepartment.createMany({
+          data: cleanDeptIds.map((departmentId) => ({ userId, departmentId })),
+          skipDuplicates: true
+        });
+      }
+      return updatedUser;
     });
 
     invalidateUsersCache();
     revalidatePath('/settings');
+    revalidatePath('/admin/departments');
     revalidatePath('/attendance');
+    revalidatePath('/points');
+    revalidatePath('/department-hub');
     return { success: true, user };
   } catch (error: any) {
     return { success: false, error: error.message };

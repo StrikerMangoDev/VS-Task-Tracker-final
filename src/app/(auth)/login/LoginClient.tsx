@@ -44,7 +44,7 @@ export default function LoginClient({ users }: { users: LoginUser[] }) {
         return;
       }
     }
-    if (role === 'CEO' || role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'DATA_ANALYST') router.push('/admin/departments');
+    if (role === 'CEO' || role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'DATA_ANALYST' || role === 'SUPER_MANAGER') router.push('/admin/departments');
     else router.push('/departments/my');
   };
 
@@ -85,6 +85,7 @@ export default function LoginClient({ users }: { users: LoginUser[] }) {
     switch (role) {
       case 'ADMIN': return 'bg-rose-50 text-rose-600 border-rose-200';
       case 'CEO': return 'bg-purple-50 text-purple-700 border-purple-200';
+      case 'SUPER_MANAGER': return 'bg-teal-50 text-teal-700 border-teal-200';
       case 'DEPARTMENT_MANAGER': return 'bg-blue-50 text-blue-700 border-blue-200';
       case 'DATA_ANALYST': return 'bg-amber-50 text-amber-700 border-amber-200';
       default: return 'bg-slate-50 text-slate-700 border-slate-200';

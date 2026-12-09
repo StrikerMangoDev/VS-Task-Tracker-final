@@ -34,7 +34,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const session = await getSession();
-    if (!session || (session.role !== 'DEPARTMENT_MANAGER' && session.role !== 'ADMIN')) {
+    if (!session || !['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'ADMIN', 'SUPER_ADMIN', 'CEO'].includes(session.role)) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
@@ -102,7 +102,7 @@ export async function POST(request: Request) {
 export async function PUT(request: Request) {
   try {
     const session = await getSession();
-    if (!session || (session.role !== 'DEPARTMENT_MANAGER' && session.role !== 'ADMIN')) {
+    if (!session || !['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'ADMIN', 'SUPER_ADMIN', 'CEO'].includes(session.role)) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
@@ -134,7 +134,7 @@ export async function PUT(request: Request) {
 export async function DELETE(request: Request) {
   try {
     const session = await getSession();
-    if (!session || (session.role !== 'DEPARTMENT_MANAGER' && session.role !== 'ADMIN')) {
+    if (!session || !['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'ADMIN', 'SUPER_ADMIN', 'CEO'].includes(session.role)) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 

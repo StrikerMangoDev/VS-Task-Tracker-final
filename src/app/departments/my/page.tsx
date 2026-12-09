@@ -3,6 +3,7 @@ import { verifyToken, getCachedUser } from '@/lib/auth/jwt';
 import { prisma, withDbRetry } from '@/lib/db/prisma';
 import TeamReportDashboard from './TeamReportDashboard';
 import { syncDailyTasksForToday } from '@/lib/daily-tasks';
+import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -40,9 +41,14 @@ export default async function TeamReportsPage() {
       )
     : [];
 
-  const allDeptIds = deptFamily.length > 0 
-    ? deptFamily.map(d => d.id) 
-    : (departmentId ? [departmentId] : []);
+  const isSuperManager = user.role?.name === 'SUPER_MANAGER';
+  const expandedScope = isSuperManager ? await resolveExpandedUserDepartmentIds(user.id) : null;
+
+  const allDeptIds = (isSuperManager && expandedScope && expandedScope.allDepartmentIds.length > 0)
+    ? expandedScope.allDepartmentIds
+    : (deptFamily.length > 0 
+        ? deptFamily.map(d => d.id) 
+        : (departmentId ? [departmentId] : []));
 
   const rootDept = deptFamily.find(d => !d.parentId) || user.department;
   const departmentName = rootDept?.name || user.department?.name || 'Department';
@@ -60,8 +66,22 @@ export default async function TeamReportsPage() {
         include: { role: true, department: true },
         orderBy: { name: 'asc' }
       }),
-      isTeamMember
+      !isTeamMember
         ? prisma.user.findMany({
+            where: {
+              status: 'ACTIVE'
+            },
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              departmentId: true,
+              role: { select: { name: true } },
+              department: { select: { id: true, name: true, parentId: true } }
+            },
+            orderBy: { name: 'asc' }
+          })
+        : prisma.user.findMany({
             where: {
               ...(allDeptIds.length > 0 ? { departmentId: { in: allDeptIds } } : {}),
               status: 'ACTIVE'
@@ -71,11 +91,11 @@ export default async function TeamReportsPage() {
               name: true,
               email: true,
               departmentId: true,
-              role: { select: { name: true } }
+              role: { select: { name: true } },
+              department: { select: { id: true, name: true, parentId: true } }
             },
             orderBy: { name: 'asc' }
-          })
-        : Promise.resolve(null),
+          }),
       prisma.module.findMany({
         where: { 
           ...(allDeptIds.length > 0 ? { departmentId: { in: allDeptIds } } : {}),
@@ -110,7 +130,8 @@ export default async function TeamReportsPage() {
           : { 
               OR: [
                 ...(allDeptIds.length > 0 ? [{ departmentId: { in: allDeptIds } }] : []),
-                { assignedToId: user.id }
+                { assignedToId: user.id },
+                { createdById: user.id }
               ]
             },
         include: { 
@@ -120,6 +141,7 @@ export default async function TeamReportsPage() {
               name: true,
               email: true,
               departmentId: true,
+              department: { select: { id: true, name: true } },
               role: { select: { name: true } }
             }
           }, 

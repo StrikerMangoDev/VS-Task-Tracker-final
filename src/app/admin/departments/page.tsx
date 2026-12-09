@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { verifyToken, getCachedUser } from '@/lib/auth/jwt';
 import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { syncDailyTasksForToday } from '@/lib/daily-tasks';
+import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 import DepartmentTasksClient from './DepartmentTasksClient';
 
 export const dynamic = 'force-dynamic';
@@ -49,7 +50,8 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
           avatarUrl: true,
           departmentId: true,
           role: { select: { id: true, name: true } },
-          department: { select: { id: true, name: true } }
+          department: { select: { id: true, name: true } },
+          managedDepartments: { select: { departmentId: true } }
         }
       }),
       prisma.dailyReport.findMany({
@@ -71,10 +73,21 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
     ])
   );
 
+  // Scope departments for SUPER_MANAGER to only their assigned departments
+  const isSuperManager = currentUser?.role?.name === 'SUPER_MANAGER';
+  const visibleParentDepartments = await (async () => {
+    if (!isSuperManager || !currentUser?.id) return parentDepartments;
+    const scope = await resolveExpandedUserDepartmentIds(currentUser.id);
+    const allowedIds = new Set([...scope.rootDepartmentIds, ...scope.allDepartmentIds]);
+    return parentDepartments.filter(
+      (dept) => allowedIds.has(dept.id) || (dept.subDepartments || []).some((sub) => allowedIds.has(sub.id))
+    );
+  })();
+
   // Prepare each department's full dataset
   const departmentsData: any[] = [];
 
-  for (const dept of parentDepartments) {
+  for (const dept of visibleParentDepartments) {
     const subDeptIds = (dept.subDepartments || []).map(s => s.id);
     const deptIds = [dept.id, ...subDeptIds];
 
@@ -92,8 +105,12 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
       }] as any;
     }
 
-    // Members for this dept
-    const deptMembers = allUsers.filter(u => u.departmentId && deptIds.includes(u.departmentId));
+    // Members for this dept (including Super Managers assigned to this dept)
+    const deptMembers = allUsers.filter(
+      (u) =>
+        (u.departmentId && deptIds.includes(u.departmentId)) ||
+        (Array.isArray(u.managedDepartments) && u.managedDepartments.some((md) => deptIds.includes(md.departmentId)))
+    );
 
     // Reports for this dept
     const deptReports = allReports.filter(r => deptIds.includes(r.departmentId));
@@ -115,6 +132,7 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
     <Suspense fallback={<div className="p-8 text-center text-gray-500">Loading department tasks...</div>}>
       <DepartmentTasksClient 
         departments={departmentsData} 
+        allAssignableMembers={allUsers}
         currentUser={{
           id: currentUser?.id || '',
           name: currentUser?.name || 'System Admin',

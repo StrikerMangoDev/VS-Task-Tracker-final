@@ -36,6 +36,22 @@ export default async function DepartmentHubPage() {
           },
         },
       },
+      managedDepartments: {
+        select: {
+          departmentId: true,
+          department: {
+            select: {
+              id: true,
+              name: true,
+              parentId: true,
+              subDepartments: {
+                where: { isActive: true },
+                select: { id: true },
+              },
+            },
+          },
+        },
+      },
     },
   });
 
@@ -90,11 +106,17 @@ export default async function DepartmentHubPage() {
     updatedAt: item.updatedAt.toISOString(),
   }));
 
-  const currentDepartmentLabel = user.department
-    ? user.department.parent
-      ? `${user.department.parent.name} › ${user.department.name}`
-      : user.department.name
-    : 'No Department Assigned';
+  const currentDepartmentLabel =
+    user.role?.name === 'SUPER_MANAGER' && Array.isArray(user.managedDepartments) && user.managedDepartments.length > 0
+      ? user.managedDepartments
+          .map((md) => md.department?.name)
+          .filter(Boolean)
+          .join(', ')
+      : user.department
+        ? user.department.parent
+          ? `${user.department.parent.name} › ${user.department.name}`
+          : user.department.name
+        : 'No Department Assigned';
 
   return (
     <DepartmentHubClient

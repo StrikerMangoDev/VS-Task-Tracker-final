@@ -3,6 +3,7 @@ import { verifyToken, getCachedUser } from '@/lib/auth/jwt';
 import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { Prisma } from '@prisma/client';
 import { buildScopedMemberWhere } from '@/lib/points/scope';
+import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 import PointsClient from './PointsClient';
 
 export const dynamic = 'force-dynamic';
@@ -15,7 +16,13 @@ const memberSelect = {
   avatarUrl: true,
   managerId: true,
   manager: { select: { id: true, name: true, role: { select: { name: true } } } },
-  department: { select: { id: true, name: true } },
+  department: {
+    select: {
+      id: true,
+      name: true,
+      parent: { select: { id: true, name: true } }
+    }
+  },
   role: { select: { name: true } }
 } satisfies Prisma.UserSelect;
 
@@ -35,10 +42,15 @@ export default async function PointsPage() {
     );
   }
 
+  const expandedScope = currentUser.role.name === 'SUPER_MANAGER'
+    ? await resolveExpandedUserDepartmentIds(currentUser.id)
+    : null;
+
   const memberWhere = buildScopedMemberWhere({
     id: currentUser.id,
     roleName: currentUser.role.name,
     departmentId: currentUser.departmentId,
+    departmentIds: expandedScope?.allDepartmentIds,
   });
 
   const teamMembers: TeamMemberItem[] = await withDbRetry(() =>

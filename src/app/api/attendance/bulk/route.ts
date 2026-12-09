@@ -15,7 +15,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const isManagerOrAdmin = ['ADMIN', 'CEO', 'DEPARTMENT_MANAGER', 'TL'].includes(session.role);
+    const isManagerOrAdmin = ['ADMIN', 'CEO', 'SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'TL'].includes(session.role);
     if (!isManagerOrAdmin) {
       return NextResponse.json({ error: 'Only managers and admins can perform bulk attendance updates' }, { status: 403 });
     }

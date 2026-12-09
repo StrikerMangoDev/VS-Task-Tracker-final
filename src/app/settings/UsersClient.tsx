@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { User as UserIcon, Building2, ShieldCheck, Mail, Search, Users, UserPlus, Power, PowerOff, Trash2, Edit, KeyRound, Eye, EyeOff, Cake, Upload } from 'lucide-react';
+import { User as UserIcon, Building2, ShieldCheck, Mail, Search, Users, UserPlus, Power, PowerOff, Trash2, Edit, KeyRound, Eye, EyeOff, Cake, Upload, Check } from 'lucide-react';
 import { createUser, updateUserStatus, deleteUser, updateUser } from './actions';
 import { useRouter } from 'next/navigation';
 import { cropImageToSquareJpeg } from '@/lib/image-resize';
@@ -57,6 +57,7 @@ export default function UsersClient({
   const [showEditPassword, setShowEditPassword] = useState(false);
   const [editRoleId, setEditRoleId] = useState('');
   const [editDepartmentId, setEditDepartmentId] = useState('unassigned');
+  const [editDepartmentIds, setEditDepartmentIds] = useState<string[]>([]);
   const [editSubDepartmentId, setEditSubDepartmentId] = useState('unassigned');
   const [editManagerId, setEditManagerId] = useState('unassigned');
 
@@ -84,10 +85,11 @@ export default function UsersClient({
   const [password, setPassword] = useState('');
   const [roleId, setRoleId] = useState('');
   const [departmentId, setDepartmentId] = useState('unassigned');
+  const [departmentIds, setDepartmentIds] = useState<string[]>([]);
   const [subDepartmentId, setSubDepartmentId] = useState('unassigned');
   const [managerId, setManagerId] = useState('unassigned');
   
-  const isDeptManager = currentUserRole === 'DEPARTMENT_MANAGER' || currentUserRole === 'MANAGER';
+  const isDeptManager = currentUserRole === 'DEPARTMENT_MANAGER' || currentUserRole === 'MANAGER' || currentUserRole === 'SUPER_MANAGER';
 
   useEffect(() => {
     if (isDeptManager) {
@@ -104,7 +106,7 @@ export default function UsersClient({
   // Auto-suggest department manager when creating a Team Member / TL
   useEffect(() => {
     const currentRole = roles.find(r => r.id === roleId);
-    const isDeptManagerRole = currentRole?.name === 'DEPARTMENT_MANAGER' || currentRole?.name === 'MANAGER';
+    const isDeptManagerRole = currentRole?.name === 'DEPARTMENT_MANAGER' || currentRole?.name === 'MANAGER' || currentRole?.name === 'SUPER_MANAGER';
     if (!isDeptManagerRole && departmentId && departmentId !== 'unassigned') {
       const deptHead = availableManagers.find((m: any) => 
         (m.departmentId === departmentId || m.department?.id === departmentId) &&
@@ -131,7 +133,7 @@ export default function UsersClient({
   });
 
   const allowedDepartments = departments.filter((d: any) => {
-    if (isDeptManager) {
+    if (currentUserRole === 'DEPARTMENT_MANAGER' || currentUserRole === 'MANAGER') {
       return d.id === currentUserDeptId || d.parentId === currentUserDeptId;
     }
     return true;
@@ -159,7 +161,21 @@ export default function UsersClient({
     const rId = user.roleId || user.role?.id || '';
     setEditRoleId(rId);
     const userRole = roles.find(r => r.id === rId);
-    const isUserDeptManager = userRole?.name === 'DEPARTMENT_MANAGER' || userRole?.name === 'MANAGER';
+    const isUserSuperManager = userRole?.name === 'SUPER_MANAGER';
+    const isUserDeptManager = userRole?.name === 'DEPARTMENT_MANAGER' || userRole?.name === 'MANAGER' || isUserSuperManager;
+
+    const existingManagedIds: string[] = Array.isArray(user.managedDepartments)
+      ? user.managedDepartments
+          .map((md: any) => md.departmentId || md.department?.id)
+          .filter(Boolean)
+      : [];
+    if (existingManagedIds.length > 0) {
+      setEditDepartmentIds(Array.from(new Set(existingManagedIds)));
+    } else if (user.department?.parentId || user.departmentId) {
+      setEditDepartmentIds([user.department?.parentId || user.departmentId]);
+    } else {
+      setEditDepartmentIds([]);
+    }
 
     let initialMgrId = user.managerId || user.manager?.id || 'unassigned';
     // If user is a team member / TL and has no manager assigned yet, auto-suggest their department head!
@@ -200,12 +216,23 @@ export default function UsersClient({
 
   const editSelectedRole = roles.find((r: any) => r.id === editRoleId);
   const isEditGlobalRole = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(editSelectedRole?.name || '');
-  const isEditDeptManagerRole = editSelectedRole?.name === 'DEPARTMENT_MANAGER' || editSelectedRole?.name === 'MANAGER';
+  const isEditSuperManagerRole = editSelectedRole?.name === 'SUPER_MANAGER';
+  const isEditDeptManagerRole = editSelectedRole?.name === 'DEPARTMENT_MANAGER' || editSelectedRole?.name === 'MANAGER' || isEditSuperManagerRole;
   const showEditSubDept = !isEditGlobalRole && !isEditDeptManagerRole && editAvailableSubDepts.length > 0;
+
+  const toggleEditDepartmentId = (deptId: string) => {
+    setEditDepartmentIds((prev) =>
+      prev.includes(deptId) ? prev.filter((id) => id !== deptId) : [...prev, deptId]
+    );
+  };
 
   const handleSaveEdit = async () => {
     if (!editingUserId || !editName.trim() || !editEmail.trim() || !editRoleId) {
       alert("Full Name, Email ID, and Role are required.");
+      return;
+    }
+    if (isEditSuperManagerRole && editDepartmentIds.length === 0) {
+      alert("Please select at least 1 department for Super Manager.");
       return;
     }
     const normalizedEmail = editEmail.trim().toLowerCase();
@@ -218,9 +245,11 @@ export default function UsersClient({
       return;
     }
     setEditLoading(true);
-    const finalDeptId = (showEditSubDept && editSubDepartmentId !== 'unassigned')
-      ? editSubDepartmentId
-      : (editDepartmentId === 'unassigned' ? undefined : editDepartmentId);
+    const finalDeptId = isEditSuperManagerRole
+      ? editDepartmentIds[0]
+      : (showEditSubDept && editSubDepartmentId !== 'unassigned')
+        ? editSubDepartmentId
+        : (editDepartmentId === 'unassigned' ? undefined : editDepartmentId);
 
     const res = await updateUser(editingUserId, {
       name: editName.trim(),
@@ -229,6 +258,7 @@ export default function UsersClient({
       dateOfBirth: editDateOfBirth.trim() || null,
       roleId: editRoleId,
       departmentId: finalDeptId,
+      departmentIds: isEditSuperManagerRole ? editDepartmentIds : undefined,
       password: editPassword.trim() || undefined,
       managerId: editManagerId === 'unassigned' ? null : editManagerId,
     });
@@ -243,6 +273,7 @@ export default function UsersClient({
       setEditBirthdayAvatarUrl(null);
       setEditPassword('');
       setShowEditPassword(false);
+      setEditDepartmentIds([]);
       setEditManagerId('unassigned');
       window.dispatchEvent(new Event('birthdays-updated'));
       router.refresh();
@@ -321,20 +352,29 @@ export default function UsersClient({
 
   const selectedRole = roles.find((r: any) => r.id === roleId);
   const isGlobalRole = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(selectedRole?.name || '');
-  const isDeptManagerRole = selectedRole?.name === 'DEPARTMENT_MANAGER' || selectedRole?.name === 'MANAGER';
+  const isSuperManagerRole = selectedRole?.name === 'SUPER_MANAGER';
+  const isDeptManagerRole = selectedRole?.name === 'DEPARTMENT_MANAGER' || selectedRole?.name === 'MANAGER' || isSuperManagerRole;
   const showSubDept = !isGlobalRole && !isDeptManagerRole && availableSubDepts.length > 0;
   
-  const isDeptValid = isGlobalRole || Boolean(departmentId && departmentId !== 'unassigned');
+  const isDeptValid = isGlobalRole || (isSuperManagerRole ? departmentIds.length > 0 : Boolean(departmentId && departmentId !== 'unassigned'));
   const isSubDeptValid = isGlobalRole || isDeptManagerRole || availableSubDepts.length === 0 || Boolean(subDepartmentId && subDepartmentId !== 'unassigned');
   const isFormDisabled = loading || !name.trim() || !email.trim() || !password || !roleId || !isDeptValid || !isSubDeptValid;
+
+  const toggleCreateDepartmentId = (deptId: string) => {
+    setDepartmentIds((prev) =>
+      prev.includes(deptId) ? prev.filter((id) => id !== deptId) : [...prev, deptId]
+    );
+  };
 
   const handleCreateUser = async () => {
     if (isFormDisabled) return;
     setLoading(true);
     
-    const finalDeptId = (showSubDept && subDepartmentId !== 'unassigned') 
-      ? subDepartmentId 
-      : (departmentId === 'unassigned' ? undefined : departmentId);
+    const finalDeptId = isSuperManagerRole
+      ? departmentIds[0]
+      : (showSubDept && subDepartmentId !== 'unassigned') 
+        ? subDepartmentId 
+        : (departmentId === 'unassigned' ? undefined : departmentId);
 
     const res = await createUser({
       name, 
@@ -344,6 +384,7 @@ export default function UsersClient({
       password, 
       roleId, 
       departmentId: finalDeptId,
+      departmentIds: isSuperManagerRole ? departmentIds : undefined,
       managerId: managerId === 'unassigned' ? null : managerId,
     });
     
@@ -372,6 +413,7 @@ export default function UsersClient({
       setPassword('');
       setRoleId('');
       setDepartmentId('unassigned');
+      setDepartmentIds([]);
       setSubDepartmentId('unassigned');
       setManagerId('unassigned');
       window.dispatchEvent(new Event('birthdays-updated'));
@@ -430,8 +472,8 @@ export default function UsersClient({
                       <td className="px-6 py-3 rounded-l-2xl">
                         <div className="flex items-center gap-3">
                           <div className="h-10 w-10 rounded-full glass-pill flex items-center justify-center text-black font-bold text-base shadow-sm" style={{ 
-                            background: u.role?.name === 'TL' || u.role?.name === 'DEPARTMENT_MANAGER' ? '#DCD8FF' : '#FAD9A1',
-                            boxShadow: `0 0 15px ${u.role?.name === 'TL' || u.role?.name === 'DEPARTMENT_MANAGER' ? 'rgba(130, 100, 255, 0.4)' : 'rgba(255, 170, 0, 0.4)'}, inset 0 0 6px 1px rgba(255, 255, 255, 0.9)` 
+                            background: u.role?.name === 'SUPER_MANAGER' ? '#CCFBF1' : u.role?.name === 'TL' || u.role?.name === 'DEPARTMENT_MANAGER' ? '#DCD8FF' : '#FAD9A1',
+                            boxShadow: `0 0 15px ${u.role?.name === 'SUPER_MANAGER' ? 'rgba(20, 184, 166, 0.35)' : u.role?.name === 'TL' || u.role?.name === 'DEPARTMENT_MANAGER' ? 'rgba(130, 100, 255, 0.4)' : 'rgba(255, 170, 0, 0.4)'}, inset 0 0 6px 1px rgba(255, 255, 255, 0.9)` 
                           }}>
                             {u.name?.substring(0, 2).toUpperCase()}
                           </div>
@@ -443,25 +485,44 @@ export default function UsersClient({
                       </td>
                       <td className="px-6 py-3">
                         <div className="inline-flex items-center gap-2 glass-pill px-3 py-1.5 text-indigo-900" style={{ 
-                          background: u.role?.name === 'DEPARTMENT_MANAGER' ? '#B8AAFF' : 
+                          background: u.role?.name === 'SUPER_MANAGER' ? '#99F6E4' :
+                                     u.role?.name === 'DEPARTMENT_MANAGER' ? '#B8AAFF' : 
                                      u.role?.name === 'TL' ? '#A3BFFF' : 
                                      u.role?.name === 'TEAM_MEMBER' ? '#FCE1B6' : 
                                      'rgba(255,255,255,0.2)',
-                          boxShadow: u.role?.name === 'DEPARTMENT_MANAGER' ? '0 0 12px rgba(184,170,255,0.6), inset 0 0 6px 1px rgba(255,255,255,0.9)' :
+                          boxShadow: u.role?.name === 'SUPER_MANAGER' ? '0 0 12px rgba(20,184,166,0.45), inset 0 0 6px 1px rgba(255,255,255,0.9)' :
+                                     u.role?.name === 'DEPARTMENT_MANAGER' ? '0 0 12px rgba(184,170,255,0.6), inset 0 0 6px 1px rgba(255,255,255,0.9)' :
                                      u.role?.name === 'TL' ? '0 0 12px rgba(163,191,255,0.6), inset 0 0 6px 1px rgba(255,255,255,0.9)' :
                                      u.role?.name === 'TEAM_MEMBER' ? '0 0 12px rgba(252,225,182,0.6), inset 0 0 6px 1px rgba(255,255,255,0.9)' :
                                      'inset 0 0 6px 1px rgba(255,255,255,0.9)'
                         }}>
                           <ShieldCheck className="h-4 w-4 bg-white/50 rounded-full p-0.5" />
-                          <span className="font-bold text-xs uppercase tracking-wide">{u.role?.name?.replace('_', ' ')}</span>
+                          <span className="font-bold text-xs uppercase tracking-wide">{u.role?.name?.replace(/_/g, ' ')}</span>
                         </div>
                       </td>
                       <td className="px-6 py-3">
                         <div className="flex flex-col gap-1">
-                          <div className="flex items-center gap-2">
-                            <Building2 className="h-4 w-4 text-orange-600 shrink-0" />
+                          <div className="flex items-start gap-2">
+                            <Building2 className="h-4 w-4 text-orange-600 shrink-0 mt-0.5" />
                             <span className="font-bold text-black">
-                              {u.department ? (
+                              {u.role?.name === 'SUPER_MANAGER' ? (() => {
+                                const managedNames: string[] = Array.isArray(u.managedDepartments) && u.managedDepartments.length > 0
+                                  ? u.managedDepartments
+                                      .map((md: any) => md.department?.name)
+                                      .filter(Boolean)
+                                  : (u.department?.name ? [u.department.name] : []);
+                                return managedNames.length > 0 ? (
+                                  <span className="flex flex-wrap gap-1">
+                                    {managedNames.map((dName: string) => (
+                                      <span key={dName} className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-teal-50 text-teal-900 border border-teal-200">
+                                        {dName}
+                                      </span>
+                                    ))}
+                                  </span>
+                                ) : (
+                                  <span className="italic text-gray-500">Unassigned</span>
+                                );
+                              })() : u.department ? (
                                 u.department.parent ? (
                                   <span>{u.department.parent.name} <span className="text-xs text-amber-900 font-semibold bg-amber-100/80 px-2 py-0.5 rounded-full ml-1 border border-amber-200">({u.department.name})</span></span>
                                 ) : (
@@ -652,7 +713,7 @@ export default function UsersClient({
               <Input type="password" placeholder="Temporary password" value={password} onChange={e => setPassword(e.target.value)} className="glass-input text-gray-800" />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className={`grid gap-4 ${isSuperManagerRole ? 'grid-cols-1' : 'grid-cols-2'}`}>
               <div className="space-y-2 relative z-50">
                 <label className="text-sm font-medium">Role *</label>
                 <Select 
@@ -660,45 +721,104 @@ export default function UsersClient({
                   onValueChange={(val) => {
                     setRoleId(val || '');
                     const newRole = roles.find(r => r.id === val);
-                    if (newRole?.name === 'DEPARTMENT_MANAGER' || newRole?.name === 'MANAGER') {
+                    if (newRole?.name === 'SUPER_MANAGER') {
+                      setSubDepartmentId('unassigned');
+                      if (departmentId && departmentId !== 'unassigned' && departmentIds.length === 0) {
+                        setDepartmentIds([departmentId]);
+                      }
+                    } else if (newRole?.name === 'DEPARTMENT_MANAGER' || newRole?.name === 'MANAGER') {
                       setSubDepartmentId('unassigned');
                     }
                   }}
                 >
                   <SelectTrigger className="bg-[#FBF5EA]/30 backdrop-blur-md border border-[#FBF5EA]/40">
                     <SelectValue placeholder="Select Role">
-                      {roleId ? (roles.find(r => r.id === roleId)?.name?.replace('_', ' ') || 'Select Role') : 'Select Role'}
+                      {roleId ? (roles.find(r => r.id === roleId)?.name?.replace(/_/g, ' ') || 'Select Role') : 'Select Role'}
                     </SelectValue>
                   </SelectTrigger>
-                  <SelectContent className="bg-[#FBF5EA]/30 backdrop-blur-md border border-[#FBF5EA]/40 border shadow-lg z-[100] max-h-60">
+                  <SelectContent className="bg-[#FBF5EA]/95 backdrop-blur-md border border-[#FBF5EA]/40 border shadow-lg z-[100] max-h-60">
                     {allowedRoles.map(r => (
-                      <SelectItem key={r.id} value={r.id} className="hover:bg-[#FBF5EA]/40">{r.name.replace('_', ' ')}</SelectItem>
+                      <SelectItem key={r.id} value={r.id} className="hover:bg-[#FBF5EA]/40">{r.name.replace(/_/g, ' ')}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
 
-              <div className="space-y-2 relative z-50">
-                <label className="text-sm font-medium">Department *</label>
-                <Select 
-                  value={departmentId} 
-                  onValueChange={(val) => {
-                    setDepartmentId(val || '');
-                    setSubDepartmentId('unassigned');
-                  }}
-                >
-                  <SelectTrigger className="bg-[#FBF5EA]/30 backdrop-blur-md border border-[#FBF5EA]/40">
-                    <SelectValue placeholder="Select Dept *">
-                      {departmentId && departmentId !== 'unassigned' ? allowedDepartments.find((d: any) => d.id === departmentId)?.name : 'Select Dept *'}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent className="bg-[#FBF5EA]/90 backdrop-blur-md border border-[#FBF5EA]/40 border shadow-lg z-[100] max-h-60">
-                    {allowedDepartments.map((d: any) => (
-                      <SelectItem key={d.id} value={d.id} className="hover:bg-[#FBF5EA]/40 font-medium">{d.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              {isSuperManagerRole ? (
+                <div className="space-y-2 rounded-lg border border-[#CC9630]/35 bg-white/60 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-sm font-medium flex items-center gap-1.5 text-[#2A2B2E]">
+                      <Building2 className="h-4 w-4 text-orange-600" /> Departments *
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                        {departmentIds.length} selected
+                      </span>
+                    </label>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setDepartmentIds(allowedDepartments.map((d: any) => d.id))}
+                        className="font-semibold text-[#A47148] hover:underline cursor-pointer"
+                      >
+                        Select All
+                      </button>
+                      {departmentIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setDepartmentIds([])}
+                          className="font-semibold text-gray-500 hover:underline cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-1 max-h-40 overflow-y-auto">
+                    {allowedDepartments.map((d: any) => {
+                      const isChecked = departmentIds.includes(d.id);
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => toggleCreateDepartmentId(d.id)}
+                          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-left text-xs font-semibold transition-all cursor-pointer ${
+                            isChecked
+                              ? 'bg-[#CC9630] text-white border-[#B88224] shadow-xs'
+                              : 'bg-white/80 text-gray-800 border-gray-200 hover:border-[#CC9630]/60'
+                          }`}
+                        >
+                          <span className="truncate">{d.name}</span>
+                          {isChecked && <Check className="h-3.5 w-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-gray-500">
+                    Super Manager ke liye 1 se jyada departments select kar sakte hain.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2 relative z-50">
+                  <label className="text-sm font-medium">Department *</label>
+                  <Select 
+                    value={departmentId} 
+                    onValueChange={(val) => {
+                      setDepartmentId(val || '');
+                      setSubDepartmentId('unassigned');
+                    }}
+                  >
+                    <SelectTrigger className="bg-[#FBF5EA]/30 backdrop-blur-md border border-[#FBF5EA]/40">
+                      <SelectValue placeholder="Select Dept *">
+                        {departmentId && departmentId !== 'unassigned' ? allowedDepartments.find((d: any) => d.id === departmentId)?.name : 'Select Dept *'}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent className="bg-[#FBF5EA]/90 backdrop-blur-md border border-[#FBF5EA]/40 border shadow-lg z-[100] max-h-60">
+                      {allowedDepartments.map((d: any) => (
+                        <SelectItem key={d.id} value={d.id} className="hover:bg-[#FBF5EA]/40 font-medium">{d.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
             </div>
 
             {showSubDept && (
@@ -746,10 +866,10 @@ export default function UsersClient({
                     None / Direct Report
                   </SelectItem>
                   {availableManagers.map((mgr: any) => {
-                    const isDeptHead = !isDeptManagerRole && (mgr.departmentId === departmentId || mgr.department?.id === departmentId) && (mgr.role?.name === 'DEPARTMENT_MANAGER' || mgr.role?.name === 'MANAGER');
+                    const isDeptHead = !isDeptManagerRole && (mgr.departmentId === departmentId || mgr.department?.id === departmentId || (Array.isArray(mgr.managedDepartments) && mgr.managedDepartments.some((md: any) => (md.departmentId || md.department?.id) === departmentId))) && (mgr.role?.name === 'DEPARTMENT_MANAGER' || mgr.role?.name === 'MANAGER' || mgr.role?.name === 'SUPER_MANAGER');
                     return (
                       <SelectItem key={mgr.id} value={mgr.id} className="hover:bg-[#FBF5EA]/40 font-semibold">
-                        {isDeptHead ? '⭐ ' : ''}{mgr.name} ({mgr.role?.name?.replace('_', ' ')}{mgr.department?.name ? ` • ${mgr.department.name}` : ''}){isDeptHead ? ' - Dept Head' : ''}
+                        {isDeptHead ? '⭐ ' : ''}{mgr.name} ({mgr.role?.name?.replace(/_/g, ' ')}{mgr.department?.name ? ` • ${mgr.department.name}` : ''}){isDeptHead ? ' - Dept Head' : ''}
                       </SelectItem>
                     );
                   })}
@@ -757,7 +877,7 @@ export default function UsersClient({
               </Select>
               <p className="text-[11px] text-gray-500 font-normal">
                 {isDeptManagerRole 
-                  ? 'Department Manager ka reporting manager koi bhi ho sakta hai (e.g. System Admin, CEO).'
+                  ? 'Super Manager / Department Manager ka reporting manager koi bhi ho sakta hai (e.g. System Admin, CEO).'
                   : 'Team member ka reporting manager unke department ka Department Manager ya TL hota hai.'}
               </p>
             </div>
@@ -921,7 +1041,7 @@ export default function UsersClient({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className={`grid gap-4 ${isEditSuperManagerRole ? 'grid-cols-1' : 'grid-cols-2'}`}>
               <div className="space-y-2 relative z-50">
                 <label className="text-sm font-medium">Role *</label>
                 <Select 
@@ -929,45 +1049,104 @@ export default function UsersClient({
                   onValueChange={(val) => {
                     setEditRoleId(val || '');
                     const newRole = roles.find(r => r.id === val);
-                    if (newRole?.name === 'DEPARTMENT_MANAGER' || newRole?.name === 'MANAGER') {
+                    if (newRole?.name === 'SUPER_MANAGER') {
+                      setEditSubDepartmentId('unassigned');
+                      if (editDepartmentId && editDepartmentId !== 'unassigned' && editDepartmentIds.length === 0) {
+                        setEditDepartmentIds([editDepartmentId]);
+                      }
+                    } else if (newRole?.name === 'DEPARTMENT_MANAGER' || newRole?.name === 'MANAGER') {
                       setEditSubDepartmentId('unassigned');
                     }
                   }}
                 >
                   <SelectTrigger className="bg-[#FBF5EA]/30 backdrop-blur-md border border-[#FBF5EA]/40">
                     <SelectValue placeholder="Select Role">
-                      {editRoleId ? (roles.find(r => r.id === editRoleId)?.name?.replace('_', ' ') || 'Select Role') : 'Select Role'}
+                      {editRoleId ? (roles.find(r => r.id === editRoleId)?.name?.replace(/_/g, ' ') || 'Select Role') : 'Select Role'}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent className="bg-[#FBF5EA]/90 backdrop-blur-md border border-[#FBF5EA]/40 border shadow-lg z-[100] max-h-60">
                     {editAllowedRoles.map(r => (
-                      <SelectItem key={r.id} value={r.id} className="hover:bg-[#FBF5EA]/40">{r.name.replace('_', ' ')}</SelectItem>
+                      <SelectItem key={r.id} value={r.id} className="hover:bg-[#FBF5EA]/40">{r.name.replace(/_/g, ' ')}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
 
-              <div className="space-y-2 relative z-50">
-                <label className="text-sm font-medium">Department *</label>
-                <Select 
-                  value={editDepartmentId} 
-                  onValueChange={(val) => {
-                    setEditDepartmentId(val || '');
-                    setEditSubDepartmentId('unassigned');
-                  }}
-                >
-                  <SelectTrigger className="bg-[#FBF5EA]/30 backdrop-blur-md border border-[#FBF5EA]/40">
-                    <SelectValue placeholder="Select Dept *">
-                      {editDepartmentId && editDepartmentId !== 'unassigned' ? allowedDepartments.find((d: any) => d.id === editDepartmentId)?.name : 'Select Dept *'}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent className="bg-[#FBF5EA]/90 backdrop-blur-md border border-[#FBF5EA]/40 border shadow-lg z-[100] max-h-60">
-                    {allowedDepartments.map((d: any) => (
-                      <SelectItem key={d.id} value={d.id} className="hover:bg-[#FBF5EA]/40 font-medium">{d.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              {isEditSuperManagerRole ? (
+                <div className="space-y-2 rounded-lg border border-[#CC9630]/35 bg-white/60 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-sm font-medium flex items-center gap-1.5 text-[#2A2B2E]">
+                      <Building2 className="h-4 w-4 text-orange-600" /> Departments *
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                        {editDepartmentIds.length} selected
+                      </span>
+                    </label>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setEditDepartmentIds(allowedDepartments.map((d: any) => d.id))}
+                        className="font-semibold text-[#A47148] hover:underline cursor-pointer"
+                      >
+                        Select All
+                      </button>
+                      {editDepartmentIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setEditDepartmentIds([])}
+                          className="font-semibold text-gray-500 hover:underline cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 max-h-40 overflow-y-auto">
+                    {allowedDepartments.map((d: any) => {
+                      const isChecked = editDepartmentIds.includes(d.id);
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => toggleEditDepartmentId(d.id)}
+                          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-left text-xs font-semibold transition-all cursor-pointer ${
+                            isChecked
+                              ? 'bg-[#CC9630] text-white border-[#B88224] shadow-xs'
+                              : 'bg-white/80 text-gray-800 border-gray-200 hover:border-[#CC9630]/60'
+                          }`}
+                        >
+                          <span className="truncate">{d.name}</span>
+                          {isChecked && <Check className="h-3.5 w-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-gray-500">
+                    Super Manager ke liye 1 se jyada departments select kar sakte hain.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2 relative z-50">
+                  <label className="text-sm font-medium">Department *</label>
+                  <Select 
+                    value={editDepartmentId} 
+                    onValueChange={(val) => {
+                      setEditDepartmentId(val || '');
+                      setEditSubDepartmentId('unassigned');
+                    }}
+                  >
+                    <SelectTrigger className="bg-[#FBF5EA]/30 backdrop-blur-md border border-[#FBF5EA]/40">
+                      <SelectValue placeholder="Select Dept *">
+                        {editDepartmentId && editDepartmentId !== 'unassigned' ? allowedDepartments.find((d: any) => d.id === editDepartmentId)?.name : 'Select Dept *'}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent className="bg-[#FBF5EA]/90 backdrop-blur-md border border-[#FBF5EA]/40 border shadow-lg z-[100] max-h-60">
+                      {allowedDepartments.map((d: any) => (
+                        <SelectItem key={d.id} value={d.id} className="hover:bg-[#FBF5EA]/40 font-medium">{d.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
             </div>
 
             {showEditSubDept && (
@@ -1015,10 +1194,10 @@ export default function UsersClient({
                     None / Direct Report
                   </SelectItem>
                   {availableManagers.filter((m: any) => m.id !== editingUserId).map((mgr: any) => {
-                    const isDeptHead = !isEditDeptManagerRole && (mgr.departmentId === editDepartmentId || mgr.department?.id === editDepartmentId) && (mgr.role?.name === 'DEPARTMENT_MANAGER' || mgr.role?.name === 'MANAGER');
+                    const isDeptHead = !isEditDeptManagerRole && (mgr.departmentId === editDepartmentId || mgr.department?.id === editDepartmentId || (Array.isArray(mgr.managedDepartments) && mgr.managedDepartments.some((md: any) => (md.departmentId || md.department?.id) === editDepartmentId))) && (mgr.role?.name === 'DEPARTMENT_MANAGER' || mgr.role?.name === 'MANAGER' || mgr.role?.name === 'SUPER_MANAGER');
                     return (
                       <SelectItem key={mgr.id} value={mgr.id} className="hover:bg-[#FBF5EA]/40 font-semibold">
-                        {isDeptHead ? '⭐ ' : ''}{mgr.name} ({mgr.role?.name?.replace('_', ' ')}{mgr.department?.name ? ` • ${mgr.department.name}` : ''}){isDeptHead ? ' - Dept Head' : ''}
+                        {isDeptHead ? '⭐ ' : ''}{mgr.name} ({mgr.role?.name?.replace(/_/g, ' ')}{mgr.department?.name ? ` • ${mgr.department.name}` : ''}){isDeptHead ? ' - Dept Head' : ''}
                       </SelectItem>
                     );
                   })}
@@ -1026,7 +1205,7 @@ export default function UsersClient({
               </Select>
               <p className="text-[11px] text-gray-500 font-normal">
                 {isEditDeptManagerRole 
-                  ? 'Department Manager ka reporting manager koi bhi ho sakta hai (e.g. System Admin, CEO).'
+                  ? 'Super Manager / Department Manager ka reporting manager koi bhi ho sakta hai (e.g. System Admin, CEO).'
                   : 'Team member ka reporting manager unke department ka Department Manager ya TL hota hai.'}
               </p>
             </div>
@@ -1037,7 +1216,7 @@ export default function UsersClient({
             <Button 
               className="bg-brand-primary hover:bg-brand-hover text-white" 
               onClick={handleSaveEdit}
-              disabled={editLoading || !editName.trim() || !editRoleId || (Boolean(editPassword) && editPassword.length < 6)}
+              disabled={editLoading || !editName.trim() || !editRoleId || (isEditSuperManagerRole && editDepartmentIds.length === 0) || (Boolean(editPassword) && editPassword.length < 6)}
             >
               {editLoading ? 'Saving...' : 'Save Changes'}
             </Button>

@@ -4,6 +4,7 @@ import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { compareAndRecordTaskChanges, recordTaskHistory } from '@/lib/task-history';
 import { notifyUsersOfTaskAssignment } from '@/lib/task-notifications';
+import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -70,10 +71,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       return NextResponse.json({ error: 'Task not found' }, { status: 404 });
     }
 
-    // SECURITY: Admin can edit/extend any task; Department Manager can edit/extend tasks in their own department
+    // SECURITY: Admin can edit/extend any task; Department/Super Manager can edit/extend tasks in their own department(s)
     const roleUpper = (currentUser?.role?.name || session.role || '').toUpperCase();
     const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO'].includes(roleUpper);
-    const isDeptManager = ['DEPARTMENT_MANAGER', 'MANAGER'].includes(roleUpper);
+    const isDeptManager = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'MANAGER'].includes(roleUpper);
     const isManager = isAdmin || isDeptManager;
     const isEditingDefinition = updateData.title !== undefined || updateData.description !== undefined || updateData.dueDate !== undefined || updateData.startDate !== undefined || updateData.assignedToId !== undefined;
 
@@ -86,7 +87,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
     const userRootDeptId = currentUser?.department?.parentId || currentUser?.departmentId || null;
     const taskRootDeptId = oldTask.department?.parentId || oldTask.departmentId || null;
-    const isInSameDepartment = Boolean(
+    let isInSameDepartment = Boolean(
       currentUser?.departmentId && (
         oldTask.departmentId === currentUser.departmentId ||
         (userRootDeptId && oldTask.departmentId === userRootDeptId) ||
@@ -94,16 +95,24 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         (userRootDeptId && taskRootDeptId && userRootDeptId === taskRootDeptId)
       )
     );
-
-    if (isEditingDefinition && isDeptManager && !isAdmin && !isInSameDepartment) {
-      return NextResponse.json(
-        { error: 'You do not have access to edit this task. Department Managers can only update or extend tasks in their own department.' },
-        { status: 403 }
+    if (!isInSameDepartment && roleUpper === 'SUPER_MANAGER') {
+      const scope = await resolveExpandedUserDepartmentIds(session.userId);
+      const allowedSet = new Set(scope.allDepartmentIds);
+      isInSameDepartment = Boolean(
+        (oldTask.departmentId && allowedSet.has(oldTask.departmentId)) ||
+        (taskRootDeptId && allowedSet.has(taskRootDeptId))
       );
     }
 
     const isAssignee = oldTask.assignedToId === session.userId;
     const isCreator = oldTask.createdById === session.userId;
+
+    if (isEditingDefinition && isDeptManager && !isAdmin && !isInSameDepartment && !isCreator) {
+      return NextResponse.json(
+        { error: 'You do not have access to edit this task. Department Managers can only edit tasks they created or tasks in their own department.' },
+        { status: 403 }
+      );
+    }
 
     if (!isAssignee && !isCreator && !isAdmin && !(isDeptManager && isInSameDepartment)) {
       return NextResponse.json({ error: 'You do not have access to update this task.' }, { status: 403 });
@@ -324,6 +333,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
             taskId: newTask.id,
             taskTitle: newTask.title,
             assigneeId: newTask.assignedToId,
+            departmentId: newTask.departmentId,
             timelineType: newTask.frequency,
             startDate: newTask.startDate,
             dueDate: newTask.dueDate,
@@ -419,6 +429,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
           taskId: task.id,
           taskTitle: task.title,
           assigneeId: task.assignedToId,
+          departmentId: task.departmentId,
           timelineType: task.frequency,
           startDate: task.startDate,
           dueDate: task.dueDate,
@@ -456,7 +467,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
       return NextResponse.json({ error: 'Task not found' }, { status: 404 });
     }
 
-    const allowedRoles = ['DEPARTMENT_MANAGER', 'ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'MANAGER'];
+    const allowedRoles = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'MANAGER'];
     const isManager = allowedRoles.includes(session.role);
     const isCreator = task.createdById === session.userId;
 

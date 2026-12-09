@@ -9,7 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '@/components/ui/dialog';
 import { KpiCard } from '@/components/dashboard/KpiCard';
 import { format, startOfMonth, endOfMonth, addDays, subDays } from 'date-fns';
-import { Eye, Pencil, Calendar, LayoutDashboard, FileText, CheckCircle2, AlertCircle, PlusCircle, Target, Users, Play, CheckCircle, Pause, Trash2, Clock, Filter, History, ChevronDown, Check, Search, X, AlertTriangle, ClipboardList, Download } from 'lucide-react';
+import { Eye, Pencil, Calendar, LayoutDashboard, FileText, CheckCircle2, AlertCircle, PlusCircle, Target, Users, Play, CheckCircle, Pause, Trash2, Clock, Filter, History, ChevronDown, Check, Search, X, AlertTriangle, ClipboardList, Download, RotateCcw } from 'lucide-react';
 import { cn, adjustDueDateTime } from '@/lib/utils';
 import { useTheme } from '@/lib/theme';
 import { TaskHistoryDialog } from '@/components/TaskHistoryDialog';
@@ -1038,10 +1038,10 @@ function CustomDateRangePicker({ dateRange, setDateRange, setDateFilter, onClose
       </div>
       <div className="flex justify-between mt-4 pt-3 border-t">
         <button 
-          onClick={() => { setDateRange({from: null, to: null}); setDateFilter('All Time'); onClose?.(); }} 
+          onClick={() => { setDateRange({from: null, to: null}); setDateFilter('Today'); onClose?.(); }} 
           className="text-xs text-gray-500 hover:text-gray-900"
         >
-          Clear
+          Reset to Today
         </button>
         <button 
           onClick={() => { setDateRange({from: new Date(), to: new Date()}); setDateFilter('Today'); onClose?.(); }} 
@@ -1052,6 +1052,14 @@ function CustomDateRangePicker({ dateRange, setDateRange, setDateFilter, onClose
       </div>
     </div>
   );
+}
+
+interface AssigneeMemberOption {
+  id: string;
+  name: string;
+  email?: string | null;
+  department?: { id?: string; name?: string | null } | null;
+  role?: { name?: string | null } | null;
 }
 
 function AssigneeMultiSelect({
@@ -1066,7 +1074,7 @@ function AssigneeMultiSelect({
 }: {
   selectedIds: string[];
   onChange: (ids: string[]) => void;
-  members: any[];
+  members: AssigneeMemberOption[];
   targetDayStr: string;
   getAttendance: (userId: string, date: string) => string;
   currentUserId?: string;
@@ -1079,13 +1087,19 @@ function AssigneeMultiSelect({
   // Normalize selectedIds to array
   const currentSelectedIds = Array.isArray(selectedIds) ? selectedIds : (selectedIds ? [selectedIds] : []);
 
-  const filteredMembers = members.filter((m: any) => 
-    !search.trim() || m.name?.toLowerCase().includes(search.toLowerCase())
-  );
+  const filteredMembers = members.filter((m) => {
+    if (!search.trim()) return true;
+    const q = search.toLowerCase();
+    return Boolean(
+      m.name?.toLowerCase().includes(q) ||
+      m.department?.name?.toLowerCase().includes(q) ||
+      m.role?.name?.toLowerCase().includes(q)
+    );
+  });
 
   const toggleMember = (memberId: string) => {
     if (getAttendance(memberId, targetDayStr) === 'AB') {
-      const msg = `${members.find((m: any) => m.id === memberId)?.name || 'Member'} is marked Absent on ${targetDayStr}.`;
+      const msg = `${members.find((m) => m.id === memberId)?.name || 'Member'} is marked Absent on ${targetDayStr}.`;
       if (onNotify) onNotify(msg, { type: 'warning', title: 'Member Unavailable' });
       return;
     }
@@ -1097,17 +1111,17 @@ function AssigneeMultiSelect({
   };
 
   const selectAll = () => {
-    const selectable = members
-      .filter((m: any) => getAttendance(m.id, targetDayStr) !== 'AB')
-      .map((m: any) => m.id);
-    onChange(selectable);
+    const selectable = filteredMembers
+      .filter((m) => getAttendance(m.id, targetDayStr) !== 'AB')
+      .map((m) => m.id);
+    onChange(Array.from(new Set([...currentSelectedIds, ...selectable])));
   };
 
   const clearAll = () => {
     onChange([]);
   };
 
-  const selectedMembers = members.filter((m: any) => currentSelectedIds.includes(m.id));
+  const selectedMembers = members.filter((m) => currentSelectedIds.includes(m.id));
 
   return (
     <div className="space-y-1.5 w-full">
@@ -1146,7 +1160,7 @@ function AssigneeMultiSelect({
               <Search className="h-3.5 w-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
-                placeholder="Search team member..."
+                placeholder="Search member or department..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="w-full h-8 pl-8 pr-3 text-xs bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500 font-medium text-gray-800"
@@ -1181,7 +1195,7 @@ function AssigneeMultiSelect({
             {filteredMembers.length === 0 ? (
               <div className="p-3 text-center text-xs text-gray-400 font-medium">No members found</div>
             ) : (
-              filteredMembers.map((m: any) => {
+              filteredMembers.map((m) => {
                 const isSelected = currentSelectedIds.includes(m.id);
                 const isAbsent = getAttendance(m.id, targetDayStr) === 'AB';
 
@@ -1212,9 +1226,27 @@ function AssigneeMultiSelect({
                       <div className="w-6 h-6 rounded-full bg-gray-200 flex items-center justify-center text-[10px] font-bold text-gray-700 shrink-0">
                         {m.name?.substring(0, 2).toUpperCase() || 'U'}
                       </div>
-                      <span className="truncate">
-                        {m.name} {m.id === currentUserId ? '(Myself)' : ''}
-                      </span>
+                      <div className="min-w-0">
+                        <span className="truncate block leading-tight">
+                          {m.name} {m.id === currentUserId ? '(Myself)' : ''}
+                        </span>
+                        {(m.department?.name || m.role?.name) && (
+                          <span className="text-[10px] text-gray-500 font-medium truncate block leading-tight">
+                            {[
+                              m.department?.name,
+                              m.role?.name === 'SUPER_MANAGER'
+                                ? 'Super Manager'
+                                : m.role?.name === 'DEPARTMENT_MANAGER'
+                                  ? 'Dept Manager'
+                                  : m.role?.name === 'TEAM_MEMBER'
+                                    ? 'Team Member'
+                                    : m.role?.name,
+                            ]
+                              .filter(Boolean)
+                              .join(' • ')}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     {isAbsent && (
                       <span className="text-[10px] text-red-500 font-bold shrink-0 ml-1">Absent</span>
@@ -1252,7 +1284,7 @@ function AssigneeMultiSelect({
   );
 }
 
-export default function TeamReportDashboard({ teamReports, tasks = [], modules, teamMembers, departmentName, currentUserRole, currentUserId, assignableMembers }: any) {
+export default function TeamReportDashboard({ teamReports, tasks = [], modules, teamMembers, departmentName, currentUserRole, currentUserId, assignableMembers, departmentViewProp, onDepartmentViewChange }: any) {
   const router = useRouter();
   const [noticeDialog, setNoticeDialog] = useState<{
     open: boolean;
@@ -1355,14 +1387,21 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
     };
   }, [currentUserId, router]);
 
-  const { isSimple, isLuxury } = useTheme();
+  const { isSimple, isLuxury, isSunrise } = useTheme();
   const isSocialMediaDepartment = (departmentName || '')?.toLowerCase().includes('social');
   const isSalesDepartment = (departmentName || '')?.toLowerCase().includes('sales');
   const isSEODepartment = (departmentName || '')?.toLowerCase().includes('seo');
   const isEcommerceDepartment = (departmentName || '')?.toLowerCase().includes('commerce') || (departmentName || '')?.toLowerCase().includes('e-com');
   const isStandardTaskDepartment = !isSocialMediaDepartment && !isSalesDepartment;
 
-  const [departmentView, setDepartmentView] = useState<'dashboard' | 'team_performance'>('dashboard');
+  const [internalDepartmentView, setInternalDepartmentView] = useState<'dashboard' | 'team_performance'>('dashboard');
+  const departmentView: 'dashboard' | 'team_performance' = departmentViewProp ?? internalDepartmentView;
+  const setDepartmentView = (view: 'dashboard' | 'team_performance') => {
+    if (onDepartmentViewChange) {
+      onDepartmentViewChange(view);
+    }
+    setInternalDepartmentView(view);
+  };
   const [performanceNow, setPerformanceNow] = useState(Date.now);
 
   useEffect(() => {
@@ -1373,7 +1412,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
   const [dateFilter, setDateFilter] = useState('Today');
 
   const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO'].includes(currentUserRole || '');
-  const isManager = ['DEPARTMENT_MANAGER', 'MANAGER', 'ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'].includes(currentUserRole || '');
+  const isManager = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'MANAGER', 'ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'].includes(currentUserRole || '');
   const isDataAnalyst = currentUserRole === 'DATA_ANALYST';
 
   const isStoppedTask = (task: { description?: string | null }) => {
@@ -1442,6 +1481,8 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
   const [selectedMemberId, setSelectedMemberId] = useState('all');
   const [moduleFilter, setModuleFilter] = useState(() => (isStandardTaskDepartment || isSocialMediaDepartment || isSalesDepartment ? 'all' : (modules && modules.length > 0 ? modules[0].id : 'all')));
   const [statusFilter, setStatusFilter] = useState('all');
+  const [timelineFilter, setTimelineFilter] = useState<'all' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUSTOM'>('all');
+  const [periodPopoverOpen, setPeriodPopoverOpen] = useState(false);
 
   useEffect(() => {
     if (!isSocialMediaDepartment && !isSalesDepartment && (moduleFilter === 'all' || !moduleFilter) && modules && modules.length > 0) {
@@ -2687,27 +2728,45 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
     }
   }, [modules, activeAssignModule]);
   const currentUserObj = (teamMembers || []).find((m: any) => m.id === currentUserId);
-  const defaultAssignBy = currentUserObj?.name || (currentUserRole === 'DEPARTMENT_MANAGER' ? 'Manager' : 'Self');
+  const defaultAssignBy = currentUserObj?.name || (currentUserRole === 'DEPARTMENT_MANAGER' || currentUserRole === 'SUPER_MANAGER' ? 'Manager' : 'Self');
   const allAssignableMembers = (() => {
-    const list = [...(assignableMembers && assignableMembers.length > 0 ? assignableMembers : (teamMembers || []))];
-    (tasks || []).forEach((t: any) => {
-      if (t.assignedTo && !list.some((m: any) => m.id === t.assignedTo.id)) {
-        list.push(t.assignedTo);
-      }
+    const teamMemberIdSet = new Set((teamMembers || []).map((m: AssigneeMemberOption) => m.id));
+    const list: AssigneeMemberOption[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (u: { id: string; name?: string | null; email?: string | null; department?: { id?: string; name?: string | null } | null; role?: { name?: string | null } | null }) => {
+      if (!u?.id || seen.has(u.id)) return;
+      seen.add(u.id);
+      list.push({ ...u, name: u.name || 'Member' });
+    };
+
+    (teamMembers || []).forEach(pushUnique);
+    (assignableMembers || []).forEach(pushUnique);
+    (tasks || []).forEach((t: { assignedTo?: { id: string; name?: string | null; email?: string | null; department?: { id?: string; name?: string | null } | null; role?: { name?: string | null } | null } | null }) => {
+      if (t.assignedTo) pushUnique(t.assignedTo);
     });
+
     if (currentUserId) {
-      const idx = list.findIndex((m: any) => m.id === currentUserId);
+      const idx = list.findIndex((m) => m.id === currentUserId);
       if (idx === -1) {
-        list.unshift({ 
-          id: currentUserId, 
-          name: currentUserObj?.name || (currentUserRole === 'DEPARTMENT_MANAGER' ? 'Social Media Manager' : 'Manager'), 
-          role: { name: currentUserRole } 
+        list.unshift({
+          id: currentUserId,
+          name: currentUserObj?.name || (currentUserRole === 'DEPARTMENT_MANAGER' || currentUserRole === 'SUPER_MANAGER' ? 'Manager' : 'Self'),
+          role: { name: currentUserRole }
         });
       } else if (!list[idx].name || list[idx].name.toLowerCase().includes('self')) {
-        list[idx].name = currentUserObj?.name || (currentUserRole === 'DEPARTMENT_MANAGER' ? 'Social Media Manager' : 'Manager');
+        list[idx].name = currentUserObj?.name || (currentUserRole === 'DEPARTMENT_MANAGER' || currentUserRole === 'SUPER_MANAGER' ? 'Manager' : 'Self');
       }
     }
-    return list;
+
+    return list.sort((a, b) => {
+      const aOwn = teamMemberIdSet.has(a.id) ? 0 : 1;
+      const bOwn = teamMemberIdSet.has(b.id) ? 0 : 1;
+      if (aOwn !== bOwn) return aOwn - bOwn;
+      const aMgr = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'MANAGER'].includes(a.role?.name || '') ? 0 : 1;
+      const bMgr = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'MANAGER'].includes(b.role?.name || '') ? 0 : 1;
+      if (aMgr !== bMgr) return aMgr - bMgr;
+      return (a.name || '').localeCompare(b.name || '');
+    });
   })();
 
   const [nonCoreTaskRows, setNonCoreTaskRows] = useState<Array<{
@@ -3316,12 +3375,57 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       case 'IN_PROGRESS': return 'In Progress';
       case 'COMPLETED': return 'Completed';
       case 'PAUSED': return 'Paused';
+      case 'OVERDUE': return 'Overdue (Due)';
       case 'VERIFIED': return 'Verified';
       case 'SUBMITTED': return 'Pending';
       case 'CORRECTION_REQUIRED': return 'Correction';
       case 'DRAFT': return 'Draft';
       default: return status;
     }
+  };
+
+  const getTimelineLabel = (tl: string) => {
+    switch (tl) {
+      case 'DAILY': return 'Daily';
+      case 'WEEKLY': return 'Weekly';
+      case 'MONTHLY': return 'Monthly';
+      case 'CUSTOM': return 'Custom';
+      default: return 'All Timelines';
+    }
+  };
+
+  const checkTaskOverdue = (
+    task: { dueDate?: string | Date | null },
+    details: { timelineType?: string; weekDays?: string[]; monthStartDay?: number; monthEndDay?: number },
+    eff: { status?: string; isFutureView?: boolean; isPastView?: boolean }
+  ) => {
+    const displayStatus = eff.status;
+    const isDone = displayStatus === 'COMPLETED' || displayStatus === 'VERIFIED';
+    if (isDone || eff.isFutureView) return false;
+
+    const tl = details.timelineType || 'DAILY';
+    if (tl === 'DAILY' || tl === 'WEEKLY' || tl === 'MONTHLY') {
+      if (eff.isPastView) return true;
+      const now = new Date();
+      if (tl === 'DAILY' && now.getDay() === 0) return false;
+      if (tl === 'WEEKLY') {
+        const todayCode = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][now.getDay()];
+        if (details.weekDays && details.weekDays.length > 0 && !details.weekDays.includes(todayCode)) return false;
+      }
+      if (tl === 'MONTHLY') {
+        const dNum = now.getDate();
+        const sDay = details.monthStartDay || 1;
+        const eDay = details.monthEndDay || sDay;
+        const minD = Math.min(sDay, eDay);
+        const maxD = Math.max(sDay, eDay);
+        if (dNum < minD || dNum > maxD) return false;
+      }
+      const cutoffToday = new Date();
+      cutoffToday.setHours(19, 15, 0, 0);
+      return now > cutoffToday;
+    }
+
+    return Boolean(task.dueDate && new Date(task.dueDate) < new Date());
   };
 
   const getEffectiveTaskForDateFilter = (
@@ -3391,6 +3495,9 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
 
     const now = new Date();
     const timelineType = details.timelineType || t.frequency || 'DAILY';
+    if (timelineFilter !== 'all' && timelineType.toUpperCase() !== timelineFilter) {
+      return false;
+    }
     const weekDays = details.weekDays || [];
 
     // Respect stop/end date on recurring tasks (t.dueDate or STOPPED_FROM:YYYY-MM-DD)
@@ -3527,7 +3634,12 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       if (t.title?.toLowerCase().includes(modNameLower)) return true;
     }
 
-    if (!t.description?.includes('MODULE:')) {
+    const descModuleMatch = t.description?.match(/MODULE:([^\s|]+)/);
+    const matchesKnownModule = Boolean(
+      descModuleMatch?.[1] && (modules || []).some((m: any) => m.id === descModuleMatch[1])
+    );
+
+    if (!t.description?.includes('MODULE:') || !matchesKnownModule) {
       if (
         isStandardTaskDepartment || 
         isEcommerceDepartment || 
@@ -4199,52 +4311,62 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
     <div className="space-y-6">
       {/* Header */}
       <div className={cn(
-        "sticky top-2 z-30 py-3 px-5 rounded-2xl flex flex-wrap items-center justify-between gap-3 transition-all",
+        "sticky top-2 z-30 relative overflow-hidden rounded-2xl px-4 sm:px-5 py-2.5 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2.5 transition-all",
         isSimple
           ? "bg-white border border-[#E8E5DF] shadow-xs"
-          : isLuxury
-            ? "bg-white/30 backdrop-blur-xl border border-white/60 shadow-lg text-gray-900"
-            : "bg-white/90 backdrop-blur-xl border border-white/60 shadow-md"
+          : isSunrise
+            ? "bg-gradient-to-r from-[#FFFDF9]/95 via-[#FFF8EF]/95 to-[#FDEBD2]/95 backdrop-blur-xl border border-amber-200/75 shadow-[0_8px_28px_rgba(180,110,40,0.10)] text-gray-900"
+            : isLuxury
+              ? "bg-gradient-to-r from-white/75 via-white/65 to-amber-50/75 backdrop-blur-xl border border-white/70 shadow-lg text-gray-900"
+              : "bg-gradient-to-r from-white/95 via-white/92 to-amber-50/90 backdrop-blur-xl border border-white/70 shadow-md text-gray-900"
       )}>
-        <div className="shrink-0">
-          <div className="flex items-center text-xs text-[#737373] mb-0.5">
-            <span className={cn("font-medium", isSimple ? "text-[#DE5B49]" : "text-[#D4AF37]")}>Home</span>
-            <span className="mx-1.5">&gt;</span>
-            <span className={cn("font-medium", isSimple ? "text-[#DE5B49]" : "text-[#D4AF37]")}>Team Reports</span>
-            <span className="mx-1.5">&gt;</span>
-            <span className="font-semibold text-gray-700">{departmentName}</span>
+        {!isSimple && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-72 opacity-60 bg-[radial-gradient(ellipse_at_top_right,rgba(251,146,60,0.34),transparent_65%),radial-gradient(ellipse_at_bottom_right,rgba(245,158,11,0.28),transparent_70%)]"
+          />
+        )}
+
+        <div className="relative z-10 shrink-0 pr-3 xl:border-r xl:border-amber-200/70">
+          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-gray-500">
+            <span>Daily Work Portal</span>
+            {departmentName && (
+              <>
+                <span className="text-amber-400">•</span>
+                <span className={cn("font-extrabold", isSimple ? "text-[#DE5B49]" : "text-[#B45309]")}>{departmentName}</span>
+              </>
+            )}
           </div>
-          <h2 className="text-xl font-bold tracking-tight text-[#2A2B2E]">Team Report - {departmentName}</h2>
+          <h2 className="text-lg sm:text-xl font-black tracking-tight text-gray-900 leading-tight">
+            Task Tracker
+          </h2>
+          <span className={cn("block mt-1 h-[3px] w-9 rounded-full", isSimple ? "bg-[#DE5B49]" : "bg-[#F97316]")} />
         </div>
-        <div className="flex items-center gap-2 flex-wrap justify-end ml-auto">
-          {(dateFilter !== 'All Time' || searchMember || selectedMemberId !== 'all' || moduleFilter !== 'all' || statusFilter !== 'all') && (
-            <Button 
-              variant="ghost" 
-              onClick={() => {
-                setDateFilter('All Time');
-                setDateRange({from: null, to: null});
-                setSearchMember('');
-                setSelectedMemberId('all');
-                setModuleFilter('all');
-                setStatusFilter('all');
-              }}
-              className="h-9 text-red-500 hover:text-red-600 hover:bg-red-50 px-2.5 text-xs font-semibold"
-            >
-              Reset Filter
-            </Button>
-          )}
+
+        <div className="relative z-10 flex items-center gap-2 flex-wrap xl:flex-nowrap justify-start xl:justify-center flex-1 min-w-0">
+          {/* 1. Select Date */}
           <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
-            <PopoverTrigger className={cn("inline-flex items-center justify-center whitespace-nowrap rounded-md text-xs sm:text-sm border h-9 px-3 py-1.5 font-normal outline-none focus:ring-2 focus:ring-[#CC9630]", isSimple ? "bg-white border-input text-muted-foreground hover:bg-accent" : isLuxury ? "bg-white/40 border-white/60 text-gray-800 backdrop-blur-xs hover:bg-white/60" : "bg-white border-input text-muted-foreground hover:bg-accent")}>
-              <Calendar className="mr-1.5 h-3.5 w-3.5" />
-              {dateFilter === 'Custom' && dateRange.from
-                ? (dateRange.to && format(dateRange.from, 'yyyy-MM-dd') !== format(dateRange.to, 'yyyy-MM-dd')
-                    ? `${format(dateRange.from, 'dd MMM yyyy')} - ${format(dateRange.to, 'dd MMM yyyy')}`
-                    : format(dateRange.from, 'dd MMM yyyy (EEE)'))
-                : dateFilter === 'All Time' 
-                  ? 'All Time' 
-                  : format(new Date(), 'dd MMM yyyy (EEE)')}
+            <PopoverTrigger className={cn(
+              "inline-flex items-center justify-between gap-1.5 whitespace-nowrap rounded-xl text-xs border h-9 px-3 font-semibold outline-none focus:ring-2 focus:ring-[#F97316]/40 transition-all cursor-pointer shadow-2xs",
+              isSimple
+                ? "bg-white border-[#E5E0D8] text-gray-800 hover:bg-gray-50"
+                : "bg-white/95 border-amber-200/75 text-gray-800 hover:bg-white"
+            )}>
+              <Calendar className="h-3.5 w-3.5 text-gray-600 shrink-0" />
+              <span>
+                {dateFilter === 'Custom' && dateRange.from
+                  ? (dateRange.to && format(dateRange.from, 'yyyy-MM-dd') !== format(dateRange.to, 'yyyy-MM-dd')
+                      ? `${format(dateRange.from, 'dd MMM')} - ${format(dateRange.to, 'dd MMM')}`
+                      : format(dateRange.from, 'dd MMM yyyy'))
+                  : dateFilter === 'Today'
+                    ? `Today (${format(new Date(), 'dd MMM')})`
+                    : dateFilter === 'All Time'
+                      ? 'All Time'
+                      : dateFilter}
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 text-gray-400 shrink-0" />
             </PopoverTrigger>
-            <PopoverContent className="w-auto p-5 bg-white/70 backdrop-blur-2xl border-2 border-white shadow-[0_10px_40px_rgba(0,0,0,0.15),0_0_24px_rgba(255,255,255,0.8)] rounded-3xl text-gray-800" align="start">
+            <PopoverContent className="w-auto p-5 bg-white/95 backdrop-blur-2xl border border-amber-200/70 shadow-2xl rounded-3xl text-gray-800" align="start">
               <CustomDateRangePicker 
                 dateRange={dateRange} 
                 setDateRange={setDateRange} 
@@ -4253,53 +4375,97 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
               />
             </PopoverContent>
           </Popover>
-          <div className={cn("flex rounded-md p-0.5", isSimple ? "bg-gray-100" : isLuxury ? "bg-white/30 border border-white/50 backdrop-blur-xs" : "bg-gray-100")}>
-            <button 
-              onClick={() => setDateFilter('Today')} 
-              className={cn(
-                "px-2.5 py-1 text-xs sm:text-sm rounded font-medium whitespace-nowrap transition-colors",
-                dateFilter === 'Today' 
-                  ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs' : 'bg-[#CC9630] text-white') 
-                  : 'text-gray-600 hover:bg-gray-200'
-              )}
-            >
-              Today
-            </button>
-            <button 
-              onClick={() => setDateFilter('This Week')} 
-              className={cn(
-                "px-2.5 py-1 text-xs sm:text-sm rounded font-medium whitespace-nowrap transition-colors",
-                dateFilter === 'This Week' 
-                  ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs' : 'bg-[#CC9630] text-white') 
-                  : 'text-gray-600 hover:bg-gray-200'
-              )}
-            >
-              This Week
-            </button>
-            <button 
-              onClick={() => setDateFilter('This Month')} 
-              className={cn(
-                "px-2.5 py-1 text-xs sm:text-sm rounded font-medium whitespace-nowrap transition-colors",
-                dateFilter === 'This Month' 
-                  ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs' : 'bg-[#CC9630] text-white') 
-                  : 'text-gray-600 hover:bg-gray-200'
-              )}
-            >
-              This Month
-            </button>
-            {dateFilter === 'Custom' && (
-              <button 
-                className={cn(
-                  "px-2.5 py-1 text-xs sm:text-sm rounded font-medium whitespace-nowrap",
-                  isSimple ? 'bg-[#DE5B49] text-white' : 'bg-[#CC9630] text-white'
-                )}
-              >
-                Custom Range
-              </button>
-            )}
-          </div>
 
-          {/* Team Member Filter (Managers / Admins / TLs only) */}
+          {/* 2. Task Status (Period & Timeline Filter) */}
+          <Popover open={periodPopoverOpen} onOpenChange={setPeriodPopoverOpen}>
+            <PopoverTrigger
+              title={`Period: ${dateFilter} | Timeline: ${getTimelineLabel(timelineFilter)}`}
+              className={cn(
+                "inline-flex items-center justify-between gap-1.5 whitespace-nowrap rounded-xl text-xs border h-9 px-3 font-bold outline-none focus:ring-2 focus:ring-[#F97316]/40 transition-all cursor-pointer shadow-2xs",
+                isSimple
+                  ? "bg-[#FFF1EC] hover:bg-[#FFE3D9] border-[#F6C4B4] text-[#9A3412]"
+                  : "bg-[#FCE6CB] hover:bg-[#FADAB2] border-[#F3C48C] text-gray-900"
+              )}
+            >
+              <ClipboardList className="h-3.5 w-3.5 text-amber-800 shrink-0" />
+              <span>
+                {(() => {
+                  const parts: string[] = [];
+                  if (dateFilter !== 'Today') {
+                    parts.push(dateFilter === 'Custom' ? 'Custom Date' : dateFilter);
+                  }
+                  if (timelineFilter !== 'all') {
+                    parts.push(getTimelineLabel(timelineFilter));
+                  }
+                  return parts.length > 0 ? parts.join(' • ') : 'Task Status';
+                })()}
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 text-amber-800/75 shrink-0" />
+            </PopoverTrigger>
+            <PopoverContent className="w-64 p-3 bg-white/95 backdrop-blur-2xl border border-amber-200/80 shadow-xl rounded-2xl text-gray-800 space-y-3" align="start">
+              <div>
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-gray-400 px-1 mb-1.5">
+                  Time Period
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(['Today', 'This Week', 'This Month', 'All Time'] as const).map((period) => {
+                    const active = dateFilter === period;
+                    return (
+                      <button
+                        key={period}
+                        type="button"
+                        onClick={() => {
+                          setDateFilter(period);
+                          setDateRange({ from: null, to: null });
+                        }}
+                        className={cn(
+                          "px-2.5 py-1.5 rounded-lg text-xs font-bold text-left transition-all flex items-center justify-between cursor-pointer",
+                          active
+                            ? (isSimple ? "bg-[#DE5B49] text-white shadow-xs" : "bg-[#F97316] text-white shadow-xs")
+                            : "bg-amber-50/60 hover:bg-amber-100/80 text-gray-700"
+                        )}
+                      >
+                        <span>{period}</span>
+                        {active && <Check className="h-3 w-3 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="border-t border-amber-100 pt-2.5">
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-gray-400 px-1 mb-1.5">
+                  Task Timeline
+                </p>
+                <div className="space-y-1">
+                  {(['all', 'DAILY', 'WEEKLY', 'MONTHLY', 'CUSTOM'] as const).map((tl) => {
+                    const active = timelineFilter === tl;
+                    return (
+                      <button
+                        key={tl}
+                        type="button"
+                        onClick={() => {
+                          setTimelineFilter(tl);
+                          setPeriodPopoverOpen(false);
+                        }}
+                        className={cn(
+                          "w-full px-2.5 py-1.5 rounded-lg text-xs font-semibold text-left transition-all flex items-center justify-between cursor-pointer",
+                          active
+                            ? "bg-amber-100 text-amber-900 font-bold"
+                            : "hover:bg-gray-100 text-gray-700"
+                        )}
+                      >
+                        <span>{getTimelineLabel(tl)}</span>
+                        {active && <Check className="h-3.5 w-3.5 text-amber-700 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </PopoverContent>
+          </Popover>
+
+          {/* 3. Team Member Filter */}
           {currentUserRole !== 'TEAM_MEMBER' && (
             <Select 
               value={selectedMemberId} 
@@ -4311,13 +4477,18 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                 }
               }}
             >
-              <SelectTrigger className={cn("inline-flex items-center justify-between whitespace-nowrap rounded-md text-xs sm:text-sm border h-9 px-2.5 py-1.5 font-normal text-gray-700 outline-none focus:ring-2 focus:ring-[#CC9630] min-w-[150px] sm:min-w-[170px]", isSimple ? "bg-white border-input hover:bg-accent" : isLuxury ? "bg-white/40 border-white/60 backdrop-blur-xs hover:bg-white/60" : "bg-white border-input hover:bg-accent")}>
+              <SelectTrigger className={cn(
+                "inline-flex items-center justify-between whitespace-nowrap rounded-xl text-xs border h-9 px-3 font-semibold text-gray-800 outline-none focus:ring-2 focus:ring-[#F97316]/40 min-w-[148px] max-w-[190px] shadow-2xs cursor-pointer",
+                isSimple
+                  ? "bg-white border-[#E5E0D8] hover:bg-gray-50"
+                  : "bg-white/95 border-amber-200/75 hover:bg-white"
+              )}>
                 <div className="flex items-center truncate">
-                  <Users className="mr-1.5 h-3.5 w-3.5 text-gray-500 shrink-0" />
+                  <Users className="mr-1.5 h-3.5 w-3.5 text-gray-600 shrink-0" />
                   <SelectValue placeholder="All Team Members">
                     {selectedMemberId === 'all'
                       ? 'All Team Members'
-                      : filterableMembers.find((m: any) => m.id === selectedMemberId)?.name || 'All Team Members'}
+                      : filterableMembers.find((m: { id: string; name?: string | null }) => m.id === selectedMemberId)?.name || 'All Team Members'}
                   </SelectValue>
                 </div>
               </SelectTrigger>
@@ -4325,7 +4496,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                 <SelectItem value="all" className="font-semibold text-gray-800">
                   All Team Members
                 </SelectItem>
-                {filterableMembers.map((m: any) => (
+                {filterableMembers.map((m: { id: string; name?: string | null; email?: string; role?: { name?: string } }) => (
                   <SelectItem key={m.id} value={m.id} className="font-medium text-gray-800">
                     {m.name || m.email} {m.role?.name ? `(${m.role.name})` : ''}
                   </SelectItem>
@@ -4334,14 +4505,19 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
             </Select>
           )}
 
-          {/* Status Filter */}
+          {/* 4. Status Filter */}
           <Select 
             value={statusFilter} 
             onValueChange={(val) => setStatusFilter(val || 'all')}
           >
-            <SelectTrigger className={cn("inline-flex items-center justify-between whitespace-nowrap rounded-md text-xs sm:text-sm border h-9 px-2.5 py-1.5 font-normal text-gray-700 outline-none focus:ring-2 focus:ring-[#CC9630] min-w-[125px] sm:min-w-[140px]", isSimple ? "bg-white border-input hover:bg-accent" : isLuxury ? "bg-white/40 border-white/60 backdrop-blur-xs hover:bg-white/60" : "bg-white border-input hover:bg-accent")}>
+            <SelectTrigger className={cn(
+              "inline-flex items-center justify-between whitespace-nowrap rounded-xl text-xs border h-9 px-3 font-semibold text-gray-800 outline-none focus:ring-2 focus:ring-[#F97316]/40 min-w-[118px] shadow-2xs cursor-pointer",
+              isSimple
+                ? "bg-white border-[#E5E0D8] hover:bg-gray-50"
+                : "bg-white/95 border-amber-200/75 hover:bg-white"
+            )}>
               <div className="flex items-center truncate">
-                <Filter className="mr-1.5 h-3.5 w-3.5 text-gray-500 shrink-0" />
+                <Filter className="mr-1.5 h-3.5 w-3.5 text-gray-600 shrink-0" />
                 <SelectValue placeholder="All Status">
                   {getStatusLabel(statusFilter)}
                 </SelectValue>
@@ -4355,34 +4531,42 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
               <SelectItem value="IN_PROGRESS" className="font-medium text-blue-700">In Progress</SelectItem>
               <SelectItem value="COMPLETED" className="font-medium text-emerald-700">Completed</SelectItem>
               <SelectItem value="PAUSED" className="font-medium text-gray-700">Paused</SelectItem>
+              <SelectItem value="OVERDUE" className="font-medium text-rose-700">Overdue (Due)</SelectItem>
             </SelectContent>
           </Select>
 
-          <Button 
-            onClick={() => setPerfCalendarOpen(true)}
-            className={cn(
-              "h-9 font-semibold shadow-sm px-3 text-xs sm:text-sm flex items-center",
-              isSimple 
-                ? "bg-[#DE5B49] hover:bg-[#C84A35] text-white rounded-lg" 
-                : "bg-[#CC9630] hover:bg-[#B3832A] text-[#2A2B2E]"
-            )}
-          >
-            <Calendar className={cn("mr-1.5 h-3.5 w-3.5", isSimple ? "text-white" : "text-[#2A2B2E]")} /> Show Performance on Calendar
-          </Button>
-          {isDataAnalyst && (
+          {(dateFilter !== 'Today' || timelineFilter !== 'all' || searchMember || selectedMemberId !== 'all' || ((isSocialMediaDepartment || isSalesDepartment) && moduleFilter !== 'all') || statusFilter !== 'all') && (
+            <Button 
+              variant="ghost" 
+              size="icon"
+              title="Reset Filters"
+              onClick={() => {
+                setDateFilter('Today');
+                setDateRange({from: null, to: null});
+                setTimelineFilter('all');
+                setSearchMember('');
+                setSelectedMemberId('all');
+                setModuleFilter((isSocialMediaDepartment || isSalesDepartment) ? 'all' : (modules?.[0]?.id || 'all'));
+                setStatusFilter('all');
+              }}
+              className="h-9 w-9 rounded-xl text-rose-600 hover:text-rose-700 hover:bg-rose-50/90 border border-rose-200/70 bg-white/80 shrink-0 cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </Button>
+          )}
+        </div>
+
+        {isDataAnalyst && (
+          <div className="relative z-10 flex items-center gap-2 shrink-0 xl:border-l xl:border-amber-200/70 xl:pl-2.5 ml-auto">
             <Button
               onClick={() => setDownloadReportOpen(true)}
-              className={cn(
-                "h-9 font-semibold shadow-sm px-3 text-xs sm:text-sm flex items-center",
-                isSimple
-                  ? "bg-slate-800 hover:bg-slate-900 text-white rounded-lg"
-                  : "bg-[#2A2B2E] hover:bg-[#1E1F22] text-[#F5E0A8] border border-[#CC9630]/50"
-              )}
+              className="h-9 rounded-xl font-bold shadow-sm px-3.5 text-xs flex items-center bg-[#1F232B] hover:bg-[#111419] text-white cursor-pointer whitespace-nowrap"
             >
               <Download className="mr-1.5 h-3.5 w-3.5" /> Download Report
             </Button>
-          )}
-          <Dialog open={assignDialogOpen} onOpenChange={(open) => {
+          </div>
+        )}
+        <Dialog open={assignDialogOpen} onOpenChange={(open) => {
             setAssignDialogOpen(open);
             if (open) {
               setGlobalTargetDate(format(new Date(), 'yyyy-MM-dd'));
@@ -5096,8 +5280,8 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                           items={row.keyPoints || []}
                                           onChange={(newKeyPoints) => updateNonCoreRow(row.id, 'keyPoints', newKeyPoints)}
                                           assignees={(row.assignedToIds || (row.assignedToId ? [row.assignedToId] : []))
-                                            .map(uid => allAssignableMembers.find((m: any) => m.id === uid))
-                                            .filter(Boolean)}
+                                            .map(uid => allAssignableMembers.find((m) => m.id === uid))
+                                            .filter((m): m is AssigneeMemberOption => Boolean(m))}
                                         />
                                       </div>
 
@@ -5149,7 +5333,6 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
               </div>
             </DialogContent>
           </Dialog>
-        </div>
 
         {/* Download 2-Page PDF Report Modal (Data Analyst only) */}
         {isDataAnalyst && (
@@ -6483,7 +6666,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       </div>
 
       {/* View Switcher: 1. Dashboard, 2. Team Performance */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className={cn(
           "flex items-center gap-2 p-1.5 rounded-2xl w-fit transition-all",
           isSimple 
@@ -6533,6 +6716,18 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
             <span>Team Performance</span>
           </button>
         </div>
+
+        <Button
+          onClick={() => setPerfCalendarOpen(true)}
+          className={cn(
+            "h-9 font-bold shadow-sm px-3.5 text-xs rounded-xl flex items-center cursor-pointer",
+            isSimple
+              ? "bg-[#DE5B49] hover:bg-[#C84A35] text-white"
+              : "bg-[#CC9630] hover:bg-[#B3832A] text-[#2A2B2E]"
+          )}
+        >
+          <Calendar className={cn("mr-1.5 h-3.5 w-3.5", isSimple ? "text-white" : "text-[#2A2B2E]")} /> Show Performance on Calendar
+        </Button>
       </div>
 
       {/* ===================== VIEW 1: DASHBOARD (2nd Image) ===================== */}
@@ -7106,9 +7301,9 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                             <div className="min-w-0">
                               <div className="text-xs font-bold text-gray-900 truncate flex items-center gap-1.5">
                                 <span>{user?.name || 'Unknown'}</span>
-                                {user?.role?.name === 'DEPARTMENT_MANAGER' && (
+                                {(user?.role?.name === 'DEPARTMENT_MANAGER' || user?.role?.name === 'SUPER_MANAGER') && (
                                   <span className="text-[9px] font-semibold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800">
-                                    Manager
+                                    {user?.role?.name === 'SUPER_MANAGER' ? 'Super Manager' : 'Manager'}
                                   </span>
                                 )}
                               </div>
@@ -7170,63 +7365,65 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       {/* ===================== VIEW 2: TEAM PERFORMANCE (3rd Image) ===================== */}
       {departmentView === 'team_performance' && (
       <div className="space-y-6 animate-in fade-in-50 duration-200">
-        {/* Tabs */}
-        <div className={cn(
-          "flex items-center justify-between overflow-x-auto p-2.5 rounded-2xl transition-all",
-          isSimple 
-            ? "bg-white border border-[#E8E5DF] shadow-xs" 
-            : "bg-white/20 backdrop-blur-md border border-white/30 shadow-sm"
-        )}>
-          <div className="flex items-center gap-2">
-            {(isSocialMediaDepartment || isSalesDepartment) && (
-              <button 
-                onClick={() => setModuleFilter('all')}
-                className={`px-4 py-2 text-sm font-medium rounded-lg transition-all ${
-                  moduleFilter === 'all' 
-                    ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs font-bold' : 'bg-[#A47148] text-white shadow-sm font-bold') 
-                    : (isSimple ? 'bg-[#F0ECE4] text-gray-700 hover:bg-[#E8E5DF]' : 'bg-white/40 text-gray-700 hover:bg-white/80')
-                }`}
-              >
-                All
-              </button>
-            )}
-            {coreModules.map((m: any) => (
-              <button 
-                key={m.id} 
-                onClick={() => setModuleFilter(m.id)}
-                className={`px-4 py-2 text-sm font-medium rounded-lg transition-all ${
-                  moduleFilter === m.id 
-                    ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs font-bold' : 'bg-[#A47148] text-white shadow-sm font-bold') 
-                    : (isSimple ? 'bg-[#F0ECE4] text-gray-700 hover:bg-[#E8E5DF]' : 'bg-white/40 text-gray-700 hover:bg-white/80')
-                }`}
-              >
-                {m.name}
-              </button>
-            ))}
-          </div>
-
-          {otherModules.length > 0 && (
-            <div className={cn(
-              "flex items-center gap-2 border-l pl-4 ml-auto",
-              isSimple ? "border-[#E8E5DF]" : "border-gray-300/50"
-            )}>
-              <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mr-1">Other Modules:</span>
-              {otherModules.map((m: any) => (
+        {/* Module Switcher Tabs (only shown when department has multiple modules) */}
+        {effectiveModules.length > 1 && (
+          <div className={cn(
+            "flex items-center justify-between overflow-x-auto p-2.5 rounded-2xl transition-all",
+            isSimple 
+              ? "bg-white border border-[#E8E5DF] shadow-xs" 
+              : "bg-white/20 backdrop-blur-md border border-white/30 shadow-sm"
+          )}>
+            <div className="flex items-center gap-2">
+              {(isSocialMediaDepartment || isSalesDepartment) && (
+                <button 
+                  onClick={() => setModuleFilter('all')}
+                  className={`px-4 py-2 text-sm font-medium rounded-lg transition-all ${
+                    moduleFilter === 'all' 
+                      ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs font-bold' : 'bg-[#A47148] text-white shadow-sm font-bold') 
+                      : (isSimple ? 'bg-[#F0ECE4] text-gray-700 hover:bg-[#E8E5DF]' : 'bg-white/40 text-gray-700 hover:bg-white/80')
+                  }`}
+                >
+                  All
+                </button>
+              )}
+              {coreModules.map((m: any) => (
                 <button 
                   key={m.id} 
                   onClick={() => setModuleFilter(m.id)}
-                  className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all ${
+                  className={`px-4 py-2 text-sm font-medium rounded-lg transition-all ${
                     moduleFilter === m.id 
-                      ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs' : 'bg-[#A47148] text-white shadow-sm font-bold') 
-                      : (isSimple ? 'bg-[#FFEBE6] text-[#DE5B49] hover:bg-[#FFDDD6]' : 'bg-white/40 text-gray-700 hover:bg-white/80')
+                      ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs font-bold' : 'bg-[#A47148] text-white shadow-sm font-bold') 
+                      : (isSimple ? 'bg-[#F0ECE4] text-gray-700 hover:bg-[#E8E5DF]' : 'bg-white/40 text-gray-700 hover:bg-white/80')
                   }`}
                 >
                   {m.name}
                 </button>
               ))}
             </div>
-          )}
-        </div>
+
+            {otherModules.length > 0 && (
+              <div className={cn(
+                "flex items-center gap-2 border-l pl-4 ml-auto",
+                isSimple ? "border-[#E8E5DF]" : "border-gray-300/50"
+              )}>
+                <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mr-1">Other Modules:</span>
+                {otherModules.map((m: any) => (
+                  <button 
+                    key={m.id} 
+                    onClick={() => setModuleFilter(m.id)}
+                    className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all ${
+                      moduleFilter === m.id 
+                        ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs' : 'bg-[#A47148] text-white shadow-sm font-bold') 
+                        : (isSimple ? 'bg-[#FFEBE6] text-[#DE5B49] hover:bg-[#FFDDD6]' : 'bg-white/40 text-gray-700 hover:bg-white/80')
+                    }`}
+                  >
+                    {m.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Team Performance Table */}
         <div className={cn(
@@ -7272,6 +7469,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                       <SelectItem value="IN_PROGRESS">In Progress</SelectItem>
                       <SelectItem value="COMPLETED">Completed</SelectItem>
                       <SelectItem value="PAUSED">Paused</SelectItem>
+                      <SelectItem value="OVERDUE">Overdue (Due)</SelectItem>
                     </SelectContent>
                   </Select>
                 </>
@@ -7283,20 +7481,20 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                   if (moduleFilter && moduleFilter !== 'all') {
                     setActiveAssignModule(moduleFilter);
                   } else if (modules?.length > 0) {
-                    const socialMod = modules.find((m: any) => m.name.toLowerCase().includes('social'));
+                    const socialMod = modules.find((m: { id: string; name: string }) => m.name.toLowerCase().includes('social'));
                     setActiveAssignModule(socialMod ? socialMod.id : modules[0].id);
                   }
                   setAssignDialogOpen(true);
                 }}
                 className={cn(
-                  "h-8 text-xs font-semibold shadow-xs whitespace-nowrap flex items-center",
+                  "h-9 rounded-xl font-bold shadow-md px-4 text-xs whitespace-nowrap flex items-center text-white cursor-pointer",
                   isSimple 
-                    ? "bg-[#DE5B49] hover:bg-[#C84A35] text-white rounded-xl px-4" 
-                    : "bg-[#CC9630] hover:bg-[#B3832A] text-[#2A2B2E]"
+                    ? "bg-[#DE5B49] hover:bg-[#C84A35]" 
+                    : "bg-gradient-to-r from-[#FF7A18] to-[#EA580C] hover:from-[#F97316] hover:to-[#C2410C]"
                 )}
               >
                 <PlusCircle className="mr-1.5 h-3.5 w-3.5" /> 
-                Assign Task
+                Add New Task
               </Button>
             </div>
           </div>
@@ -7346,8 +7544,12 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                           }
 
                           if (statusFilter !== 'all') {
-                            const effStatus = getEffectiveTaskForDateFilter(t).status;
-                            if (statusFilter === 'COMPLETED') {
+                            const taskDetails = parseTaskTitleDetails(t);
+                            const eff = getEffectiveTaskForDateFilter(t, taskDetails.timelineType);
+                            const effStatus = eff.status;
+                            if (statusFilter === 'OVERDUE') {
+                              if (!checkTaskOverdue(t, taskDetails, eff)) return false;
+                            } else if (statusFilter === 'COMPLETED') {
                               if (effStatus !== 'COMPLETED' && effStatus !== 'VERIFIED') return false;
                             } else if (statusFilter === 'ASSIGNED') {
                               if (effStatus !== 'ASSIGNED' && effStatus !== 'PENDING') return false;
@@ -7481,29 +7683,10 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                     const completionDate = eff.completedAt
                                       ? new Date(eff.completedAt)
                                       : (isDone && task.updatedAt ? new Date(task.updatedAt) : null);
-                                    const isDueOverdue = !isDone && !eff.isFutureView && (
-                                      (timelineType === 'DAILY' || timelineType === 'WEEKLY' || timelineType === 'MONTHLY')
-                                        ? (() => {
-                                            if (eff.isPastView) return true;
-                                            const now = new Date();
-                                            if (timelineType === 'DAILY' && now.getDay() === 0) return false;
-                                            if (timelineType === 'WEEKLY') {
-                                              const todayCode = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][now.getDay()];
-                                              if (weekDays && weekDays.length > 0 && !weekDays.includes(todayCode)) return false;
-                                            }
-                                            if (timelineType === 'MONTHLY') {
-                                              const dNum = now.getDate();
-                                              const sDay = monthStartDay || 1;
-                                              const eDay = monthEndDay || sDay;
-                                              const minD = Math.min(sDay, eDay);
-                                              const maxD = Math.max(sDay, eDay);
-                                              if (dNum < minD || dNum > maxD) return false;
-                                            }
-                                            const cutoffToday = new Date();
-                                            cutoffToday.setHours(19, 15, 0, 0);
-                                            return now > cutoffToday;
-                                          })()
-                                        : Boolean(task.dueDate && new Date(task.dueDate) < new Date())
+                                    const isDueOverdue = checkTaskOverdue(
+                                      task,
+                                      { timelineType, weekDays, monthStartDay, monthEndDay },
+                                      eff
                                     );
                                     const isCompletedLate = isDone && task.dueDate && completionDate && new Date(task.dueDate) < completionDate;
 
@@ -8044,7 +8227,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                               ) : (
                                 availableMembers.map((m: any) => (
                                   <SelectItem key={m.id} value={m.id}>
-                                    {m.name} {m.id === currentUserId ? '(Myself)' : ''}
+                                    {m.name}{m.department?.name ? ` (${m.department.name})` : ''} {m.id === currentUserId ? '(Myself)' : ''}
                                   </SelectItem>
                                 ))
                               )}

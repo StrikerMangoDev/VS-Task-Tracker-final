@@ -80,7 +80,7 @@ export function proxy(request: NextRequest) {
         response.cookies.delete('auth_token');
         return response;
       }
-      if (['CEO', 'ADMIN', 'SUPER_ADMIN', 'DATA_ANALYST'].includes(payload.role)) {
+      if (['CEO', 'ADMIN', 'SUPER_ADMIN', 'DATA_ANALYST', 'SUPER_MANAGER'].includes(payload.role)) {
         return attachRefreshedCookie(
           request,
           NextResponse.redirect(new URL('/admin/departments', request.url)),
@@ -104,7 +104,7 @@ export function proxy(request: NextRequest) {
       );
     }
 
-    if (path.startsWith('/admin') && !['ADMIN', 'SUPER_ADMIN', 'CEO', 'DATA_ANALYST'].includes(payload.role)) {
+    if (path.startsWith('/admin') && !['ADMIN', 'SUPER_ADMIN', 'CEO', 'DATA_ANALYST', 'SUPER_MANAGER'].includes(payload.role)) {
       return attachRefreshedCookie(
         request,
         NextResponse.redirect(new URL('/departments/my', request.url)),
@@ -120,7 +120,7 @@ export function proxy(request: NextRequest) {
       );
     }
 
-    if (path.startsWith('/dashboard') && !['DEPARTMENT_MANAGER', 'TL', 'ADMIN', 'SUPER_ADMIN', 'TEAM_MEMBER', 'CEO'].includes(payload.role)) {
+    if (path.startsWith('/dashboard') && !['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'TL', 'ADMIN', 'SUPER_ADMIN', 'TEAM_MEMBER', 'CEO'].includes(payload.role)) {
       return NextResponse.redirect(new URL('/login', request.url));
     }
 

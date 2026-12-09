@@ -5,6 +5,8 @@ import { revalidatePath } from 'next/cache';
 import { getSession } from '@/lib/auth/jwt';
 import { format } from 'date-fns';
 import { compareAndRecordTaskChanges, recordTaskHistory } from '@/lib/task-history';
+import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
+import { notifyUsersOfTaskAssignment } from '@/lib/task-notifications';
 
 // SECURITY: Shared helper to require admin role in server actions
 async function requireAdmin() {
@@ -18,7 +20,7 @@ async function requireAdmin() {
 // SECURITY: Require manager or admin role
 async function requireManagerOrAdmin() {
   const session = await getSession();
-  if (!session || !['ADMIN', 'CEO', 'DEPARTMENT_MANAGER', 'DATA_ANALYST', 'SUPER_ADMIN'].includes(session.role)) {
+  if (!session || !['ADMIN', 'CEO', 'SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'DATA_ANALYST', 'SUPER_ADMIN'].includes(session.role)) {
     throw new Error('Unauthorized: Manager or Admin access required');
   }
   return session;
@@ -30,6 +32,11 @@ export async function createDepartment(data: { name: string; managerId?: string;
     if (session.role === 'DEPARTMENT_MANAGER') {
       if (!data.parentId || data.parentId !== session.departmentId) {
         throw new Error('Unauthorized: Department Managers can only add sub-departments to their own department.');
+      }
+    } else if (session.role === 'SUPER_MANAGER') {
+      const scope = await resolveExpandedUserDepartmentIds(session.userId);
+      if (!data.parentId || !scope.allDepartmentIds.includes(data.parentId)) {
+        throw new Error('Unauthorized: Super Managers can only add sub-departments to their assigned departments.');
       }
     }
 
@@ -160,6 +167,23 @@ export async function createTeamTask(data: {
       details: isRecurring ? `${data.frequency === 'WEEKLY' ? 'Weekly' : 'Daily'} Recurring task created (auto-repeats 10:00 AM - 07:15 PM)` : `Task created and assigned with due date: ${data.dueDate ? format(new Date(data.dueDate), 'dd MMM yyyy, hh:mm a') : 'No Due Date'}`
     });
 
+    if (task.assignedToId) {
+      await notifyUsersOfTaskAssignment({
+        items: [{
+          taskId: task.id,
+          taskTitle: task.title,
+          assigneeId: task.assignedToId,
+          departmentId: task.departmentId,
+          timelineType: task.frequency,
+          startDate: task.startDate,
+          dueDate: task.dueDate,
+          description: task.description,
+        }],
+        assignerId: session.userId,
+        assignerName: creator?.name || 'Manager',
+      }).catch(() => {});
+    }
+
     revalidatePath('/admin/departments');
     return { success: true, task };
   } catch (error: any) {
@@ -245,13 +269,31 @@ export async function updateTeamTask(taskId: string, data: {
       }
     });
 
+    const u = await prisma.user.findUnique({ where: { id: session.userId }, select: { name: true, role: { select: { name: true } } } });
     if (oldTask) {
-      const u = await prisma.user.findUnique({ where: { id: session.userId }, select: { name: true, role: { select: { name: true } } } });
       await compareAndRecordTaskChanges(oldTask, data, {
         id: session.userId,
         name: u?.name || 'Manager',
         role: u?.role?.name || session.role
       });
+    }
+
+    if (task.assignedToId && task.assignedToId !== oldTask?.assignedToId) {
+      await notifyUsersOfTaskAssignment({
+        items: [{
+          taskId: task.id,
+          taskTitle: task.title,
+          assigneeId: task.assignedToId,
+          departmentId: task.departmentId,
+          timelineType: task.frequency,
+          startDate: task.startDate,
+          dueDate: task.dueDate,
+          description: task.description,
+        }],
+        assignerId: session.userId,
+        assignerName: u?.name || 'Manager',
+        isReassignment: true,
+      }).catch(() => {});
     }
 
     revalidatePath('/admin/departments');

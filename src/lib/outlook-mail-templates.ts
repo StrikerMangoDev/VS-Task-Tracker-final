@@ -4,9 +4,11 @@ export type OutlookMailTemplateKey =
   | 'LEAVE_APPLICATION'
   | 'LEAVE_DECISION'
   | 'CHECKIN_REMINDER'
-  | 'OVERDUE_TASK';
+  | 'OVERDUE_TASK'
+  | 'TASK_ASSIGNED'
+  | 'TASK_BLOCKER';
 
-export type OutlookFromMode = 'FIXED' | 'APPLICANT' | 'APPROVER';
+export type OutlookFromMode = 'FIXED' | 'APPLICANT' | 'APPROVER' | 'ASSIGNER' | 'REPORTER';
 
 export interface OutlookMailTemplateConfig {
   key: OutlookMailTemplateKey;
@@ -180,6 +182,109 @@ export const DEFAULT_OUTLOOK_MAIL_TEMPLATES: Record<OutlookMailTemplateKey, Defa
       'Mango Tree Technology LLP',
     ].join('\n'),
   },
+  TASK_ASSIGNED: {
+    key: 'TASK_ASSIGNED',
+    title: 'New Task Assignment Email',
+    description: 'Sent automatically via Outlook when a task is assigned or reassigned to a team member.',
+    dynamicToLabel: 'Task Assignee Email (Dynamic)',
+    availableFromModes: [
+      { value: 'ASSIGNER', label: "Assigner's Own Outlook Email (Recommended)" },
+      { value: 'FIXED', label: 'Fixed Sender Email (configured below)' },
+    ],
+    placeholders: [
+      '{{User Name}}',
+      '{{Assigned By}}',
+      '{{Assigned By Email}}',
+      '{{Task Name}}',
+      '{{Department}}',
+      '{{Timeline}}',
+      '{{Start Date}}',
+      '{{Due Date}}',
+      '{{Details}}',
+      '{{Portal Link}}',
+    ],
+    isEnabled: true,
+    fromMode: 'ASSIGNER',
+    fromEmail: 'hr@mangotreetechnology.com',
+    includeManager: false,
+    supportsIncludeManager: false,
+    toEmails: [],
+    ccEmails: ['hr@mangotreetechnology.com', 'garvit@mangotreetechnology.com'],
+    subject: 'New Task Assigned: {{Task Name}} (Assigned by {{Assigned By}})',
+    bodyTemplate: [
+      'Dear {{User Name}},',
+      '',
+      'You have been assigned a new task by {{Assigned By}}.',
+      '',
+      'Task Details:',
+      'Task Name: {{Task Name}}',
+      'Assigned By: {{Assigned By}} ({{Assigned By Email}})',
+      'Department: {{Department}}',
+      'Timeline: {{Timeline}}',
+      'Start Date: {{Start Date}}',
+      'Due Date: {{Due Date}}',
+      '{{Details}}',
+      '',
+      'Please review the task and start tracking it on the portal:',
+      'Portal: {{Portal Link}}',
+      '',
+      'Regards,',
+      '{{Assigned By}}',
+      'Mango Tree Technology LLP',
+    ].join('\n'),
+  },
+  TASK_BLOCKER: {
+    key: 'TASK_BLOCKER',
+    title: 'Task Blocker / Dependency Alert',
+    description: 'Sent via Outlook when someone tags a portal user or custom email on a Task Blocker or Dependency.',
+    dynamicToLabel: 'Tagged Person Email (Portal Profile or Custom Email)',
+    availableFromModes: [
+      { value: 'REPORTER', label: "Blocker Reporter's Own Outlook Email (Recommended)" },
+      { value: 'FIXED', label: 'Fixed Sender Email (configured below)' },
+    ],
+    placeholders: [
+      '{{Tagged Name}}',
+      '{{Tagged Email}}',
+      '{{Reported By}}',
+      '{{Reported By Email}}',
+      '{{Classification}}',
+      '{{Task Name}}',
+      '{{Department}}',
+      '{{Assigned To}}',
+      '{{Due Date}}',
+      '{{Reason}}',
+      '{{Portal Link}}',
+    ],
+    isEnabled: true,
+    fromMode: 'REPORTER',
+    fromEmail: 'hr@mangotreetechnology.com',
+    includeManager: false,
+    supportsIncludeManager: false,
+    toEmails: [],
+    ccEmails: ['hr@mangotreetechnology.com', 'garvit@mangotreetechnology.com'],
+    subject: '[{{Classification}}] {{Task Name}} (Tagged: {{Tagged Name}})',
+    bodyTemplate: [
+      'Dear {{Tagged Name}},',
+      '',
+      'A {{Classification}} has been flagged on the portal by {{Reported By}} ({{Reported By Email}}).',
+      '',
+      'Task Details:',
+      'Task Name: {{Task Name}}',
+      'Department: {{Department}}',
+      'Assigned To: {{Assigned To}}',
+      'Due Date: {{Due Date}}',
+      '',
+      'Reason / Notes:',
+      '"{{Reason}}"',
+      '',
+      'Please coordinate with {{Reported By}} and help resolve this at the earliest.',
+      'Portal: {{Portal Link}}',
+      '',
+      'Regards,',
+      '{{Reported By}}',
+      'Mango Tree Technology LLP',
+    ].join('\n'),
+  },
 };
 
 export const ALL_OUTLOOK_MAIL_KEYS: OutlookMailTemplateKey[] = [
@@ -187,6 +292,8 @@ export const ALL_OUTLOOK_MAIL_KEYS: OutlookMailTemplateKey[] = [
   'LEAVE_DECISION',
   'CHECKIN_REMINDER',
   'OVERDUE_TASK',
+  'TASK_ASSIGNED',
+  'TASK_BLOCKER',
 ];
 
 export function renderMailTemplateString(

@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import { verifyToken } from '@/lib/auth/jwt';
 import { prisma } from '@/lib/db/prisma';
+import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 import SettingsPageClient from './SettingsPageClient';
 
 export default async function SettingsPage() {
@@ -10,7 +11,13 @@ export default async function SettingsPage() {
   
   const user = await prisma.user.findUnique({
     where: { id: payload!.userId },
-    include: { department: true, role: true }
+    include: {
+      department: true,
+      role: true,
+      managedDepartments: {
+        include: { department: { select: { id: true, name: true, parentId: true } } }
+      }
+    }
   });
 
   let modules: any[] = [];
@@ -28,16 +35,25 @@ export default async function SettingsPage() {
       users: {
         include: { role: true }
       }
-    }
+    },
+    orderBy: { name: 'asc' }
   });
 
   const hasGlobalAccess = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(user?.role?.name || '');
+  const isSuperManager = user?.role?.name === 'SUPER_MANAGER';
+  const expandedScope = user?.id ? await resolveExpandedUserDepartmentIds(user.id) : null;
+
   if (!hasGlobalAccess) {
-    departments = departments.filter(d => d.id === user?.departmentId || d.subDepartments.some(sub => sub.id === user?.departmentId));
+    if (isSuperManager && expandedScope && expandedScope.rootDepartmentIds.length > 0) {
+      const rootSet = new Set(expandedScope.rootDepartmentIds);
+      departments = departments.filter(d => rootSet.has(d.id) || d.subDepartments.some(sub => rootSet.has(sub.id)));
+    } else {
+      departments = departments.filter(d => d.id === user?.departmentId || d.subDepartments.some(sub => sub.id === user?.departmentId));
+    }
   }
 
   const managerWhereClause: any = {
-    role: { name: { in: ['DEPARTMENT_MANAGER', 'TL', 'ADMIN', 'CEO', 'SUPER_ADMIN'] } },
+    role: { name: { in: ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'TL', 'ADMIN', 'CEO', 'SUPER_ADMIN'] } },
     status: 'ACTIVE'
   };
 
@@ -48,17 +64,31 @@ export default async function SettingsPage() {
       name: true,
       departmentId: true,
       department: { select: { id: true, name: true } },
+      managedDepartments: {
+        select: {
+          departmentId: true,
+          department: { select: { id: true, name: true } }
+        }
+      },
       role: { select: { id: true, name: true } }
     },
     orderBy: { name: 'asc' }
   });
 
   const allUsersWhereClause: any = {};
-  if (!hasGlobalAccess && user?.departmentId) {
-    allUsersWhereClause.OR = [
-      { departmentId: user.departmentId },
-      { department: { parentId: user.departmentId } }
-    ];
+  if (!hasGlobalAccess) {
+    if (isSuperManager && expandedScope && expandedScope.allDepartmentIds.length > 0) {
+      allUsersWhereClause.OR = [
+        { departmentId: { in: expandedScope.allDepartmentIds } },
+        { managedDepartments: { some: { departmentId: { in: expandedScope.allDepartmentIds } } } },
+        { id: user!.id }
+      ];
+    } else if (user?.departmentId) {
+      allUsersWhereClause.OR = [
+        { departmentId: user.departmentId },
+        { department: { parentId: user.departmentId } }
+      ];
+    }
   }
 
   const allUsers = await prisma.user.findMany({
@@ -66,12 +96,23 @@ export default async function SettingsPage() {
     include: { 
       role: true, 
       department: { include: { parent: true } },
+      managedDepartments: {
+        include: { department: { select: { id: true, name: true, parentId: true } } }
+      },
       manager: { select: { id: true, name: true, role: { select: { name: true } } } }
     },
     orderBy: { name: 'asc' }
   });
 
-  const roles = await prisma.role.findMany();
+  await prisma.role.upsert({
+    where: { name: 'SUPER_MANAGER' },
+    update: {},
+    create: { name: 'SUPER_MANAGER' }
+  });
+
+  const roles = await prisma.role.findMany({
+    orderBy: { name: 'asc' }
+  });
 
   return <SettingsPageClient 
     user={user} 

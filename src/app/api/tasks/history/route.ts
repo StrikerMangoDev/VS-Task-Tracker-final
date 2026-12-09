@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
+import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 
 export async function GET(request: Request) {
   try {
@@ -30,6 +31,14 @@ export async function GET(request: Request) {
     if (isGlobalViewer) {
       if (departmentId && departmentId !== 'all') {
         where.departmentId = departmentId;
+      }
+    } else if (roleName === 'SUPER_MANAGER') {
+      const scope = await resolveExpandedUserDepartmentIds(session.userId);
+      const allowedDeptIds = scope.allDepartmentIds;
+      if (departmentId && departmentId !== 'all' && allowedDeptIds.includes(departmentId)) {
+        where.departmentId = departmentId;
+      } else {
+        where.departmentId = { in: allowedDeptIds };
       }
     } else {
       // Managers / TLs: Restricted to their department and sub-departments

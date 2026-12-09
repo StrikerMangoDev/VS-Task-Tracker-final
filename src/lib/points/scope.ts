@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma, withDbRetry } from '@/lib/db/prisma';
+import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 import {
   isGlobalPointViewRole,
   isManagerPointViewRole,
@@ -18,6 +19,7 @@ export function buildScopedMemberWhere(user: {
   id: string;
   roleName: string;
   departmentId: string | null;
+  departmentIds?: string[];
 }): Prisma.UserWhereInput {
   if (isGlobalPointViewRole(user.roleName)) {
     return { status: 'ACTIVE' };
@@ -28,7 +30,11 @@ export function buildScopedMemberWhere(user: {
       { id: user.id },
       { managerId: user.id },
     ];
-    if (user.departmentId) {
+    if (Array.isArray(user.departmentIds) && user.departmentIds.length > 0) {
+      conditions.push({ departmentId: { in: user.departmentIds } });
+      conditions.push({ department: { parentId: { in: user.departmentIds } } });
+      conditions.push({ managedDepartments: { some: { departmentId: { in: user.departmentIds } } } });
+    } else if (user.departmentId) {
       conditions.push({ departmentId: user.departmentId });
       conditions.push({ department: { parentId: user.departmentId } });
     }
@@ -59,12 +65,16 @@ export async function resolveAllowedPointUserIds(session: {
   }
 
   if (isManagerPointViewRole(session.role)) {
-    const dbUser = await withDbRetry(() =>
-      prisma.user.findUnique({
-        where: { id: session.userId },
-        select: { departmentId: true },
-      })
-    );
+    const isSuperMgr = session.role.toUpperCase() === 'SUPER_MANAGER';
+    const expandedScope = isSuperMgr ? await resolveExpandedUserDepartmentIds(session.userId) : null;
+    const dbUser = !isSuperMgr
+      ? await withDbRetry(() =>
+          prisma.user.findUnique({
+            where: { id: session.userId },
+            select: { departmentId: true },
+          })
+        )
+      : null;
     const departmentId = dbUser ? dbUser.departmentId : (session.departmentId ?? null);
 
     const visibleUsers = await withDbRetry(() =>
@@ -73,6 +83,7 @@ export async function resolveAllowedPointUserIds(session: {
           id: session.userId,
           roleName: session.role,
           departmentId,
+          departmentIds: expandedScope?.allDepartmentIds,
         }),
         select: { id: true },
       })

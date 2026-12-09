@@ -1,17 +1,15 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import MangoLogo from '@/components/dashboard/MangoLogo';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import {
   Users,
   Settings,
-  Building2,
   CalendarCheck,
   MessageSquare,
   Mail,
-  ChevronDown,
   ChevronLeft,
   LayoutGrid,
   Award,
@@ -51,60 +49,16 @@ const adminNavigation = [
 
 export default function Sidebar({
   role,
-  departments = []
 }: {
   role: string;
   departments?: SidebarDepartment[];
 }) {
   const pathname = usePathname();
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const currentDeptParam = searchParams.get('dept');
   const { isSimple, isLuxury, isSunrise } = useTheme();
   const { isCollapsed, setIsCollapsed } = useSidebar();
 
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
-  const [deptList, setDeptList] = useState<SidebarDepartment[]>(departments || []);
-  const [deptDropdownOpen, setDeptDropdownOpen] = useState(false);
-  const deptDropdownRef = useRef<HTMLDivElement>(null);
-
-  // Close department dropdown on route change
-  useEffect(() => {
-    setDeptDropdownOpen(false);
-  }, [pathname]);
-
-  // Close department dropdown when clicking outside of it
-  useEffect(() => {
-    if (!deptDropdownOpen) return;
-
-    function handleClickOutside(event: MouseEvent | TouchEvent) {
-      if (deptDropdownRef.current && !deptDropdownRef.current.contains(event.target as Node)) {
-        setDeptDropdownOpen(false);
-      }
-    }
-
-    document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('touchstart', handleClickOutside);
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('touchstart', handleClickOutside);
-    };
-  }, [deptDropdownOpen]);
-
-  // Sync departments prop or fetch if empty
-  useEffect(() => {
-    if (departments && departments.length > 0) {
-      setDeptList(departments);
-    } else {
-      fetch('/api/departments')
-        .then(res => res.json())
-        .then(data => {
-          if (data?.departments) setDeptList(data.departments);
-        })
-        .catch(() => { });
-    }
-  }, [departments, role]);
 
   useEffect(() => {
 
@@ -152,7 +106,7 @@ export default function Sidebar({
   }, [pathname]);
 
   let navigation = managerNavigation;
-  if (role === 'ADMIN' || role === 'CEO' || role === 'SUPER_ADMIN' || role === 'DATA_ANALYST') navigation = adminNavigation;
+  if (role === 'ADMIN' || role === 'CEO' || role === 'SUPER_ADMIN' || role === 'DATA_ANALYST' || role === 'SUPER_MANAGER') navigation = adminNavigation;
 
   return (
     <aside
@@ -226,100 +180,6 @@ export default function Sidebar({
               const isActive = isDeptTasks
                 ? pathname.startsWith('/admin/departments')
                 : (item.name === 'Dashboard' ? pathname === item.href : (pathname === item.href || pathname.startsWith(`${item.href}/`)));
-
-              if (isDeptTasks) {
-                return (
-                  <div ref={deptDropdownRef} key={item.name} className="flex flex-col">
-                    <div
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (deptList.length === 0) {
-                          fetch('/api/departments')
-                            .then(res => res.json())
-                            .then(data => {
-                              if (data?.departments) setDeptList(data.departments);
-                            })
-                            .catch(() => { });
-                        }
-                        setDeptDropdownOpen(prev => !prev);
-                        if (!pathname.startsWith('/admin/departments')) {
-                          router.push('/admin/departments');
-                        }
-                      }}
-                      className={cn(
-                        isSimple
-                          ? isActive
-                            ? 'bg-[#FFF1EE] text-[#DE5B49] border-l-4 border-[#DE5B49] font-bold rounded-r-xl'
-                            : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900 rounded-xl'
-                          : isActive
-                            ? 'sidebar-btn-active'
-                            : 'sidebar-btn',
-                        'group flex items-center justify-between px-4 py-3 mx-1 mb-1 text-sm font-medium transition-all cursor-pointer select-none'
-                      )}
-                    >
-                      <div className="flex items-center min-w-0">
-                        <item.icon
-                          className={cn(
-                            isSimple
-                              ? isActive ? 'text-[#DE5B49]' : 'text-gray-500'
-                              : isSunrise
-                                ? isActive ? 'text-white' : 'text-slate-300'
-                                : isActive ? 'text-[#000]' : 'text-[#4A4A68]',
-                            'mr-3 h-5 w-5 flex-shrink-0'
-                          )}
-                          aria-hidden="true"
-                        />
-                        <span className="truncate">{item.name}</span>
-                      </div>
-                      <ChevronDown
-                        className={cn(
-                          "h-4 w-4 transition-transform duration-200",
-                          isSimple
-                            ? isActive ? 'text-[#DE5B49]' : 'text-gray-400'
-                            : isSunrise
-                              ? isActive ? 'text-white' : 'text-slate-400'
-                              : isActive ? "text-[#000]" : "text-[#4A4A68]",
-                          deptDropdownOpen ? "rotate-180" : ""
-                        )}
-                      />
-                    </div>
-
-                    {/* Dropdown Items (Teams) */}
-                    {deptDropdownOpen && deptList.length > 0 && (
-                      <div className="flex flex-col gap-1.5 pl-3 pr-2 py-1.5 mb-2 transition-all">
-                        {deptList.map((dept) => {
-                          const isTeamActive = pathname.startsWith('/admin/departments') && (
-                            currentDeptParam === dept.id ||
-                            (!currentDeptParam && dept.id === deptList[0]?.id)
-                          );
-
-                          return (
-                            <Link
-                              key={dept.id}
-                              href={`/admin/departments?dept=${dept.id}`}
-                              className={cn(
-                                "text-left px-3.5 py-2 transition-all flex items-center group relative overflow-hidden rounded-xl whitespace-nowrap text-xs",
-                                isSimple
-                                  ? isTeamActive
-                                    ? "bg-[#DE5B49] text-white font-semibold shadow-xs"
-                                    : "bg-white border border-[#E8E5DF] text-gray-700 hover:bg-[#F5F3ED]"
-                                  : isTeamActive
-                                    ? "team-btn-active scale-[1.02]"
-                                    : "pill-btn"
-                              )}
-                            >
-                              <span className="font-semibold flex items-center gap-2 relative z-10">
-                                <Building2 className={cn("h-3.5 w-3.5 transition-colors", isTeamActive ? "text-white" : "text-gray-400")} />
-                                <span className="truncate">{dept.name}</span>
-                              </span>
-                            </Link>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              }
 
               return (
                 <Link

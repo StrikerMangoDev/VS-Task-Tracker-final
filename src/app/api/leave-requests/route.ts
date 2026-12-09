@@ -8,11 +8,12 @@ import { sendLeaveApprovalOutlookEmail } from '@/lib/microsoft-graph';
 import { buildLeaveApplicationText, formatLeaveDisplayDate } from '@/lib/leave-requests';
 import { sendWebPushToUsers } from '@/lib/web-push';
 import { getOutlookMailTemplate, renderMailTemplateString } from '@/lib/outlook-mail-templates';
+import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 
 export const dynamic = 'force-dynamic';
 
 const GLOBAL_ROLES = new Set(['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST']);
-const MANAGER_ROLES = new Set(['DEPARTMENT_MANAGER', 'MANAGER', 'TL']);
+const MANAGER_ROLES = new Set(['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'MANAGER', 'TL']);
 const PRIMARY_HR_RECIPIENT = 'hr@mangotreetechnology.com';
 const DEFAULT_CC_RECIPIENTS = ['gautam@mangotreetechnology.com'];
 const DEFAULT_LEAVE_RECIPIENTS = [PRIMARY_HR_RECIPIENT, ...DEFAULT_CC_RECIPIENTS];
@@ -77,6 +78,19 @@ export async function GET(request: Request) {
 
     if (hasGlobal) {
       if (userIdParam) where.userId = userIdParam;
+    } else if (roleName === 'SUPER_MANAGER') {
+      const scope = await resolveExpandedUserDepartmentIds(currentUser.id);
+      const deptIds = scope.allDepartmentIds;
+      if (userIdParam && userIdParam !== currentUser.id) {
+        where.userId = userIdParam;
+      } else if (!userIdParam) {
+        where.OR = [
+          { userId: currentUser.id },
+          ...(deptIds.length > 0 ? [{ user: { departmentId: { in: deptIds } } }] : []),
+        ];
+      } else {
+        where.userId = currentUser.id;
+      }
     } else if (isManager && currentUser.departmentId) {
       const rootDeptId = currentUser.department?.parentId || currentUser.departmentId;
       const depts = await prisma.department.findMany({

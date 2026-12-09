@@ -56,6 +56,48 @@ export interface OverdueTaskOutlookEmailPayload {
   bodyTextOverride?: string;
 }
 
+export interface TaskAssignedOutlookEmailPayload {
+  senderEmail: string;
+  fallbackSenderEmail?: string;
+  assignerName: string;
+  assignerEmail?: string;
+  recipientEmail: string;
+  recipientName: string;
+  extraToEmails?: string[];
+  ccEmails?: string[];
+  taskName: string;
+  departmentName?: string;
+  timeline: string;
+  startDateFormatted: string;
+  dueDateFormatted: string;
+  details?: string | null;
+  portalUrl: string;
+  isReassignment?: boolean;
+  subjectOverride?: string;
+  bodyTextOverride?: string;
+}
+
+export interface TaskBlockerOutlookEmailPayload {
+  senderEmail: string;
+  fallbackSenderEmail?: string;
+  reporterName: string;
+  reporterEmail?: string;
+  recipientEmail: string;
+  recipientName: string;
+  extraToEmails?: string[];
+  ccEmails?: string[];
+  classification: string;
+  isResolved?: boolean;
+  taskName: string;
+  departmentName?: string;
+  assignedToName?: string;
+  dueDateFormatted: string;
+  reason: string;
+  portalUrl: string;
+  subjectOverride?: string;
+  bodyTextOverride?: string;
+}
+
 const PLACEHOLDER_EMAIL_DOMAINS = new Set([
   'company.com',
   'example.com',
@@ -766,6 +808,310 @@ export async function sendOverdueTaskOutlookEmail(
       sent: false,
       configured: true,
       error: err instanceof Error ? err.message : 'Failed to send overdue task alert email',
+    };
+  }
+}
+
+function buildTaskAssignedEmailHtml(payload: TaskAssignedOutlookEmailPayload): string {
+  const safeName = escapeHtml(payload.recipientName || 'Team Member');
+  const safeAssigner = escapeHtml(payload.assignerName || 'Manager');
+  const safeAssignerEmail = escapeHtml(payload.assignerEmail || payload.senderEmail);
+  const safeTaskName = escapeHtml(payload.taskName || 'Assigned Task');
+  const safeDept = escapeHtml(payload.departmentName || 'General');
+  const safeTimeline = escapeHtml(payload.timeline || 'TASK');
+  const safeStart = escapeHtml(payload.startDateFormatted || 'Immediate');
+  const safeDue = escapeHtml(payload.dueDateFormatted || 'No Fixed Due Date');
+  const safeDetails = payload.details?.trim() ? escapeHtml(payload.details.trim()) : '';
+  const safePortalUrl = escapeHtml(payload.portalUrl);
+
+  const customBodyHtml = payload.bodyTextOverride?.trim()
+    ? `<div style="margin-bottom: 16px;">${renderParagraphsFromText(payload.bodyTextOverride)}</div>`
+    : `
+        <p style="margin: 0 0 14px;">Dear ${safeName},</p>
+        <p style="margin: 0 0 16px;">
+          ${payload.isReassignment ? 'A task has been reassigned to you' : 'You have been assigned a new task'} by <strong>${safeAssigner}</strong>.
+        </p>
+
+        <div style="background: #fff8ee; border: 1px solid #f2d5a7; border-radius: 10px; padding: 14px 18px; margin-bottom: 18px; font-size: 13.5px;">
+          <p style="margin: 0 0 8px; font-weight: 800; color: #9a3412;">Task Details:</p>
+          <p style="margin: 0 0 6px;"><strong>Task Name:</strong> ${safeTaskName}</p>
+          <p style="margin: 0 0 6px;"><strong>Assigned By:</strong> ${safeAssigner} (${safeAssignerEmail})</p>
+          <p style="margin: 0 0 6px;"><strong>Department:</strong> ${safeDept}</p>
+          <p style="margin: 0 0 6px;"><strong>Timeline:</strong> ${safeTimeline}</p>
+          <p style="margin: 0 0 6px;"><strong>Start Date:</strong> ${safeStart}</p>
+          <p style="margin: 0${safeDetails ? ' 0 6px' : ''};"><strong>Due Date:</strong> ${safeDue}</p>
+          ${safeDetails ? `<p style="margin: 0;"><strong>Details:</strong> ${safeDetails}</p>` : ''}
+        </div>
+
+        <p style="margin: 0 0 18px;">
+          Please review the task and start tracking it on the Daily Work Portal.
+        </p>
+        <p style="margin: 0;">
+          Regards,<br />
+          <strong>${safeAssigner}</strong><br />
+          Mango Tree Technology LLP
+        </p>`;
+
+  return `
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #fffdf8; border: 1px solid #e6d5b8; border-radius: 14px; overflow: hidden;">
+      <div style="background: linear-gradient(135deg, #4b260e, #ea7b12); padding: 18px 24px; color: #ffffff;">
+        <p style="margin: 0; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; opacity: 0.9;">Mango Tree Daily Work Portal</p>
+        <h2 style="margin: 6px 0 0; font-size: 19px;">${escapeHtml(payload.subjectOverride?.trim() || `New Task Assigned: ${payload.taskName}`)}</h2>
+      </div>
+      <div style="padding: 24px; color: #1f2421; font-size: 14px; line-height: 1.65;">
+        ${customBodyHtml}
+        <div style="margin: 18px 0 0;">
+          <a href="${safePortalUrl}" style="display: inline-block; padding: 10px 18px; border-radius: 10px; background: #ea7b12; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 13.5px;">
+            Open Task in Portal
+          </a>
+        </div>
+      </div>
+      <div style="background: #f5efe4; padding: 12px 24px; font-size: 11px; color: #7a6852;">
+        Assigned by ${safeAssigner} (${safeAssignerEmail}) via Mango Tree Daily Work Portal
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Sends an Outlook email when a task is assigned/reassigned to an employee,
+ * sent from the assigner's mailbox (with optional fallback), To the assignee,
+ * and CC to HR + Garvit (and any Settings -> Mail CC recipients).
+ */
+export async function sendTaskAssignedOutlookEmail(
+  payload: TaskAssignedOutlookEmailPayload
+): Promise<GraphMailResult> {
+  if (!isMicrosoftGraphConfigured()) {
+    return {
+      sent: false,
+      configured: false,
+      error: 'Microsoft Graph is not configured.',
+    };
+  }
+
+  const primarySender = payload.senderEmail.trim();
+  const fallbackSender = payload.fallbackSenderEmail?.trim();
+  const toSet = new Map<string, string>();
+  for (const addr of [payload.recipientEmail, ...(payload.extraToEmails || [])]) {
+    const cleaned = addr.trim();
+    if (cleaned && !toSet.has(cleaned.toLowerCase())) {
+      toSet.set(cleaned.toLowerCase(), cleaned);
+    }
+  }
+  const toRecipients = Array.from(toSet.values());
+  if (!primarySender || toRecipients.length === 0) {
+    return {
+      sent: false,
+      configured: true,
+      error: 'Missing sender or recipient email address.',
+    };
+  }
+
+  const ccSet = new Map<string, string>();
+  const rawCcList =
+    payload.ccEmails !== undefined
+      ? payload.ccEmails
+      : ['hr@mangotreetechnology.com', 'garvit@mangotreetechnology.com'];
+  for (const cc of rawCcList) {
+    const cleaned = cc.trim();
+    const key = cleaned.toLowerCase();
+    if (cleaned && !toSet.has(key) && !ccSet.has(key)) {
+      ccSet.set(key, cleaned);
+    }
+  }
+  const ccRecipients = Array.from(ccSet.values());
+  const replyToAddr = (payload.assignerEmail || primarySender).trim();
+
+  const messageBody = {
+    message: {
+      subject:
+        payload.subjectOverride?.trim() ||
+        `New Task Assigned: ${payload.taskName} (Assigned by ${payload.assignerName})`,
+      body: {
+        contentType: 'HTML',
+        content: buildTaskAssignedEmailHtml(payload),
+      },
+      toRecipients: toRecipients.map((address) => ({ emailAddress: { address } })),
+      ...(ccRecipients.length > 0
+        ? { ccRecipients: ccRecipients.map((address) => ({ emailAddress: { address } })) }
+        : {}),
+      ...(replyToAddr
+        ? { replyTo: [{ emailAddress: { address: replyToAddr, name: payload.assignerName } }] }
+        : {}),
+    },
+    saveToSentItems: true,
+  };
+
+  try {
+    const accessToken = await getGraphAccessToken();
+    let res = await postGraphSendMail(accessToken, primarySender, messageBody);
+    if (!res.ok && fallbackSender && fallbackSender.toLowerCase() !== primarySender.toLowerCase()) {
+      res = await postGraphSendMail(accessToken, fallbackSender, messageBody);
+    }
+
+    if (!res.ok) {
+      return { sent: false, configured: true, error: res.error };
+    }
+    return { sent: true, configured: true };
+  } catch (err: unknown) {
+    return {
+      sent: false,
+      configured: true,
+      error: err instanceof Error ? err.message : 'Failed to send task assignment email',
+    };
+  }
+}
+
+function buildTaskBlockerEmailHtml(payload: TaskBlockerOutlookEmailPayload): string {
+  const safeTaggedName = escapeHtml(payload.recipientName || payload.recipientEmail);
+  const safeTaggedEmail = escapeHtml(payload.recipientEmail || '');
+  const safeReporter = escapeHtml(payload.reporterName || 'Team Member');
+  const safeReporterEmail = escapeHtml(payload.reporterEmail || payload.senderEmail);
+  const safeClassification = escapeHtml(payload.classification || 'TASK BLOCKER');
+  const safeTaskName = escapeHtml(payload.taskName || 'Task');
+  const safeDept = escapeHtml(payload.departmentName || 'General');
+  const safeAssignee = escapeHtml(payload.assignedToName || 'Unassigned');
+  const safeDue = escapeHtml(payload.dueDateFormatted || 'No Due Date');
+  const safeReason = escapeHtml(payload.reason || '');
+  const safePortalUrl = escapeHtml(payload.portalUrl);
+
+  const headerGradient = payload.isResolved
+    ? 'linear-gradient(135deg, #065f46, #059669)'
+    : 'linear-gradient(135deg, #881337, #e11d48)';
+
+  const customBodyHtml = payload.bodyTextOverride?.trim()
+    ? `<div style="margin-bottom: 16px;">${renderParagraphsFromText(payload.bodyTextOverride)}</div>`
+    : `
+        <p style="margin: 0 0 14px;">Dear ${safeTaggedName},</p>
+        <p style="margin: 0 0 16px;">
+          ${payload.isResolved ? 'A flagged' : 'A new'} <strong>${safeClassification}</strong> has been ${payload.isResolved ? 'marked as resolved' : 'flagged'} by <strong>${safeReporter}</strong> (${safeReporterEmail}).
+        </p>
+
+        <div style="background: #fff7f7; border: 1px solid #fecdd3; border-radius: 10px; padding: 14px 18px; margin-bottom: 18px; font-size: 13.5px;">
+          <p style="margin: 0 0 8px; font-weight: 800; color: #9f1239;">Task &amp; Blocker Details:</p>
+          <p style="margin: 0 0 6px;"><strong>Task Name:</strong> ${safeTaskName}</p>
+          <p style="margin: 0 0 6px;"><strong>Department:</strong> ${safeDept}</p>
+          <p style="margin: 0 0 6px;"><strong>Assigned To:</strong> ${safeAssignee}</p>
+          <p style="margin: 0 0 6px;"><strong>Due Date:</strong> ${safeDue}</p>
+          <p style="margin: 0 0 6px;"><strong>Tagged Member:</strong> ${safeTaggedName}${safeTaggedEmail ? ` (${safeTaggedEmail})` : ''}</p>
+          <p style="margin: 0;"><strong>Reason / Notes:</strong> &ldquo;${safeReason}&rdquo;</p>
+        </div>
+
+        <p style="margin: 0 0 18px;">
+          Please coordinate with <strong>${safeReporter}</strong> to help resolve this at the earliest.
+        </p>
+        <p style="margin: 0;">
+          Regards,<br />
+          <strong>${safeReporter}</strong><br />
+          Mango Tree Technology LLP
+        </p>`;
+
+  return `
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #fffdf8; border: 1px solid #e6d5b8; border-radius: 14px; overflow: hidden;">
+      <div style="background: ${headerGradient}; padding: 18px 24px; color: #ffffff;">
+        <p style="margin: 0; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; opacity: 0.9;">Mango Tree Daily Work Portal</p>
+        <h2 style="margin: 6px 0 0; font-size: 19px;">${escapeHtml(payload.subjectOverride?.trim() || `[${payload.classification}] ${payload.taskName}`)}</h2>
+      </div>
+      <div style="padding: 24px; color: #1f2421; font-size: 14px; line-height: 1.65;">
+        ${customBodyHtml}
+        <div style="margin: 18px 0 0;">
+          <a href="${safePortalUrl}" style="display: inline-block; padding: 10px 18px; border-radius: 10px; background: #e11d48; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 13.5px;">
+            Open Task in Portal
+          </a>
+        </div>
+      </div>
+      <div style="background: #f5efe4; padding: 12px 24px; font-size: 11px; color: #7a6852;">
+        Reported by ${safeReporter} (${safeReporterEmail}) via Mango Tree Daily Work Portal
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Sends an Outlook email when someone flags or resolves a Task Blocker / Dependency,
+ * sent from the reporter's email (with optional fallback), To the tagged user/custom email,
+ * and CC to HR + Garvit (and any Settings -> Mail CC recipients).
+ */
+export async function sendTaskBlockerOutlookEmail(
+  payload: TaskBlockerOutlookEmailPayload
+): Promise<GraphMailResult> {
+  if (!isMicrosoftGraphConfigured()) {
+    return {
+      sent: false,
+      configured: false,
+      error: 'Microsoft Graph is not configured.',
+    };
+  }
+
+  const primarySender = payload.senderEmail.trim();
+  const fallbackSender = payload.fallbackSenderEmail?.trim();
+  const toSet = new Map<string, string>();
+  for (const addr of [payload.recipientEmail, ...(payload.extraToEmails || [])]) {
+    const cleaned = addr.trim();
+    if (cleaned && !toSet.has(cleaned.toLowerCase())) {
+      toSet.set(cleaned.toLowerCase(), cleaned);
+    }
+  }
+  const toRecipients = Array.from(toSet.values());
+  if (!primarySender || toRecipients.length === 0) {
+    return {
+      sent: false,
+      configured: true,
+      error: 'Missing sender or recipient email address.',
+    };
+  }
+
+  const ccSet = new Map<string, string>();
+  const rawCcList =
+    payload.ccEmails !== undefined
+      ? payload.ccEmails
+      : ['hr@mangotreetechnology.com', 'garvit@mangotreetechnology.com'];
+  for (const cc of rawCcList) {
+    const cleaned = cc.trim();
+    const key = cleaned.toLowerCase();
+    if (cleaned && !toSet.has(key) && !ccSet.has(key)) {
+      ccSet.set(key, cleaned);
+    }
+  }
+  const ccRecipients = Array.from(ccSet.values());
+  const replyToAddr = (payload.reporterEmail || primarySender).trim();
+
+  const messageBody = {
+    message: {
+      subject:
+        payload.subjectOverride?.trim() ||
+        `[${payload.classification}] ${payload.taskName} (Tagged: ${payload.recipientName})`,
+      body: {
+        contentType: 'HTML',
+        content: buildTaskBlockerEmailHtml(payload),
+      },
+      toRecipients: toRecipients.map((address) => ({ emailAddress: { address } })),
+      ...(ccRecipients.length > 0
+        ? { ccRecipients: ccRecipients.map((address) => ({ emailAddress: { address } })) }
+        : {}),
+      ...(replyToAddr
+        ? { replyTo: [{ emailAddress: { address: replyToAddr, name: payload.reporterName } }] }
+        : {}),
+    },
+    saveToSentItems: true,
+  };
+
+  try {
+    const accessToken = await getGraphAccessToken();
+    let res = await postGraphSendMail(accessToken, primarySender, messageBody);
+    if (!res.ok && fallbackSender && fallbackSender.toLowerCase() !== primarySender.toLowerCase()) {
+      res = await postGraphSendMail(accessToken, fallbackSender, messageBody);
+    }
+
+    if (!res.ok) {
+      return { sent: false, configured: true, error: res.error };
+    }
+    return { sent: true, configured: true };
+  } catch (err: unknown) {
+    return {
+      sent: false,
+      configured: true,
+      error: err instanceof Error ? err.message : 'Failed to send task blocker email',
     };
   }
 }

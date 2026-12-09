@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { format } from 'date-fns';
+import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 
 export async function GET(request: Request) {
   try {
@@ -10,7 +11,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const allowedRoles = ['DEPARTMENT_MANAGER', 'MANAGER', 'TL', 'ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'DATA_ANALYST'];
+    const allowedRoles = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'MANAGER', 'TL', 'ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'DATA_ANALYST'];
     const isManagerOrAdmin = allowedRoles.includes(session.role);
 
     if (!isManagerOrAdmin) {
@@ -34,6 +35,11 @@ export async function GET(request: Request) {
 
     if (departmentId && departmentId !== 'ALL') {
       whereClause.departmentId = departmentId;
+    } else if (!hasGlobalAccess && session.role === 'SUPER_MANAGER') {
+      const scope = await resolveExpandedUserDepartmentIds(session.userId);
+      if (scope.allDepartmentIds.length > 0) {
+        whereClause.departmentId = { in: scope.allDepartmentIds };
+      }
     } else if (!hasGlobalAccess && session.departmentId) {
       // Find subdepartments if manager
       const subDepts = await prisma.department.findMany({
