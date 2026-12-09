@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db/prisma';
 import { getUploadSession, uploadErrorResponse } from '@/lib/upload-response';
-import { receiveUpload } from '@/lib/uploads';
+import { receiveUpload, deleteStoredUpload } from '@/lib/uploads';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 
 const ADMIN_AVATAR_ROLES = new Set(['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'SUPER_MANAGER', 'DEPARTMENT_MANAGER']);
@@ -69,6 +69,15 @@ export async function POST(request: Request) {
   }
 
   try {
+    const existingUser = await prisma.user.findUnique({
+      where: { id: target.userId },
+      select: { avatarUrl: true, birthdayAvatarUrl: true },
+    });
+    const oldUrl =
+      target.field === 'birthdayAvatarUrl'
+        ? existingUser?.birthdayAvatarUrl
+        : existingUser?.avatarUrl;
+
     const upload = await receiveUpload(request, 'avatars');
     try {
       const updated = await prisma.user.update({
@@ -79,6 +88,12 @@ export async function POST(request: Request) {
             : { avatarUrl: upload.fileUrl },
         select: { avatarUrl: true, birthdayAvatarUrl: true },
       });
+      if (oldUrl?.startsWith('/uploads/avatars/')) {
+        const oldFileName = oldUrl.replace('/uploads/avatars/', '');
+        if (oldFileName && !oldFileName.includes('/')) {
+          await deleteStoredUpload('avatars', oldFileName).catch(() => {});
+        }
+      }
       revalidatePath('/settings');
       return NextResponse.json({
         success: true,
@@ -106,6 +121,15 @@ export async function DELETE(request: Request) {
       return target.response;
     }
 
+    const existingUser = await prisma.user.findUnique({
+      where: { id: target.userId },
+      select: { avatarUrl: true, birthdayAvatarUrl: true },
+    });
+    const oldUrl =
+      target.field === 'birthdayAvatarUrl'
+        ? existingUser?.birthdayAvatarUrl
+        : existingUser?.avatarUrl;
+
     const updated = await prisma.user.update({
       where: { id: target.userId },
       data:
@@ -114,6 +138,13 @@ export async function DELETE(request: Request) {
           : { avatarUrl: null },
       select: { avatarUrl: true, birthdayAvatarUrl: true },
     });
+
+    if (oldUrl?.startsWith('/uploads/avatars/')) {
+      const oldFileName = oldUrl.replace('/uploads/avatars/', '');
+      if (oldFileName && !oldFileName.includes('/')) {
+        await deleteStoredUpload('avatars', oldFileName).catch(() => {});
+      }
+    }
 
     revalidatePath('/settings');
     return NextResponse.json({

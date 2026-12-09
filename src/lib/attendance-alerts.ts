@@ -367,144 +367,25 @@ export async function syncPendingCheckInMailForToday(options?: {
     if (ist.minutesSinceMidnight < deadlineMinutes) {
       return { sent: false, reason: 'before_1030_ist', reportDate: ist.ddMmYyyy };
     }
-    if (lastCheckedIstDate === ist.isoDate && lastOutlookCheckedIstDate === ist.isoDate) {
+    if (lastOutlookCheckedIstDate === ist.isoDate) {
       return { sent: false, reason: 'already_checked_today', reportDate: ist.ddMmYyyy };
     }
   }
 
-  if (!force && inFlightPromise) {
-    return inFlightPromise;
+  try {
+    // Send individual Outlook reminders from hr@mangotreetechnology.com (no internal portal Mail push)
+    const outlookResult = await syncPendingCheckInOutlookRemindersForToday({ force });
+    lastCheckedIstDate = ist.isoDate;
+
+    return {
+      sent: outlookResult.sentCount > 0,
+      reason: outlookResult.reason,
+      reportDate: ist.ddMmYyyy,
+      outlookSentCount: outlookResult.sentCount,
+      outlookReason: outlookResult.reason,
+    };
+  } catch (err) {
+    console.error('Error in syncPendingCheckInMailForToday:', err);
+    return { sent: false, reason: 'error', reportDate: ist.ddMmYyyy };
   }
-
-  const run = async (): Promise<AttendanceAlertResult> => {
-    try {
-      const reportTitle = `Pending Check-In Report (${ist.ddMmYyyy})`;
-
-      let adminResult: AttendanceAlertResult;
-      if (!force && lastCheckedIstDate === ist.isoDate) {
-        adminResult = { sent: false, reason: 'already_checked_today', reportDate: ist.ddMmYyyy };
-      } else {
-        adminResult = await withDbRetry(() =>
-          prisma.$transaction(async (tx) => {
-            // Serialize concurrent triggers across workers/instances for the same IST date
-            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`pending_checkin_${ist.isoDate}`}))`;
-
-            if (!force) {
-              const holiday = await tx.holiday.findFirst({
-                where: { date: ist.isoDate, type: 'HOLIDAY' },
-                select: { id: true },
-              });
-              if (holiday) {
-                lastCheckedIstDate = ist.isoDate;
-                return { sent: false, reason: 'official_holiday', reportDate: ist.ddMmYyyy };
-              }
-
-              const alreadySent = await tx.notification.findFirst({
-                where: { title: reportTitle, senderName: SENDER_NAME },
-                select: { id: true },
-              });
-              if (alreadySent) {
-                lastCheckedIstDate = ist.isoDate;
-                return { sent: false, reason: 'already_sent_today', reportDate: ist.ddMmYyyy };
-              }
-            }
-
-            const [activeUsers, checkedInRecords] = await Promise.all([
-              tx.user.findMany({
-                where: { status: 'ACTIVE' },
-                select: {
-                  id: true,
-                  name: true,
-                  role: { select: { name: true } },
-                  department: { select: { name: true } },
-                },
-                orderBy: [{ department: { name: 'asc' } }, { name: 'asc' }],
-              }),
-              tx.attendance.findMany({
-                where: {
-                  date: ist.isoDate,
-                  checkInTime: { not: null },
-                  status: { not: 'ABSENT' },
-                },
-                select: { userId: true },
-              }),
-            ]);
-
-            const adminUsers = activeUsers.filter((u) =>
-              ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN'].includes(u.role.name)
-            );
-            if (adminUsers.length === 0) {
-              lastCheckedIstDate = ist.isoDate;
-              return { sent: false, reason: 'no_admin_recipients', reportDate: ist.ddMmYyyy };
-            }
-
-            const checkedInUserIds = new Set(checkedInRecords.map((a) => a.userId));
-            const pendingEmployees = activeUsers
-              .filter((u) => !checkedInUserIds.has(u.id))
-              .map((u) => ({
-                name: u.name,
-                departmentName: u.department?.name || 'General',
-              }));
-
-            if (pendingEmployees.length === 0) {
-              lastCheckedIstDate = ist.isoDate;
-              return { sent: false, reason: 'all_checked_in', reportDate: ist.ddMmYyyy, pendingCount: 0 };
-            }
-
-            const messageBody = formatPendingCheckInMessage(pendingEmployees, ist.ddMmYyyy);
-            const batchId = crypto.randomUUID();
-
-            await tx.notification.createMany({
-              data: adminUsers.map((admin) => ({
-                userId: admin.id,
-                senderId: null,
-                senderName: SENDER_NAME,
-                recipientName: 'Admin',
-                toList: adminUsers.map((a) => a.name).join(', '),
-                ccList: null,
-                isCc: false,
-                batchId,
-                threadId: batchId,
-                parentId: null,
-                title: reportTitle,
-                message: messageBody,
-                isRead: false,
-                isStarred: false,
-              })),
-            });
-
-            lastCheckedIstDate = ist.isoDate;
-            return {
-              sent: true,
-              reason: 'sent_to_admins',
-              reportDate: ist.ddMmYyyy,
-              pendingCount: pendingEmployees.length,
-              recipientsCount: adminUsers.length,
-            };
-          })
-        );
-      }
-
-      // Send individual Outlook reminders from hr@mangotreetechnology.com independently
-      const outlookResult = await syncPendingCheckInOutlookRemindersForToday({ force });
-
-      return {
-        ...adminResult,
-        outlookSentCount: outlookResult.sentCount,
-        outlookReason: outlookResult.reason,
-      };
-    } catch (err) {
-      console.error('Error in syncPendingCheckInMailForToday:', err);
-      return { sent: false, reason: 'error', reportDate: ist.ddMmYyyy };
-    } finally {
-      inFlightPromise = null;
-    }
-  };
-
-  if (force) {
-    return run();
-  }
-
-  inFlightPromise = run();
-  return inFlightPromise;
 }

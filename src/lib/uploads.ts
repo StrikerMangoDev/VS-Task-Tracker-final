@@ -5,6 +5,7 @@ import { extname, isAbsolute, join } from 'node:path';
 import { Readable, Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
+import { BlobServiceClient, type ContainerClient } from '@azure/storage-blob';
 import Busboy from 'busboy';
 
 export type UploadFolder = 'avatars' | 'chat' | 'mail' | 'department-hub';
@@ -42,6 +43,99 @@ export function uploadContentType(name: string) {
   return Object.hasOwn(imageTypes, extension) ? imageTypes[extension] : null;
 }
 
+const ensuredContainers = new Map<string, Promise<ContainerClient>>();
+
+export function isAzureBlobConfigured(): boolean {
+  return Boolean(process.env.AZURE_STORAGE_CONNECTION_STRING?.trim());
+}
+
+export function getAzureContainerName(): string {
+  return process.env.AZURE_STORAGE_CONTAINER?.trim() || 'vs-tracker-uploads';
+}
+
+function getAzureContainerClient(): ContainerClient {
+  const connStr = process.env.AZURE_STORAGE_CONNECTION_STRING?.trim() || '';
+  if (!connStr) {
+    throw new UploadError(503, 'Azure Blob Storage connection string is not configured');
+  }
+  const containerName = getAzureContainerName();
+  const serviceClient = BlobServiceClient.fromConnectionString(connStr);
+  return serviceClient.getContainerClient(containerName);
+}
+
+async function ensureAzureContainerClient(): Promise<ContainerClient> {
+  const connStr = process.env.AZURE_STORAGE_CONNECTION_STRING?.trim() || '';
+  const containerName = getAzureContainerName();
+  const cacheKey = `${connStr}::${containerName}`;
+  let pending = ensuredContainers.get(cacheKey);
+  if (!pending) {
+    const client = getAzureContainerClient();
+    pending = client
+      .createIfNotExists()
+      .then(() => client)
+      .catch((err) => {
+        ensuredContainers.delete(cacheKey);
+        throw err;
+      });
+    ensuredContainers.set(cacheKey, pending);
+  }
+  return pending;
+}
+
+function azureBlobKey(folder: UploadFolder, name: string): string {
+  return `${folder}/${name}`;
+}
+
+async function streamToBuffer(readable: NodeJS.ReadableStream): Promise<Buffer> {
+  const parts: Buffer[] = [];
+  for await (const chunk of readable) {
+    parts.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(parts);
+}
+
+export async function readAzureUploadedBlob(
+  folder: UploadFolder,
+  name: string
+): Promise<{ buffer: Buffer; contentType: string | null } | null> {
+  if (!isAzureBlobConfigured()) return null;
+  try {
+    const container = getAzureContainerClient();
+    const blockBlob = container.getBlockBlobClient(azureBlobKey(folder, name));
+    const download = await blockBlob.download(0);
+    if (!download.readableStreamBody) return null;
+    const buffer = await streamToBuffer(download.readableStreamBody);
+    return {
+      buffer,
+      contentType: download.contentType || null,
+    };
+  } catch (err: unknown) {
+    const statusCode = (err as { statusCode?: number; code?: string })?.statusCode;
+    const code = (err as { code?: string })?.code;
+    if (statusCode === 404 || code === 'BlobNotFound' || code === 'ContainerNotFound') {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function deleteStoredUpload(folder: UploadFolder, name: string): Promise<void> {
+  if (!name || name.includes('/') || name.includes('..')) return;
+  if (isAzureBlobConfigured()) {
+    try {
+      const container = getAzureContainerClient();
+      await container.getBlockBlobClient(azureBlobKey(folder, name)).deleteIfExists();
+    } catch (err) {
+      console.error('Azure Blob delete error:', err);
+    }
+  }
+  try {
+    await rm(uploadPath(folder, name), { force: true });
+  } catch {
+    // Ignore when UPLOAD_DIR is not configured on cloud environments
+  }
+}
+
 function limitBody(maxBytes: number) {
   let bytes = 0;
   return new Transform({
@@ -57,7 +151,9 @@ function limitBody(maxBytes: number) {
 }
 
 export async function receiveUpload(request: Request, folder: UploadFolder) {
+  const useAzure = isAzureBlobConfigured();
   const isVercel = Boolean(process.env.VERCEL);
+  const useMemoryBuffer = useAzure || isVercel;
   const limitMiB = isVercel ? 3 : folder === 'avatars' ? 50 : 150;
   const maxFileBytes = limitMiB * MiB;
   const maxBodyBytes = maxFileBytes + MiB;
@@ -78,7 +174,7 @@ export async function receiveUpload(request: Request, folder: UploadFolder) {
     throw invalidForm;
   }
 
-  if (!isVercel) await mkdir(uploadPath(folder, ''), { recursive: true, mode: 0o700 });
+  if (!useMemoryBuffer) await mkdir(uploadPath(folder, ''), { recursive: true, mode: 0o700 });
   const received: { name?: string; key?: string; bytes: number; error?: Error } = { bytes: 0 };
   const chunks: Buffer[] = [];
   let temporaryPath: string | undefined;
@@ -110,7 +206,7 @@ export async function receiveUpload(request: Request, folder: UploadFolder) {
     file.on('limit', () => { received.error = tooLarge; });
 
     let target: Writable;
-    if (isVercel) {
+    if (useMemoryBuffer) {
       target = new Writable({
         write(chunk: Buffer, _encoding, callback) {
           chunks.push(chunk);
@@ -141,23 +237,39 @@ export async function receiveUpload(request: Request, folder: UploadFolder) {
 
     const mimeType = uploadContentType(received.key);
     let savedPath: string | undefined;
+    let uploadedToAzure = false;
     let fileUrl: string;
     if (temporaryPath) {
       savedPath = uploadPath(folder, received.key);
       await rename(temporaryPath, savedPath);
       temporaryPath = undefined;
       fileUrl = `/uploads/${folder}/${received.key}`;
+    } else if (useAzure) {
+      const dataBuffer = Buffer.concat(chunks);
+      const container = await ensureAzureContainerClient();
+      const blockBlob = container.getBlockBlobClient(azureBlobKey(folder, received.key));
+      await blockBlob.uploadData(dataBuffer, {
+        blobHTTPHeaders: {
+          blobContentType: mimeType || 'application/octet-stream',
+        },
+      });
+      uploadedToAzure = true;
+      fileUrl = `/uploads/${folder}/${received.key}`;
     } else {
       const data = Buffer.concat(chunks).toString('base64');
       fileUrl = `data:${mimeType || 'application/octet-stream'};base64,${data}`;
     }
 
+    const uploadedKey = received.key;
     return {
       fileUrl,
       fileName: received.name,
       fileType: mimeType ? 'image' : 'document',
       fileSize: received.bytes,
-      discard: () => savedPath ? rm(savedPath, { force: true }) : Promise.resolve(),
+      discard: () => {
+        if (uploadedToAzure) return deleteStoredUpload(folder, uploadedKey);
+        return savedPath ? rm(savedPath, { force: true }) : Promise.resolve();
+      },
     };
   } finally {
     await writing;

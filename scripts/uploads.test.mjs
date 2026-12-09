@@ -3,10 +3,12 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { receiveUpload } from '../src/lib/uploads.ts';
+import { getAzureContainerName, isAzureBlobConfigured, receiveUpload } from '../src/lib/uploads.ts';
 
 const originalDir = process.env.UPLOAD_DIR;
 const originalVercel = process.env.VERCEL;
+const originalAzureConn = process.env.AZURE_STORAGE_CONNECTION_STRING;
+const originalAzureContainer = process.env.AZURE_STORAGE_CONTAINER;
 const MiB = 1024 * 1024;
 let directory;
 
@@ -14,6 +16,8 @@ before(async () => {
   directory = await mkdtemp(join(tmpdir(), 'tracker-upload-'));
   process.env.UPLOAD_DIR = directory;
   delete process.env.VERCEL;
+  delete process.env.AZURE_STORAGE_CONNECTION_STRING;
+  delete process.env.AZURE_STORAGE_CONTAINER;
 });
 
 after(async () => {
@@ -21,6 +25,10 @@ after(async () => {
   else process.env.UPLOAD_DIR = originalDir;
   if (originalVercel === undefined) delete process.env.VERCEL;
   else process.env.VERCEL = originalVercel;
+  if (originalAzureConn === undefined) delete process.env.AZURE_STORAGE_CONNECTION_STRING;
+  else process.env.AZURE_STORAGE_CONNECTION_STRING = originalAzureConn;
+  if (originalAzureContainer === undefined) delete process.env.AZURE_STORAGE_CONTAINER;
+  else process.env.AZURE_STORAGE_CONTAINER = originalAzureContainer;
   if (directory) await rm(directory, { recursive: true, force: true });
 });
 
@@ -72,5 +80,20 @@ test('keeps Vercel responses below the platform limit', async () => {
     await assert.rejects(receiveUpload(request(fileForm(3 * MiB + 1)), 'chat'), { status: 413 });
   } finally {
     delete process.env.VERCEL;
+  }
+});
+
+test('detects Azure Blob configuration and default container cleanly', () => {
+  assert.equal(isAzureBlobConfigured(), false);
+  assert.equal(getAzureContainerName(), 'vs-tracker-uploads');
+
+  process.env.AZURE_STORAGE_CONNECTION_STRING = 'DefaultEndpointsProtocol=https;AccountName=demo;AccountKey=abc==;EndpointSuffix=core.windows.net';
+  process.env.AZURE_STORAGE_CONTAINER = 'custom-hub';
+  try {
+    assert.equal(isAzureBlobConfigured(), true);
+    assert.equal(getAzureContainerName(), 'custom-hub');
+  } finally {
+    delete process.env.AZURE_STORAGE_CONNECTION_STRING;
+    delete process.env.AZURE_STORAGE_CONTAINER;
   }
 });

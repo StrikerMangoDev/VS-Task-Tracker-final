@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import React from 'react';
 import Link from 'next/link';
 import MangoLogo from '@/components/dashboard/MangoLogo';
 import { usePathname } from 'next/navigation';
@@ -8,8 +8,6 @@ import {
   Users,
   Settings,
   CalendarCheck,
-  MessageSquare,
-  Mail,
   ChevronLeft,
   LayoutGrid,
   Award,
@@ -30,8 +28,6 @@ const managerNavigation = [
   { name: 'Attendance', href: '/attendance', icon: CalendarCheck },
   { name: 'Points', href: '/points', icon: Award },
   { name: 'Knowledge Hub', href: '/department-hub', icon: BookOpen },
-  { name: 'Chat', href: '/chat', icon: MessageSquare },
-  { name: 'Mail', href: '/notifications', icon: Mail },
 ];
 
 const bottomNavigation = [
@@ -43,8 +39,6 @@ const adminNavigation = [
   { name: 'Attendance', href: '/attendance', icon: CalendarCheck },
   { name: 'Points', href: '/points', icon: Award },
   { name: 'Knowledge Hub', href: '/department-hub', icon: BookOpen },
-  { name: 'Chat', href: '/chat', icon: MessageSquare },
-  { name: 'Mail', href: '/notifications', icon: Mail },
 ];
 
 export default function Sidebar({
@@ -56,54 +50,6 @@ export default function Sidebar({
   const pathname = usePathname();
   const { isSimple, isLuxury, isSunrise } = useTheme();
   const { isCollapsed, setIsCollapsed } = useSidebar();
-
-  const [unreadNotifications, setUnreadNotifications] = useState(0);
-  const [unreadChatCount, setUnreadChatCount] = useState(0);
-
-  useEffect(() => {
-
-    const fetchUnread = async () => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      try {
-        const [notifRes, chatRes] = await Promise.all([
-          fetch('/api/notifications/unread-count'),
-          fetch('/api/chat/unread-count')
-        ]);
-        if (notifRes.ok) {
-          const data = await notifRes.json();
-          setUnreadNotifications(data.count || 0);
-        }
-        if (chatRes.ok) {
-          const chatData = await chatRes.json();
-          setUnreadChatCount(chatData.unreadCount || 0);
-        }
-      } catch {
-        // ignore
-      }
-    };
-
-    fetchUnread();
-    const timer = setInterval(fetchUnread, 45000);
-
-    const handleVisibility = () => {
-      if (!document.hidden) {
-        fetchUnread();
-      }
-    };
-    const handleNotificationsUpdated = () => {
-      fetchUnread();
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('notifications-updated', handleNotificationsUpdated);
-    window.addEventListener('chat-updated', handleNotificationsUpdated);
-
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('notifications-updated', handleNotificationsUpdated);
-      window.removeEventListener('chat-updated', handleNotificationsUpdated);
-    };
-  }, [pathname]);
 
   let navigation = managerNavigation;
   if (role === 'ADMIN' || role === 'CEO' || role === 'SUPER_ADMIN' || role === 'DATA_ANALYST' || role === 'SUPER_MANAGER') navigation = adminNavigation;
@@ -210,19 +156,6 @@ export default function Sidebar({
                     />
                     <span className="truncate">{item.name}</span>
                   </div>
-                  {(item.name === 'Mail' || item.name === 'Notifications') && unreadNotifications > 0 && (
-                    <span className="ml-2 text-[10px] font-black px-1.5 py-0.5 rounded-full bg-[#DE5B49] text-white shrink-0 shadow-xs">
-                      {unreadNotifications}
-                    </span>
-                  )}
-                  {item.name === 'Chat' && unreadChatCount > 0 && (
-                    <span className={cn(
-                      "ml-2 text-[10px] font-black px-1.5 py-0.5 rounded-full text-white shrink-0 shadow-xs",
-                      isSunrise ? "bg-red-500" : "bg-[#CC9630] animate-pulse"
-                    )}>
-                      {unreadChatCount}
-                    </span>
-                  )}
                 </Link>
               );
             })}

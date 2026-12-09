@@ -199,12 +199,6 @@ export async function notifyUsersOfTaskAssignment(params: {
     return 0;
   }
 
-  await withDbRetry(() =>
-    prisma.notification.createMany({
-      data: rows.map((r) => r.row),
-    })
-  );
-
   await Promise.allSettled(
     rows.map((r) => sendWebPushToUsers([r.push.userId], r.push.payload))
   );

@@ -149,17 +149,6 @@ export async function applyLeaveDecision(params: {
         });
       }
 
-      await tx.notification.create({
-        data: {
-          userId: existing.userId,
-          senderId: actorUserId || existing.approverId || null,
-          senderName: resolvedActorName,
-          recipientName: existing.user.name,
-          title: notifTitle,
-          message: notifMessage,
-        },
-      });
-
       return { updatedLeave, attendanceRecord };
     })
   );

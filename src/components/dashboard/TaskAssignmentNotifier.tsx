@@ -216,11 +216,7 @@ export default function TaskAssignmentNotifier({ userId, userRole }: TaskAssignm
   }, [storageKey]);
 
   const getAlertRoute = useCallback(
-    (alert: PortalAlertItem) => {
-      if (alert.kind === 'CHAT') return '/chat';
-      if (alert.kind === 'MAIL') return '/notifications';
-      return tasksPath;
-    },
+    (_alert?: PortalAlertItem) => tasksPath,
     [tasksPath]
   );
 
@@ -275,9 +271,6 @@ export default function TaskAssignmentNotifier({ userId, userRole }: TaskAssignm
       const unseen = combined.filter((a) => !seenIdsRef.current.has(a.id));
       if (unseen.length === 0) return;
 
-      const isVisible = typeof document !== 'undefined' && !document.hidden;
-      const currentPath = pathnameRef.current;
-
       const freshUnseen = !hasBootstrappedRef.current
         ? unseen.filter((a) => nowMs - new Date(a.createdAt).getTime() <= INITIAL_WINDOW_MS)
         : unseen;
@@ -288,20 +281,10 @@ export default function TaskAssignmentNotifier({ userId, userRole }: TaskAssignm
       hasBootstrappedRef.current = true;
       persistSeenIds();
 
-      // Suppress redundant chat popup while actively focused on /chat (ChatClient already chimes),
-      // and skip Mail popup while actively reading /notifications.
       const toNotify = freshUnseen.filter((a) => {
-        if (isVisible && a.kind === 'CHAT' && currentPath === '/chat') return false;
-        if (isVisible && a.kind === 'MAIL' && currentPath === '/notifications') return false;
+        if (a.kind === 'MAIL' || a.kind === 'CHAT') return false;
         return true;
       });
-
-      if (freshUnseen.some((a) => a.kind === 'TASK' || a.kind === 'MAIL')) {
-        window.dispatchEvent(new Event('notifications-updated'));
-      }
-      if (freshUnseen.some((a) => a.kind === 'CHAT')) {
-        window.dispatchEvent(new Event('chat-updated'));
-      }
 
       if (toNotify.length === 0) return;
 
@@ -481,23 +464,11 @@ export default function TaskAssignmentNotifier({ userId, userRole }: TaskAssignm
                   >
                     {isChat ? (
                       <MessageSquare className="h-3.5 w-3.5" />
-                    ) : isMail ? (
-                      <Mail className="h-3.5 w-3.5" />
                     ) : (
                       <Briefcase className="h-3.5 w-3.5" />
                     )}
-                    <span>{primaryLabel}</span>
+                    <span>{isChat ? 'Open Chat' : 'View Task'}</span>
                   </button>
-                  {!isMail && !isChat && (
-                    <button
-                      type="button"
-                      onClick={() => openRoute(toast.id, '/notifications')}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-bold cursor-pointer transition-colors"
-                    >
-                      <Mail className="h-3.5 w-3.5" />
-                      <span>Mail</span>
-                    </button>
-                  )}
                 </div>
               </div>
             );
@@ -516,7 +487,7 @@ export default function TaskAssignmentNotifier({ userId, userRole }: TaskAssignm
               Enable Desktop Alerts
             </p>
             <p className="text-[11px] font-medium text-gray-600 leading-snug mt-0.5">
-              Get pop-ups for new Tasks, Chat &amp; Mail even when Tracker is minimized or closed.
+              Get pop-ups for new Task assignments even when Tracker is minimized or closed.
             </p>
           </div>
           <button

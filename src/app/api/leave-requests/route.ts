@@ -384,27 +384,9 @@ export async function POST(request: Request) {
       })
     );
 
-    // Notify approvers inside portal Mail/Notifications + Desktop Web Push
-    const formalMailBody = buildLeaveApplicationText({
-      applicantName: applicant.name,
-      leaveDate: parsed.data.date,
-      leaveType: parsed.data.leaveType,
-      reason: parsed.data.reason || null,
-    });
+    // Notify approvers via Desktop Web Push (Outlook mail is sent above; no internal portal Mail push)
     const approverList = Array.from(approverUserIds);
     if (approverList.length > 0) {
-      await prisma.notification
-        .createMany({
-          data: approverList.map((approverUid) => ({
-            userId: approverUid,
-            senderId: applicant.id,
-            senderName: applicant.name,
-            title: `Leave Application: ${applicant.name} — ${readableDate} (${typeLabel})`,
-            message: formalMailBody,
-          })),
-        })
-        .catch(() => {});
-
       sendWebPushToUsers(approverList, {
         title: `Leave Request: ${applicant.name}`,
         body: `${typeLabel} on ${parsed.data.date}${parsed.data.reason ? ` — ${parsed.data.reason}` : ''}`,

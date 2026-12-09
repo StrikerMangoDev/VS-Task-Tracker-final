@@ -39,113 +39,54 @@ export async function GET() {
     }
 
     const recentChatCutoff = new Date(Date.now() - 10 * 60_000);
-    const canSeeMgmtChat = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'DATA_ANALYST', 'ADMIN', 'CEO'].includes(session.role);
-    const isGlobalTeamObserver = ['ADMIN', 'CEO'].includes(session.role);
 
-    const relatedDeptIds = session.role === 'SUPER_MANAGER'
-      ? (await resolveExpandedUserDepartmentIds(session.userId)).allDepartmentIds
-      : await (async () => {
-          const dbUser = await withDbRetry(() =>
-            prisma.user.findUnique({
-              where: { id: session.userId },
-              select: { departmentId: true },
-            })
-          );
-          return resolveTeamDepartmentIds(dbUser?.departmentId ?? session.departmentId ?? null);
-        })();
+    const recentAssignedTasks = await withDbRetry(() =>
+      prisma.task.findMany({
+        where: {
+          assignedToId: session.userId,
+          createdById: { not: session.userId },
+          createdAt: { gte: recentChatCutoff },
+          status: { notIn: ['COMPLETED', 'VERIFIED', 'CANCELLED', 'STOPPED'] },
+        },
+        select: {
+          id: true,
+          title: true,
+          frequency: true,
+          dueDate: true,
+          createdAt: true,
+          createdBy: { select: { name: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 15,
+      })
+    );
 
-    const [unreadNotifs, rawChatMsgs] = await Promise.all([
-      withDbRetry(() =>
-        prisma.notification.findMany({
-          where: {
-            userId: session.userId,
-            isRead: false,
-          },
-          select: {
-            id: true,
-            title: true,
-            message: true,
-            senderName: true,
-            batchId: true,
-            createdAt: true,
-          },
-          orderBy: { createdAt: 'desc' },
-          take: 15,
-        })
-      ),
-      withDbRetry(() =>
-        prisma.chatMessage.findMany({
-          where: {
-            senderId: { not: session.userId },
-            OR: [
-              {
-                group: {
-                  startsWith: 'dm_',
-                  contains: session.userId,
-                },
-                isRead: false,
-              },
-              ...(canSeeMgmtChat
-                ? [{ group: 'management', createdAt: { gte: recentChatCutoff } }]
-                : []),
-              {
-                group: 'team',
-                createdAt: { gte: recentChatCutoff },
-                ...(isGlobalTeamObserver
-                  ? {}
-                  : relatedDeptIds.length > 0
-                    ? { OR: [{ departmentId: { in: relatedDeptIds } }, { departmentId: null }] }
-                    : { departmentId: null }),
-              },
-            ],
-          },
-          select: {
-            id: true,
-            group: true,
-            text: true,
-            fileName: true,
-            createdAt: true,
-            sender: { select: { name: true } },
-          },
-          orderBy: { createdAt: 'desc' },
-          take: 15,
-        })
-      ),
-    ]);
-
-    const alerts = unreadNotifs.map((n) => ({
-      id: n.id,
-      kind: n.title.startsWith(TASK_ASSIGNED_TITLE_PREFIX) ? ('TASK' as const) : ('MAIL' as const),
-      title: n.title,
-      message: n.message,
-      senderName: n.senderName,
-      tag: n.title.startsWith(TASK_ASSIGNED_TITLE_PREFIX)
-        ? `mtt-mail-${n.id}`
-        : `mtt-mail-${n.batchId || n.id}`,
-      createdAt: n.createdAt,
-    }));
-
-    const chatAlerts = rawChatMsgs.map((m) => {
-      const channelLabel = m.group.startsWith('dm_')
-        ? 'Direct Message'
-        : m.group === 'management'
-          ? 'Management Chat'
-          : 'Team Chat';
-      const senderName = m.sender?.name || 'Colleague';
-      const bodyText = m.text?.trim() || (m.fileName ? `Sent attachment: ${m.fileName}` : 'Sent a message');
+    const alerts = recentAssignedTasks.map((t) => {
+      const senderName = t.createdBy?.name || 'Manager';
+      const timeline = (t.frequency || 'TASK').toUpperCase();
+      const dueStr = t.dueDate
+        ? new Intl.DateTimeFormat('en-IN', {
+            timeZone: 'Asia/Kolkata',
+            day: '2-digit',
+            month: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: true,
+          }).format(t.dueDate)
+        : 'No Fixed Due Date';
       return {
-        id: `chat-${m.id}`,
-        kind: 'CHAT' as const,
-        title: `${channelLabel}: ${senderName}`,
-        message: bodyText,
+        id: `task-${t.id}`,
+        kind: 'TASK' as const,
+        title: `${TASK_ASSIGNED_TITLE_PREFIX} ${t.title}`,
+        message: `Assigned by ${senderName} • ${timeline} • Due: ${dueStr}`,
         senderName,
-        tag: `mtt-chat-${m.id}`,
-        createdAt: m.createdAt,
+        tag: `mtt-task-${t.id}`,
+        createdAt: t.createdAt,
       };
     });
 
     return NextResponse.json(
-      { alerts, chatAlerts },
+      { alerts, chatAlerts: [] },
       { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate' } }
     );
   } catch (error) {

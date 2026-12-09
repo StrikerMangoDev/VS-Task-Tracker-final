@@ -244,38 +244,6 @@ export async function POST(req: NextRequest) {
       }
     });
 
-    // Notify Super Admin / System Admin when deduction is pending verification
-    if (initialStatus === 'PENDING') {
-      try {
-        const adminUsers = await prisma.user.findMany({
-          where: {
-            status: 'ACTIVE',
-            OR: [
-              { role: { name: { in: ['SUPER_ADMIN', 'ADMIN', 'CEO'] } } },
-              { name: { contains: 'Admin', mode: 'insensitive' } }
-            ]
-          },
-          select: { id: true, name: true }
-        });
-
-        if (adminUsers.length > 0) {
-          await prisma.notification.createMany({
-            data: adminUsers.map(admin => ({
-              userId: admin.id,
-              senderId: session.userId,
-              senderName: managerName,
-              recipientName: admin.name,
-              title: `Point Deduction Approval Required: ${targetUser.name}`,
-              message: `${managerName} has submitted a point deduction of -${numPoints} pts for ${targetUser.name} (Reason: ${cleanReason}). Super Admin verification required.`,
-              isRead: false
-            }))
-          });
-        }
-      } catch (notifErr) {
-        console.error('Error creating deduction notification for admins:', notifErr);
-      }
-    }
-
     return NextResponse.json({ 
       success: true, 
       deduction,
@@ -336,27 +304,6 @@ export async function PATCH(req: NextRequest) {
         rejectionReason: action === 'REJECT' ? (rejectionReason || 'Denied by Super Admin') : null
       }
     });
-
-    // Send notification back to recording manager
-    try {
-      if (existing.recordedById && existing.recordedById !== session.userId) {
-        const isApprove = action === 'APPROVE';
-        await prisma.notification.create({
-          data: {
-            userId: existing.recordedById,
-            senderId: session.userId,
-            senderName: adminName,
-            title: isApprove ? `Deduction Approved: ${existing.parameterName}` : `Deduction Denied: ${existing.parameterName}`,
-            message: isApprove
-              ? `Super Admin ${adminName} has approved your point deduction of -${existing.pointsDeducted} pts for employee.`
-              : `Super Admin ${adminName} has denied your point deduction of -${existing.pointsDeducted} pts. No points were cut.`,
-            isRead: false
-          }
-        });
-      }
-    } catch (notifErr) {
-      console.error('Error notifying manager about verification:', notifErr);
-    }
 
     return NextResponse.json({ 
       success: true, 

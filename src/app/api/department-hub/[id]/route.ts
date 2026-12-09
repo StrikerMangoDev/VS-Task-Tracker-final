@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
-import { rm } from 'node:fs/promises';
 import { z } from 'zod';
 import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
-import { uploadPath } from '@/lib/uploads';
+import { deleteStoredUpload } from '@/lib/uploads';
 import { HUB_CATEGORIES, isHubAdminRole } from '@/lib/department-hub';
 
 const categoryValues = HUB_CATEGORIES.map((c) => c.value) as [string, ...string[]];
@@ -119,7 +118,7 @@ export async function DELETE(
     if (existing.fileUrl?.startsWith('/uploads/department-hub/')) {
       const fileName = existing.fileUrl.replace('/uploads/department-hub/', '');
       if (fileName && !fileName.includes('/')) {
-        await rm(uploadPath('department-hub', fileName), { force: true }).catch(() => {});
+        await deleteStoredUpload('department-hub', fileName).catch(() => {});
       }
     }
 
