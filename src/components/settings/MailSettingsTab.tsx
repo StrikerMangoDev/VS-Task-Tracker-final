@@ -63,6 +63,10 @@ const SAMPLE_VARIABLES: Record<string, string> = {
   '{{Classification}}': 'TASK BLOCKER',
   '{{Assigned To}}': 'Sujit Kumar',
   '{{Task Reason}}': 'Waiting for design assets approval.',
+  '{{Points Deducted}}': '2',
+  '{{Deduction Date}}': '10 Dec 2026',
+  '{{Approved By}}': 'System Admin',
+  '{{Recorded By}}': 'Sales Manager',
 };
 
 export default function MailSettingsTab({ teamUsers = [] }: { teamUsers?: TeamEmailOption[] }) {

@@ -14,10 +14,12 @@ interface KpiCardProps {
     value: number;
     isPositive: boolean;
   };
+  onActionClick?: () => void;
+  actionLabel?: string;
   className?: string;
 }
 
-export function KpiCard({ title, value, subtitle, icon, trend, className }: KpiCardProps) {
+export function KpiCard({ title, value, subtitle, icon, trend, onActionClick, actionLabel = 'View Tasks', className }: KpiCardProps) {
   const { isSimple, isLuxury, isSunrise } = useTheme();
 
   if (isSimple) {
@@ -37,20 +39,32 @@ export function KpiCard({ title, value, subtitle, icon, trend, className }: KpiC
     }
 
     return (
-      <Card className="bg-white border border-[#E8E5DF] rounded-2xl shadow-xs hover:shadow-md transition-shadow group cursor-default">
-        <CardContent className="p-5 flex items-center justify-between">
-          <div className="flex items-center gap-4">
+      <Card className="bg-white border border-[#E8E5DF] rounded-2xl shadow-xs hover:shadow-md transition-shadow group">
+        <CardContent className="p-5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-4 min-w-0">
             <div className={cn("h-12 w-12 rounded-full flex items-center justify-center shrink-0", iconBg)}>
               {iconElement}
             </div>
-            <div>
+            <div className="min-w-0">
               <p className="text-xs font-semibold text-gray-600 mb-1">{title}</p>
               <h3 className="text-2xl font-bold text-gray-900">{value}</h3>
             </div>
           </div>
-          <div className="h-7 w-7 rounded-full border border-[#E8E5DF] flex items-center justify-center text-gray-400 group-hover:text-gray-700 transition-colors">
-            <ChevronRight className="h-4 w-4" />
-          </div>
+          {onActionClick ? (
+            <button
+              type="button"
+              onClick={onActionClick}
+              title={actionLabel}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E8E5DF] bg-[#FAF9F6] hover:bg-[#F3EFE6] text-[11px] font-bold text-gray-700 hover:text-gray-950 transition-colors cursor-pointer shrink-0"
+            >
+              <span>{actionLabel}</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <div className="h-7 w-7 rounded-full border border-[#E8E5DF] flex items-center justify-center text-gray-400 group-hover:text-gray-700 transition-colors shrink-0">
+              <ChevronRight className="h-4 w-4" />
+            </div>
+          )}
         </CardContent>
       </Card>
     );
@@ -66,9 +80,9 @@ export function KpiCard({ title, value, subtitle, icon, trend, className }: KpiC
           : "glass-card rounded-2xl bg-transparent",
       className
     )}>
-      <CardContent className="p-6">
-        <div className="flex items-center justify-between">
-          <div>
+      <CardContent className="p-5 sm:p-6">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
             <p className={cn(
               "text-sm font-semibold mb-1",
               isSunrise ? "text-gray-600" : isLuxury ? "text-gray-700" : "text-muted-foreground"
@@ -77,7 +91,7 @@ export function KpiCard({ title, value, subtitle, icon, trend, className }: KpiC
           </div>
           {icon && (
             <div className={cn(
-              "h-12 w-12 rounded-full flex items-center justify-center shadow-xs",
+              "h-12 w-12 rounded-full flex items-center justify-center shadow-xs shrink-0",
               isSunrise
                 ? "bg-amber-50 border border-amber-200/80 text-[#EA7B12]"
                 : isLuxury
@@ -88,14 +102,31 @@ export function KpiCard({ title, value, subtitle, icon, trend, className }: KpiC
             </div>
           )}
         </div>
-        {(subtitle || trend) && (
-          <div className="mt-4 flex items-center text-sm">
-            {trend && (
-              <span className={cn("font-medium mr-2", trend.isPositive ? "text-green-600" : "text-red-600")}>
-                {trend.isPositive ? "+" : "-"}{Math.abs(trend.value)}%
-              </span>
+        {(subtitle || trend || onActionClick) && (
+          <div className="mt-3.5 flex items-center justify-between gap-2 text-sm">
+            <div className="flex items-center min-w-0">
+              {trend && (
+                <span className={cn("font-medium mr-2", trend.isPositive ? "text-green-600" : "text-red-600")}>
+                  {trend.isPositive ? "+" : "-"}{Math.abs(trend.value)}%
+                </span>
+              )}
+              {subtitle && <span className={cn((isLuxury || isSunrise) ? "text-gray-600 font-medium" : "text-muted-foreground")}>{subtitle}</span>}
+            </div>
+            {onActionClick && (
+              <button
+                type="button"
+                onClick={onActionClick}
+                className={cn(
+                  "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer shrink-0",
+                  isSunrise
+                    ? "bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200/80"
+                    : "bg-white/70 hover:bg-white text-gray-800 border border-gray-200/80 shadow-2xs"
+                )}
+              >
+                <span>{actionLabel}</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
             )}
-            {subtitle && <span className={cn((isLuxury || isSunrise) ? "text-gray-600 font-medium" : "text-muted-foreground")}>{subtitle}</span>}
           </div>
         )}
       </CardContent>

@@ -6752,22 +6752,59 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
           return true;
         });
 
-        const toDoCount = kpiTasks.filter((t: any) => t.status === 'ASSIGNED' || t.status === 'PENDING').length;
-        const inProgressCount = kpiTasks.filter((t: any) => t.status === 'IN_PROGRESS' || t.status === 'IN_REVIEW' || t.status === 'PAUSED').length;
-        const completeCount = kpiTasks.filter((t: any) => t.status === 'COMPLETED' || t.status === 'VERIFIED').length;
-        const dueCount = kpiTasks.filter((t: any) => 
-          (t.status !== 'COMPLETED' && t.status !== 'VERIFIED') && 
-          (t.dueDate ? new Date(t.dueDate) < new Date() : false)
-        ).length;
+        const evaluatedKpiTasks = kpiTasks.map((t: any) => {
+          const taskDetails = parseTaskTitleDetails(t);
+          const eff = getEffectiveTaskForDateFilter(t, taskDetails.timelineType);
+          return { t, taskDetails, eff };
+        });
+
+        const toDoCount = evaluatedKpiTasks.filter((item: any) => item.eff.status === 'ASSIGNED' || item.eff.status === 'PENDING').length;
+        const inProgressCount = evaluatedKpiTasks.filter((item: any) => item.eff.status === 'IN_PROGRESS' || item.eff.status === 'IN_REVIEW' || item.eff.status === 'PAUSED').length;
+        const completeCount = evaluatedKpiTasks.filter((item: any) => item.eff.status === 'COMPLETED' || item.eff.status === 'VERIFIED').length;
+        const dueCount = evaluatedKpiTasks.filter((item: any) => checkTaskOverdue(item.t, item.taskDetails, item.eff)).length;
 
         const dueDisplayValue: string | number = dueCount;
 
+        const openStatusInTeamPerformance = (nextStatus: string) => {
+          setStatusFilter(nextStatus);
+          setPerformanceNow(Date.now());
+          setDepartmentView('team_performance');
+        };
+
         return (
           <div className="grid gap-4 md:grid-cols-4">
-            <KpiCard title="To Do Task" value={toDoCount} icon={<FileText className="h-5 w-5 text-gray-500" />} className="col-span-1 border-t-4 border-t-gray-400" />
-            <KpiCard title="In Progress" value={inProgressCount} icon={<Target className="h-5 w-5 text-blue-500" />} className="col-span-1 border-t-4 border-t-blue-500" />
-            <KpiCard title="Complete" value={completeCount} icon={<CheckCircle2 className="h-5 w-5 text-green-500" />} className="col-span-1 border-t-4 border-t-green-500" />
-            <KpiCard title="Due Task" value={dueDisplayValue} icon={<AlertCircle className="h-5 w-5 text-red-500" />} className="col-span-1 border-t-4 border-t-red-500" />
+            <KpiCard
+              title="To Do Task"
+              value={toDoCount}
+              icon={<FileText className="h-5 w-5 text-gray-500" />}
+              className="col-span-1 border-t-4 border-t-gray-400"
+              actionLabel="View To Do"
+              onActionClick={() => openStatusInTeamPerformance('ASSIGNED')}
+            />
+            <KpiCard
+              title="In Progress"
+              value={inProgressCount}
+              icon={<Target className="h-5 w-5 text-blue-500" />}
+              className="col-span-1 border-t-4 border-t-blue-500"
+              actionLabel="View In Progress"
+              onActionClick={() => openStatusInTeamPerformance('IN_PROGRESS')}
+            />
+            <KpiCard
+              title="Complete"
+              value={completeCount}
+              icon={<CheckCircle2 className="h-5 w-5 text-green-500" />}
+              className="col-span-1 border-t-4 border-t-green-500"
+              actionLabel="View Complete"
+              onActionClick={() => openStatusInTeamPerformance('COMPLETED')}
+            />
+            <KpiCard
+              title="Due Task"
+              value={dueDisplayValue}
+              icon={<AlertCircle className="h-5 w-5 text-red-500" />}
+              className="col-span-1 border-t-4 border-t-red-500"
+              actionLabel="View Due"
+              onActionClick={() => openStatusInTeamPerformance('OVERDUE')}
+            />
           </div>
         );
       })()}
@@ -7554,7 +7591,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                             } else if (statusFilter === 'ASSIGNED') {
                               if (effStatus !== 'ASSIGNED' && effStatus !== 'PENDING') return false;
                             } else if (statusFilter === 'IN_PROGRESS') {
-                              if (effStatus !== 'IN_PROGRESS' && effStatus !== 'IN_REVIEW') return false;
+                              if (effStatus !== 'IN_PROGRESS' && effStatus !== 'IN_REVIEW' && effStatus !== 'PAUSED') return false;
                             } else if (statusFilter === 'PAUSED') {
                               if (effStatus !== 'PAUSED') return false;
                             } else if (statusFilter === 'SUBMITTED') {

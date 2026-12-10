@@ -64,9 +64,9 @@ interface AttendanceTrackerWidgetProps {
 const getStorageKey = (uid?: string) => uid ? `vastu_attendance_live_session_${uid}` : 'vastu_attendance_live_session';
 
 const BREAK_OPTIONS = [
-  { id: 'lunch', label: 'Lunch Break', icon: Utensils, hint: '45-60 min' },
-  { id: 'tea', label: 'Tea Break', icon: Coffee, hint: '15 min' },
-  { id: 'short', label: 'Short Break', icon: Clock, hint: '5-10 min' },
+  { id: 'lunch', label: 'Lunch Break', icon: Utensils, hint: '30 min' },
+  { id: 'tea', label: 'Tea Break', icon: Coffee, hint: '10 min' },
+  { id: 'short', label: 'Short Break', icon: Clock, hint: '10 min' },
 ];
 
 export function AttendanceTrackerWidget({

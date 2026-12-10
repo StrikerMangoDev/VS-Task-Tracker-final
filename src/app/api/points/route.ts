@@ -5,8 +5,99 @@ import { format, getDaysInMonth } from 'date-fns';
 import { PointDeduction } from '@prisma/client';
 import { resolveAllowedPointUserIds } from '@/lib/points/scope';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
+import {
+  isDeliverableWorkEmail,
+  isMicrosoftGraphConfigured,
+  sendPointDeductionOutlookEmail,
+} from '@/lib/microsoft-graph';
+import { getOutlookMailTemplate, renderMailTemplateString } from '@/lib/outlook-mail-templates';
 
 export const dynamic = 'force-dynamic';
+
+function resolvePointsPortalUrl(): string {
+  const configured = process.env.APP_BASE_URL?.trim();
+  const base = configured || 'https://ehroyg4sornspjktkmrelsol5a.apigateway.ap-mumbai-1.oci.customer-oci.com';
+  return `${base.replace(/\/+$/, '')}/points`;
+}
+
+async function dispatchApprovedPointDeductionEmail(params: {
+  userId: string;
+  pointsDeducted: number;
+  reason: string;
+  date: string;
+  recordedByName: string;
+  approvedByName: string;
+}): Promise<{ sent: boolean; reason?: string; error?: string }> {
+  if (!isMicrosoftGraphConfigured()) {
+    return { sent: false, reason: 'graph_not_configured' };
+  }
+  try {
+    const tmpl = await getOutlookMailTemplate('POINT_DEDUCTION');
+    if (!tmpl.isEnabled) {
+      return { sent: false, reason: 'disabled_in_settings' };
+    }
+
+    const employee = await withDbRetry(() =>
+      prisma.user.findUnique({
+        where: { id: params.userId },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          manager: { select: { email: true } },
+        },
+      })
+    );
+    if (!employee) {
+      return { sent: false, reason: 'employee_not_found' };
+    }
+
+    const primaryRecipient = isDeliverableWorkEmail(employee.email) ? employee.email.trim() : '';
+    const recipientToUse = primaryRecipient || tmpl.toEmails[0] || '';
+    if (!recipientToUse) {
+      return { sent: false, reason: 'non_deliverable_email' };
+    }
+
+    const ccList = [...tmpl.ccEmails];
+    if (tmpl.includeManager && isDeliverableWorkEmail(employee.manager?.email)) {
+      ccList.push(employee.manager!.email.trim());
+    }
+
+    const portalUrl = resolvePointsPortalUrl();
+    const vars = {
+      '{{User Name}}': employee.name,
+      '{{Points Deducted}}': String(params.pointsDeducted),
+      '{{Reason}}': params.reason,
+      '{{Deduction Date}}': params.date,
+      '{{Approved By}}': params.approvedByName,
+      '{{Recorded By}}': params.recordedByName,
+      '{{Portal Link}}': portalUrl,
+    };
+
+    const result = await sendPointDeductionOutlookEmail({
+      senderEmail: tmpl.fromEmail || 'hr@mangotreetechnology.com',
+      recipientEmail: recipientToUse,
+      recipientName: employee.name,
+      extraToEmails: primaryRecipient ? tmpl.toEmails : tmpl.toEmails.slice(1),
+      ccEmails: ccList,
+      pointsDeducted: params.pointsDeducted,
+      reason: params.reason,
+      deductionDate: params.date,
+      recordedByName: params.recordedByName,
+      approvedByName: params.approvedByName,
+      portalUrl,
+      subjectOverride: renderMailTemplateString(tmpl.subject, vars),
+      bodyTextOverride: renderMailTemplateString(tmpl.bodyTemplate, vars),
+    });
+    if (!result.sent) {
+      console.warn('Point deduction Outlook email skipped/failed:', result.error);
+    }
+    return { sent: result.sent, error: result.error };
+  } catch (err) {
+    console.error('Point deduction Outlook email error:', err);
+    return { sent: false, error: err instanceof Error ? err.message : 'Unknown error' };
+  }
+}
 
 // GET /api/points?userId=...&all=true&month=YYYY-MM
 export async function GET(req: NextRequest) {
@@ -244,11 +335,26 @@ export async function POST(req: NextRequest) {
       }
     });
 
+    let emailResult: { sent: boolean; reason?: string; error?: string } = { sent: false };
+    if (initialStatus === 'APPROVED') {
+      emailResult = await dispatchApprovedPointDeductionEmail({
+        userId: targetUser.id,
+        pointsDeducted: numPoints,
+        reason: cleanReason,
+        date: dateStr,
+        recordedByName: managerName,
+        approvedByName: managerName,
+      });
+    }
+
     return NextResponse.json({ 
       success: true, 
       deduction,
       status: initialStatus,
       isPending: initialStatus === 'PENDING',
+      emailSent: emailResult.sent,
+      emailReason: emailResult.reason || null,
+      emailError: emailResult.error || null,
       message: initialStatus === 'PENDING' 
         ? 'Deduction record submitted successfully. It will be deducted after verification by Super Admin.' 
         : 'Deduction recorded and approved.'
@@ -305,9 +411,24 @@ export async function PATCH(req: NextRequest) {
       }
     });
 
+    let emailResult: { sent: boolean; reason?: string; error?: string } = { sent: false };
+    if (newStatus === 'APPROVED' && existing.status !== 'APPROVED') {
+      emailResult = await dispatchApprovedPointDeductionEmail({
+        userId: existing.userId,
+        pointsDeducted: existing.pointsDeducted,
+        reason: existing.reason,
+        date: existing.date,
+        recordedByName: existing.recordedByName,
+        approvedByName: adminName,
+      });
+    }
+
     return NextResponse.json({ 
       success: true, 
       deduction: updated,
+      emailSent: emailResult.sent,
+      emailReason: emailResult.reason || null,
+      emailError: emailResult.error || null,
       message: action === 'APPROVE' 
         ? 'Point deduction verified and approved. Points are now deducted.' 
         : 'Point deduction denied. Points will not be deducted.'

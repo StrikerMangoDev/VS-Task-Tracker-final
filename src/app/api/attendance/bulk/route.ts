@@ -37,8 +37,8 @@ export async function POST(request: Request) {
       {
         type: 'Lunch Break',
         startTime: new Date(`${date}T08:00:00.000Z`).getTime(),
-        endTime: new Date(`${date}T08:45:00.000Z`).getTime(),
-        durationSeconds: 2700
+        endTime: new Date(`${date}T08:30:00.000Z`).getTime(),
+        durationSeconds: 1800
       }
     ];
 

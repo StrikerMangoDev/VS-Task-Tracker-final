@@ -98,6 +98,22 @@ export interface TaskBlockerOutlookEmailPayload {
   bodyTextOverride?: string;
 }
 
+export interface PointDeductionOutlookEmailPayload {
+  senderEmail?: string;
+  recipientEmail: string;
+  recipientName: string;
+  extraToEmails?: string[];
+  ccEmails?: string[];
+  pointsDeducted: number;
+  reason: string;
+  deductionDate: string;
+  recordedByName: string;
+  approvedByName: string;
+  portalUrl: string;
+  subjectOverride?: string;
+  bodyTextOverride?: string;
+}
+
 const PLACEHOLDER_EMAIL_DOMAINS = new Set([
   'company.com',
   'example.com',
@@ -1112,6 +1128,136 @@ export async function sendTaskBlockerOutlookEmail(
       sent: false,
       configured: true,
       error: err instanceof Error ? err.message : 'Failed to send task blocker email',
+    };
+  }
+}
+
+function buildPointDeductionEmailHtml(payload: PointDeductionOutlookEmailPayload): string {
+  const safeName = escapeHtml(payload.recipientName || 'Team Member');
+  const safePoints = escapeHtml(String(payload.pointsDeducted));
+  const safeReason = escapeHtml(payload.reason || '');
+  const safeDate = escapeHtml(payload.deductionDate || '');
+  const safeRecordedBy = escapeHtml(payload.recordedByName || 'Manager');
+  const safeApprovedBy = escapeHtml(payload.approvedByName || 'Admin');
+  const safePortalUrl = escapeHtml(payload.portalUrl);
+
+  const customBodyHtml = payload.bodyTextOverride?.trim()
+    ? `<div style="margin-bottom: 16px;">${renderParagraphsFromText(payload.bodyTextOverride)}</div>`
+    : `
+        <p style="margin: 0 0 14px;">Dear ${safeName},</p>
+        <p style="margin: 0 0 16px;">
+          This is to inform you that your point deduction has been approved by <strong>${safeApprovedBy}</strong>.
+        </p>
+
+        <div style="background: #fff5f5; border: 1px solid #fecaca; border-radius: 10px; padding: 14px 18px; margin-bottom: 18px; font-size: 13.5px;">
+          <p style="margin: 0 0 8px; font-weight: 800; color: #991b1b;">Point Deduction Details:</p>
+          <p style="margin: 0 0 6px;"><strong>Points Cut:</strong> <span style="color: #b91c1c; font-weight: 800;">-${safePoints} Points</span></p>
+          <p style="margin: 0 0 6px;"><strong>Reason:</strong> ${safeReason}</p>
+          <p style="margin: 0 0 6px;"><strong>Date:</strong> ${safeDate}</p>
+          <p style="margin: 0 0 6px;"><strong>Submitted By:</strong> ${safeRecordedBy}</p>
+          <p style="margin: 0;"><strong>Approved By:</strong> ${safeApprovedBy}</p>
+        </div>
+
+        <p style="margin: 0 0 18px;">
+          You can review your updated points and deduction history on the Daily Work Portal.
+        </p>
+        <p style="margin: 0;">
+          Regards,<br />
+          <strong>HR / Admin Team</strong><br />
+          Mango Tree Technology LLP
+        </p>`;
+
+  return `
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #fffdf8; border: 1px solid #e6d5b8; border-radius: 14px; overflow: hidden;">
+      <div style="background: linear-gradient(135deg, #7f1d1d, #dc2626); padding: 18px 24px; color: #ffffff;">
+        <p style="margin: 0; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; opacity: 0.9;">Mango Tree Daily Work Portal</p>
+        <h2 style="margin: 6px 0 0; font-size: 19px;">${escapeHtml(payload.subjectOverride?.trim() || `Point Deduction Notice: -${payload.pointsDeducted} Points Approved`)}</h2>
+      </div>
+      <div style="padding: 24px; color: #1f2421; font-size: 14px; line-height: 1.65;">
+        ${customBodyHtml}
+        <div style="margin: 18px 0 0;">
+          <a href="${safePortalUrl}" style="display: inline-block; padding: 10px 18px; border-radius: 10px; background: #dc2626; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 13.5px;">
+            View Points History
+          </a>
+        </div>
+      </div>
+      <div style="background: #f5efe4; padding: 12px 24px; font-size: 11px; color: #7a6852;">
+        Sent via Microsoft 365 Outlook from ${escapeHtml(payload.senderEmail || 'hr@mangotreetechnology.com')}
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Sends an Outlook email from hr@mangotreetechnology.com to the employee whose points
+ * were deducted (with their Reporting Manager in CC) once approved by Admin / Super Admin / CEO.
+ */
+export async function sendPointDeductionOutlookEmail(
+  payload: PointDeductionOutlookEmailPayload
+): Promise<GraphMailResult> {
+  if (!isMicrosoftGraphConfigured()) {
+    return {
+      sent: false,
+      configured: false,
+      error: 'Microsoft Graph is not configured.',
+    };
+  }
+
+  const sender = (payload.senderEmail || 'hr@mangotreetechnology.com').trim();
+  const toSet = new Map<string, string>();
+  for (const addr of [payload.recipientEmail, ...(payload.extraToEmails || [])]) {
+    const cleaned = addr.trim();
+    if (cleaned && !toSet.has(cleaned.toLowerCase())) {
+      toSet.set(cleaned.toLowerCase(), cleaned);
+    }
+  }
+  const toRecipients = Array.from(toSet.values());
+  if (!sender || toRecipients.length === 0) {
+    return {
+      sent: false,
+      configured: true,
+      error: 'Missing sender or recipient email address.',
+    };
+  }
+
+  const ccSet = new Map<string, string>();
+  for (const cc of payload.ccEmails || []) {
+    const cleaned = cc.trim();
+    const key = cleaned.toLowerCase();
+    if (cleaned && !toSet.has(key) && !ccSet.has(key)) {
+      ccSet.set(key, cleaned);
+    }
+  }
+  const ccRecipients = Array.from(ccSet.values());
+
+  try {
+    const accessToken = await getGraphAccessToken();
+    const res = await postGraphSendMail(accessToken, sender, {
+      message: {
+        subject:
+          payload.subjectOverride?.trim() ||
+          `Point Deduction Notice: -${payload.pointsDeducted} Points Approved`,
+        body: {
+          contentType: 'HTML',
+          content: buildPointDeductionEmailHtml(payload),
+        },
+        toRecipients: toRecipients.map((address) => ({ emailAddress: { address } })),
+        ...(ccRecipients.length > 0
+          ? { ccRecipients: ccRecipients.map((address) => ({ emailAddress: { address } })) }
+          : {}),
+      },
+      saveToSentItems: true,
+    });
+
+    if (!res.ok) {
+      return { sent: false, configured: true, error: res.error };
+    }
+    return { sent: true, configured: true };
+  } catch (err: unknown) {
+    return {
+      sent: false,
+      configured: true,
+      error: err instanceof Error ? err.message : 'Failed to send point deduction email',
     };
   }
 }

@@ -6,7 +6,8 @@ export type OutlookMailTemplateKey =
   | 'CHECKIN_REMINDER'
   | 'OVERDUE_TASK'
   | 'TASK_ASSIGNED'
-  | 'TASK_BLOCKER';
+  | 'TASK_BLOCKER'
+  | 'POINT_DEDUCTION';
 
 export type OutlookFromMode = 'FIXED' | 'APPLICANT' | 'APPROVER' | 'ASSIGNER' | 'REPORTER';
 
@@ -285,6 +286,51 @@ export const DEFAULT_OUTLOOK_MAIL_TEMPLATES: Record<OutlookMailTemplateKey, Defa
       'Mango Tree Technology LLP',
     ].join('\n'),
   },
+  POINT_DEDUCTION: {
+    key: 'POINT_DEDUCTION',
+    title: 'Point Deduction Approved Alert',
+    description: 'Sent via Outlook from HR when an Admin / Super Admin / CEO approves a point deduction (Reporting Manager in CC).',
+    dynamicToLabel: 'Employee Email (Whose Points Were Deducted)',
+    availableFromModes: [
+      { value: 'FIXED', label: 'Fixed Sender Email (configured below)' },
+    ],
+    placeholders: [
+      '{{User Name}}',
+      '{{Points Deducted}}',
+      '{{Reason}}',
+      '{{Deduction Date}}',
+      '{{Approved By}}',
+      '{{Recorded By}}',
+      '{{Portal Link}}',
+    ],
+    isEnabled: true,
+    fromMode: 'FIXED',
+    fromEmail: 'hr@mangotreetechnology.com',
+    includeManager: true,
+    supportsIncludeManager: true,
+    toEmails: [],
+    ccEmails: [],
+    subject: 'Point Deduction Notice: -{{Points Deducted}} Points Approved',
+    bodyTemplate: [
+      'Dear {{User Name}},',
+      '',
+      'This is to inform you that your point deduction has been approved by {{Approved By}}.',
+      '',
+      'Deduction Details:',
+      'Points Cut: -{{Points Deducted}} Points',
+      'Reason: {{Reason}}',
+      'Date: {{Deduction Date}}',
+      'Submitted By: {{Recorded By}}',
+      'Approved By: {{Approved By}}',
+      '',
+      'You can review your updated points and deduction history on the Daily Work Portal:',
+      'Portal: {{Portal Link}}',
+      '',
+      'Regards,',
+      'HR / Admin Team',
+      'Mango Tree Technology LLP',
+    ].join('\n'),
+  },
 };
 
 export const ALL_OUTLOOK_MAIL_KEYS: OutlookMailTemplateKey[] = [
@@ -294,6 +340,7 @@ export const ALL_OUTLOOK_MAIL_KEYS: OutlookMailTemplateKey[] = [
   'OVERDUE_TASK',
   'TASK_ASSIGNED',
   'TASK_BLOCKER',
+  'POINT_DEDUCTION',
 ];
 
 export function renderMailTemplateString(

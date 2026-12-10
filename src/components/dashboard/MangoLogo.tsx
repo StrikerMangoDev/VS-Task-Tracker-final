@@ -372,14 +372,14 @@ export default function MangoLogo({ className = '', priority = false, userName, 
       {/* Base Logo */}
       {darkMode ? (
         <>
-          {/* White circular disc behind ONLY the top emblem seal (no rectangular white box) */}
+          {/* Exact circular white seal backing matching /mango-tree-base.png (425px diameter at 50%, 34.82%) */}
           <div
             aria-hidden="true"
-            className="absolute rounded-full bg-white shadow-[0_6px_20px_rgba(0,0,0,0.45)] ring-2 ring-white/25 pointer-events-none"
+            className="absolute rounded-full bg-white shadow-[0_6px_18px_rgba(0,0,0,0.4)] pointer-events-none"
             style={{
-              left: '14%',
-              top: '0.5%',
-              width: '72%',
+              left: '14.6%',
+              top: '0.35%',
+              width: '70.8%',
               aspectRatio: '1 / 1',
             }}
           />
@@ -389,23 +389,56 @@ export default function MangoLogo({ className = '', priority = false, userName, 
             fill
             sizes="222px"
             className="w-full h-full object-contain pointer-events-none"
-            style={{ clipPath: 'circle(35% at 50% 35%)' }}
+            style={{ clipPath: 'circle(34.7% at 50% 34.82%)' }}
             priority={priority}
           />
-          {/* Light-on-dark wordmark matching Sunrise charcoal sidebar */}
-          <div className="absolute inset-x-0 -bottom-2 top-[70%] flex flex-col items-center justify-center text-center pointer-events-none select-none">
-            <div className="flex items-center justify-center font-black tracking-tight text-[24px] leading-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
-              <span className="text-white">MANG</span>
-              <span className="inline-block w-[32px]" />
-              <span className="bg-gradient-to-b from-[#86EFAC] via-[#4ADE80] to-[#22C55E] bg-clip-text text-transparent">
-                TREE
-              </span>
-            </div>
-            <div className="text-[11.5px] font-bold tracking-[0.28em] text-white mt-1.5 leading-none">
+          {/* Light-on-dark wordmark aligned cleanly around the hanging 3D mango at left=52.83% */}
+          <div className="absolute inset-0 pointer-events-none select-none">
+            <span
+              className="absolute font-black tracking-tight text-white leading-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]"
+              style={{
+                right: '53.6%',
+                top: '75.5%',
+                fontSize: '10.6cqw',
+              }}
+            >
+              MANG
+            </span>
+            <span
+              className="absolute font-black tracking-tight bg-gradient-to-b from-[#86EFAC] via-[#4ADE80] to-[#22C55E] bg-clip-text text-transparent leading-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
+              style={{
+                left: '59.8%',
+                top: '75.5%',
+                fontSize: '10.6cqw',
+              }}
+            >
+              TREE
+            </span>
+
+            <div
+              className="absolute inset-x-0 text-center font-bold text-white leading-none"
+              style={{
+                top: '88.2%',
+                fontSize: '5cqw',
+                letterSpacing: '0.28em',
+              }}
+            >
               TECHNOLOGY
             </div>
-            <div className="w-[92%] h-[2px] my-1.5 bg-gradient-to-r from-[#4ADE80] via-amber-400 to-[#EA7B12] rounded-full opacity-95" />
-            <div className="text-[9.5px] font-bold tracking-[0.15em] text-white leading-none">
+
+            <div
+              className="absolute left-[4%] right-[4%] h-[2px] bg-gradient-to-r from-[#4ADE80] via-amber-400 to-[#EA7B12] rounded-full opacity-95"
+              style={{ top: '94.2%' }}
+            />
+
+            <div
+              className="absolute inset-x-0 text-center font-bold text-white leading-none"
+              style={{
+                top: '96.8%',
+                fontSize: '4.1cqw',
+                letterSpacing: '0.15em',
+              }}
+            >
               PLAN <span className="text-[#F59E0B]">|</span> TRACK <span className="text-[#F59E0B]">|</span> ACHIEVE
             </div>
           </div>
