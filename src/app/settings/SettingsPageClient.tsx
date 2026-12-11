@@ -27,9 +27,10 @@ import DailyQuotesSettings from '@/components/settings/DailyQuotesSettings';
 import NoticeBoardSettings from '@/components/settings/NoticeBoardSettings';
 import RecurringTasksTab from '@/components/settings/RecurringTasksTab';
 import MailSettingsTab from '@/components/settings/MailSettingsTab';
+import TaskTypesSettingsTab from '@/components/settings/TaskTypesSettingsTab';
 import { useTheme } from '@/lib/theme';
 
-export default function SettingsPageClient({ user, modules, initialDepartments, availableManagers, initialUsers, roles, hasGlobalAccess }: any) {
+export default function SettingsPageClient({ user, modules, initialDepartments, availableManagers, initialUsers, roles, hasGlobalAccess, initialTaskTypeConfigs = [] }: any) {
   const router = useRouter();
   const { theme } = useTheme();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -217,10 +218,14 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
   const canAccessSocialMediaTabs = isSuperAdminOrGlobal || isSocialMediaManager;
 
   const isManagerOrAdmin = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'MANAGER', 'TL', 'ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'DATA_ANALYST'].includes(userRoleName);
+  const canManageTaskTypes = ['SUPER_ADMIN', 'ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST', 'SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'MANAGER'].includes(userRoleName);
 
   const baseTabs = ['Profile', 'Theme', 'Department View', 'Users'];
   if (isManagerOrAdmin) {
     baseTabs.push('Tasks');
+  }
+  if (canManageTaskTypes) {
+    baseTabs.push('Task Type');
   }
   baseTabs.push('History');
   const socialMediaTabs = ['Social Channel', 'Ad Creative', 'Brand', 'Podcast'];
@@ -685,6 +690,13 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
               users={initialUsers}
               hasGlobalAccess={isSuperAdminOrGlobal}
             />
+          </div>
+        )}
+
+        {/* Render Task Type Tab Content */}
+        {activeTab === 'Task Type' && canManageTaskTypes && (
+          <div className="col-span-12">
+            <TaskTypesSettingsTab initialDepartments={initialTaskTypeConfigs} />
           </div>
         )}
 

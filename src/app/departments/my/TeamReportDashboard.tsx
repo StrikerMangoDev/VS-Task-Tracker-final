@@ -1297,7 +1297,20 @@ function AssigneeMultiSelect({
   );
 }
 
-export default function TeamReportDashboard({ teamReports, tasks = [], modules, teamMembers, departmentName, currentUserRole, currentUserId, assignableMembers, departmentViewProp, onDepartmentViewChange }: any) {
+export default function TeamReportDashboard({
+  teamReports,
+  tasks = [],
+  modules,
+  teamMembers,
+  departmentName,
+  departmentTaskTypes,
+  isDepartmentTaskTypesCustomized = false,
+  currentUserRole,
+  currentUserId,
+  assignableMembers,
+  departmentViewProp,
+  onDepartmentViewChange,
+}: any) {
   const router = useRouter();
   const [noticeDialog, setNoticeDialog] = useState<{
     open: boolean;
@@ -3046,7 +3059,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
           moduleName: modName,
           brandName: isSEO ? forVal : (isStandard ? '' : r.brandName),
           forClient: isSEO ? forVal : '',
-          taskType: r.taskType || (isSEO ? 'On-Page SEO' : (isEcom ? 'Product Listing' : (isStandard ? `${departmentName} Task` : 'General Task'))),
+          taskType: r.taskType || (departmentTaskTypes?.[0]) || (isSEO ? 'On-Page SEO' : (isEcom ? 'Product Listing' : (isStandard ? `${departmentName} Task` : 'General Task'))),
           taskName: r.taskName || (isSEO ? (r.taskType || 'SEO Task') : 'Task'),
           description: r.description ? r.description.trim() : '',
           keyPoints: r.keyPoints || [],
@@ -4767,19 +4780,25 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                     : ['General Task', 'Posting', 'Long Video', 'Short Video', 'Graphic Design', 'Video Editing', 'Post & Creative', 'Content Writing', 'Research & Analysis', 'Incentive', 'Data Preparing', 'Urgent Support', 'Meeting / Discussion', 'Client Work'];
 
                             const taskTypeOptions = Array.from(new Set(
-                              isEcommerceDepartment
+                              isDepartmentTaskTypesCustomized
                                 ? [
-                                    ...(cleanTaskTypeChannels.length > 0 ? cleanTaskTypeChannels : defaultEcommerceTypes),
+                                    ...(Array.isArray(departmentTaskTypes) ? departmentTaskTypes : []),
+                                    ...cleanTaskTypeChannels,
+                                    'Custom'
+                                  ]
+                                : isEcommerceDepartment
+                                ? [
+                                    ...(cleanTaskTypeChannels.length > 0 ? cleanTaskTypeChannels : (departmentTaskTypes?.length ? departmentTaskTypes : defaultEcommerceTypes)),
                                     'Custom'
                                   ]
                                 : isSEODepartment
                                   ? [
-                                      ...(cleanTaskTypeChannels.length > 0 ? cleanTaskTypeChannels : defaultSEOTypes),
+                                      ...(cleanTaskTypeChannels.length > 0 ? cleanTaskTypeChannels : (departmentTaskTypes?.length ? departmentTaskTypes : defaultSEOTypes)),
                                       'Custom'
                                     ]
                                 : isStandardTaskDepartment
                                   ? [
-                                      ...(cleanTaskTypeChannels.length > 0 ? cleanTaskTypeChannels : defaultTypes),
+                                      ...(cleanTaskTypeChannels.length > 0 ? cleanTaskTypeChannels : (departmentTaskTypes?.length ? departmentTaskTypes : defaultTypes)),
                                       'Custom'
                                     ]
                                 : isSalesDepartment
@@ -8069,24 +8088,31 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                 : ['General Task', 'Posting', 'Long Video', 'Short Video', 'Graphic Design', 'Video Editing', 'Post & Creative', 'Content Writing', 'Research & Analysis', 'Incentive', 'Data Preparing', 'Urgent Support', 'Meeting / Discussion', 'Client Work'];
 
         const editTaskTypeOptions = Array.from(new Set(
-          isEcommerceDepartment
+          isDepartmentTaskTypesCustomized
             ? [
-                ...(cleanEditTaskTypeChannels.length > 0 ? cleanEditTaskTypeChannels : defaultEcommerceTypes),
+                ...(Array.isArray(departmentTaskTypes) ? departmentTaskTypes : []),
+                ...cleanEditTaskTypeChannels,
+                'Custom'
+              ]
+            : isEcommerceDepartment
+            ? [
+                ...(cleanEditTaskTypeChannels.length > 0 ? cleanEditTaskTypeChannels : (departmentTaskTypes?.length ? departmentTaskTypes : defaultEcommerceTypes)),
                 'Custom'
               ]
             : isSEODepartment
               ? [
-                  ...(cleanEditTaskTypeChannels.length > 0 ? cleanEditTaskTypeChannels : defaultSEOTypes),
+                  ...(cleanEditTaskTypeChannels.length > 0 ? cleanEditTaskTypeChannels : (departmentTaskTypes?.length ? departmentTaskTypes : defaultSEOTypes)),
                   'Custom'
                 ]
             : isStandardTaskDepartment
               ? [
-                  ...(cleanEditTaskTypeChannels.length > 0 ? cleanEditTaskTypeChannels : defaultTypes),
+                  ...(cleanEditTaskTypeChannels.length > 0 ? cleanEditTaskTypeChannels : (departmentTaskTypes?.length ? departmentTaskTypes : defaultTypes)),
                   'Custom'
                 ]
             : isSalesDepartment
               ? [
                   ...cleanEditTaskTypeChannels,
+                  ...(departmentTaskTypes?.length ? departmentTaskTypes : []),
                   'Custom'
                 ]
             : [

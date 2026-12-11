@@ -5,6 +5,7 @@ import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { syncDailyTasksForToday } from '@/lib/daily-tasks';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 import { ensureHrDepartment } from '@/lib/departments/hr';
+import { resolveDepartmentTaskTypeMap } from '@/lib/task-types';
 import DepartmentTasksClient from './DepartmentTasksClient';
 
 export const dynamic = 'force-dynamic';
@@ -88,6 +89,9 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
   })();
 
   // Prepare each department's full dataset
+  const taskTypeMap = await resolveDepartmentTaskTypeMap(
+    visibleParentDepartments.map((d) => ({ id: d.id, name: d.name }))
+  );
   const departmentsData: any[] = [];
 
   for (const dept of visibleParentDepartments) {
@@ -127,7 +131,9 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
       tasks: deptTasks,
       modules: deptModules,
       teamMembers: deptMembers,
-      teamReports: deptReports
+      teamReports: deptReports,
+      taskTypes: taskTypeMap[dept.id]?.taskTypes || [],
+      isTaskTypesCustomized: Boolean(taskTypeMap[dept.id]?.isCustomized),
     });
   }
 

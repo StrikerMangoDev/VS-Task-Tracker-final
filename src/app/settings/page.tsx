@@ -3,6 +3,7 @@ import { verifyToken } from '@/lib/auth/jwt';
 import { prisma } from '@/lib/db/prisma';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 import { ensureHrDepartment } from '@/lib/departments/hr';
+import { listDepartmentTaskTypeConfigs } from '@/lib/task-types';
 import SettingsPageClient from './SettingsPageClient';
 
 export default async function SettingsPage() {
@@ -117,6 +118,11 @@ export default async function SettingsPage() {
     orderBy: { name: 'asc' }
   });
 
+  const activeScopedDepts = departments
+    .filter((d) => d.isActive)
+    .map((d) => ({ id: d.id, name: d.name }));
+  const initialTaskTypeConfigs = await listDepartmentTaskTypeConfigs(activeScopedDepts);
+
   return <SettingsPageClient 
     user={user} 
     modules={modules} 
@@ -125,5 +131,6 @@ export default async function SettingsPage() {
     initialUsers={allUsers}
     roles={roles}
     hasGlobalAccess={hasGlobalAccess}
+    initialTaskTypeConfigs={initialTaskTypeConfigs}
   />;
 }

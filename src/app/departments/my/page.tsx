@@ -4,6 +4,7 @@ import { prisma, withDbRetry } from '@/lib/db/prisma';
 import TeamReportDashboard from './TeamReportDashboard';
 import { syncDailyTasksForToday } from '@/lib/daily-tasks';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
+import { resolveDepartmentTaskTypeMap } from '@/lib/task-types';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -186,6 +187,11 @@ export default async function TeamReportsPage() {
     ? (deptAssignableMembers.some(m => m.id === user.id) ? deptAssignableMembers : [user, ...deptAssignableMembers])
     : allTeamMembers;
 
+  const taskTypeMap = rootDept?.id
+    ? await resolveDepartmentTaskTypeMap([{ id: rootDept.id, name: departmentName }])
+    : {};
+  const deptTaskTypeConfig = rootDept?.id ? taskTypeMap[rootDept.id] : undefined;
+
   return (
     <TeamReportDashboard 
       teamReports={teamReports} 
@@ -194,6 +200,8 @@ export default async function TeamReportsPage() {
       teamMembers={allTeamMembers}
       assignableMembers={assignableMembers}
       departmentName={departmentName} 
+      departmentTaskTypes={deptTaskTypeConfig?.taskTypes}
+      isDepartmentTaskTypesCustomized={deptTaskTypeConfig?.isCustomized}
       currentUserRole={user.role?.name || ''}
       currentUserId={user.id}
     />

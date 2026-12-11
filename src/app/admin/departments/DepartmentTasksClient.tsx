@@ -12,6 +12,8 @@ interface DepartmentDataset {
   modules?: unknown[];
   teamMembers?: unknown[];
   teamReports?: unknown[];
+  taskTypes?: string[];
+  isTaskTypesCustomized?: boolean;
 }
 
 interface AssignableUserItem {
@@ -109,6 +111,8 @@ export default function DepartmentTasksClient({
             teamMembers={activeDept.teamMembers || []}
             assignableMembers={allAssignableMembers.length > 0 ? allAssignableMembers : (activeDept.teamMembers || [])}
             departmentName={activeDept.name} 
+            departmentTaskTypes={activeDept.taskTypes}
+            isDepartmentTaskTypesCustomized={activeDept.isTaskTypesCustomized}
             currentUserRole={currentUser?.role || 'ADMIN'}
             currentUserId={currentUser?.id || ''}
             departmentViewProp={departmentView}
