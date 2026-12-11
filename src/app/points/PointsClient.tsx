@@ -18,7 +18,6 @@ import {
   UserCheck,
   Briefcase,
   Plus,
-  Trash2,
   Layers,
   Loader2,
   ClipboardList
@@ -473,9 +472,9 @@ export default function PointsClient({
     }
   };
 
-  // Super Admin check
+  // Super Admin check (only show Action column when Super Admin has Pending approvals)
   const isSuperAdmin = isGlobalAdmin;
-  const canShowActionColumn = isSuperAdmin || manageableMembers.length > 0;
+  const canShowActionColumn = isSuperAdmin && filteredRecords.some((r) => r.status === 'PENDING');
 
   // Verification Modal State (Replaces native browser alert/confirm)
   const [verifyModal, setVerifyModal] = useState<{
@@ -483,38 +482,6 @@ export default function PointsClient({
     action: 'APPROVE' | 'REJECT';
   } | null>(null);
   const [verifyingAction, setVerifyingAction] = useState(false);
-
-  // Delete Modal State (Replaces native browser confirm)
-  const [deleteModalRecord, setDeleteModalRecord] = useState<DeductionRecord | null>(null);
-  const [deletingRecord, setDeletingRecord] = useState(false);
-
-  const handleDeleteRecord = (id: string) => {
-    const rec = records.find(r => r.id === id);
-    if (!rec) return;
-    const canDelete = isSuperAdmin || manageableMembers.some(m => m.id === rec.memberId);
-    if (!canDelete) {
-      showToast('Permission Denied: You cannot delete this deduction record.', 'error');
-      return;
-    }
-    setDeleteModalRecord(rec);
-  };
-
-  const executeDeleteRecord = async () => {
-    if (!deleteModalRecord) return;
-    setDeletingRecord(true);
-    try {
-      await fetch(`/api/points?id=${deleteModalRecord.id}`, { method: 'DELETE' });
-      saveRecords(records.filter(r => r.id !== deleteModalRecord.id));
-      window.dispatchEvent(new Event('points-updated'));
-      showToast('Record removed successfully', 'success');
-      setDeleteModalRecord(null);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to remove record';
-      showToast(msg, 'error');
-    } finally {
-      setDeletingRecord(false);
-    }
-  };
 
   // Pending records awaiting verification
   const pendingRecords = useMemo(() => {
@@ -1119,7 +1086,6 @@ export default function PointsClient({
                   </thead>
                   <tbody className="divide-y divide-gray-200/70 text-gray-900 bg-white/40">
                     {filteredRecords.map((r) => {
-                      const canDeleteRow = isSuperAdmin || manageableMembers.some(m => m.id === r.memberId);
                       return (
                         <tr key={r.id} className="hover:bg-white/70 transition-colors">
                           <td className="py-3.5 px-4 text-gray-950 font-bold whitespace-nowrap">{r.date}</td>
@@ -1150,7 +1116,7 @@ export default function PointsClient({
                           {canShowActionColumn && (
                             <td className="py-3.5 px-4 text-center whitespace-nowrap">
                               <div className="flex items-center justify-center gap-1.5">
-                                {isSuperAdmin && r.status === 'PENDING' && (
+                                {isSuperAdmin && r.status === 'PENDING' ? (
                                   <>
                                     <button
                                       type="button"
@@ -1169,16 +1135,8 @@ export default function PointsClient({
                                       <XCircle className="h-3.5 w-3.5" /> Deny
                                     </button>
                                   </>
-                                )}
-                                {canDeleteRow && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteRecord(r.id)}
-                                    className="p-1.5 text-gray-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                                    title="Delete this record"
-                                  >
-                                    <Trash2 className="h-4 w-4" />
-                                  </button>
+                                ) : (
+                                  <span className="text-gray-400 text-xs font-semibold">—</span>
                                 )}
                               </div>
                             </td>
@@ -1465,78 +1423,6 @@ export default function PointsClient({
                   <>
                     <XCircle className="w-4 h-4" />
                     <span>Confirm & Deny (No Cut)</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
-
-      {/* Delete Record Confirmation Modal */}
-      {deleteModalRecord && typeof document !== 'undefined' && createPortal(
-        <div
-          className="fixed inset-0 z-[120] overflow-y-auto flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-200"
-          onClick={() => !deletingRecord && setDeleteModalRecord(null)}
-        >
-          <div
-            className="relative w-full max-w-md p-6 sm:p-7 rounded-3xl bg-white shadow-2xl border border-gray-100 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center gap-3.5 mb-4">
-              <div className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 bg-rose-100 text-rose-600 border border-rose-200 shadow-md shadow-rose-500/20">
-                <Trash2 className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="text-base font-black text-gray-950">Remove Deduction Record</h3>
-                <p className="text-xs font-semibold text-gray-500">Are you sure you want to remove this record?</p>
-              </div>
-            </div>
-
-            <div className="p-3.5 rounded-2xl bg-gray-50/90 border border-gray-200/80 space-y-1.5 mb-5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-gray-500 font-bold">Team Member:</span>
-                <span className="text-gray-950 font-black">{deleteModalRecord.memberName}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-gray-500 font-bold">Date:</span>
-                <span className="text-gray-900 font-bold">{deleteModalRecord.date}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-gray-500 font-bold">Parameter:</span>
-                <span className="text-indigo-950 font-bold">{deleteModalRecord.parameterName}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-gray-500 font-bold">Points:</span>
-                <span className="text-rose-600 font-black">-{deleteModalRecord.pointsDeducted} pts</span>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setDeleteModalRecord(null)}
-                disabled={deletingRecord}
-                className="px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-100 transition-all cursor-pointer disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={executeDeleteRecord}
-                disabled={deletingRecord}
-                className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black shadow-lg shadow-rose-600/30 transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-              >
-                {deletingRecord ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Removing...</span>
-                  </>
-                ) : (
-                  <>
-                    <Trash2 className="w-4 h-4" />
-                    <span>Confirm & Remove</span>
                   </>
                 )}
               </button>

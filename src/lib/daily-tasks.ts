@@ -1,17 +1,23 @@
-import { prisma } from '@/lib/db/prisma';
-import { format } from 'date-fns';
-import { Prisma } from '@prisma/client';
+import { prisma, withDbRetry } from '@/lib/db/prisma';
+import { getIstDateString } from '@/lib/date/ist';
+import { parseChecklistFromDesc, encodeChecklistIntoDesc } from '@/lib/task-checklist';
+import {
+  buildFreshRecurringOccurrenceDescription,
+  extractDescTagValue,
+  isDateScheduledForRecurringTask,
+  stripAndSetDescTag,
+} from '@/lib/daily-tasks-helpers';
 
 let lastSyncedDateStr: string | null = null;
 let syncPromise: Promise<void> | null = null;
 
 /**
- * Ensures all recurring (DAILY, WEEKLY, MONTHLY) tasks are freshly auto-assigned for the current day.
- * Uses an in-memory cache to guarantee this only executes once per day per serverless container / instance.
- * Updates are batched via prisma.$transaction to avoid sequential roundtrips.
+ * Ensures each active recurring (DAILY, WEEKLY, MONTHLY) task series spawns a fresh
+ * per-day Task occurrence for today in IST while preserving all past days' statuses,
+ * completion timestamps, time spent, remarks, and achieved counts/amounts intact.
  */
 export async function syncDailyTasksForToday(): Promise<void> {
-  const todayDateStr = format(new Date(), 'yyyy-MM-dd');
+  const todayDateStr = getIstDateString();
   if (lastSyncedDateStr === todayDateStr) {
     return;
   }
@@ -22,109 +28,179 @@ export async function syncDailyTasksForToday(): Promise<void> {
 
   syncPromise = (async () => {
     try {
-      const todayMidnight = new Date();
-      todayMidnight.setHours(0, 0, 0, 0);
-
       // Check if today is an official gazetted/mandatory Holiday
-      const todayHoliday = await prisma.holiday.findFirst({
-        where: {
-          date: todayDateStr,
-          type: 'HOLIDAY'
-        }
-      });
+      const todayHoliday = await withDbRetry(() =>
+        prisma.holiday.findFirst({
+          where: {
+            date: todayDateStr,
+            type: 'HOLIDAY',
+          },
+        })
+      );
 
       if (todayHoliday) {
-        // Official Holiday rule: No tasks are assigned on official holidays!
         lastSyncedDateStr = todayDateStr;
         return;
       }
 
-      const todayDayIdx = new Date().getDay();
-      const todayDayCode = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][todayDayIdx];
+      const todayStartIst = new Date(`${todayDateStr}T10:00:00+05:30`);
 
-      const expiredRecurringTasks = await prisma.task.findMany({
-        where: {
-          frequency: { in: ['DAILY', 'WEEKLY', 'MONTHLY'] },
-          updatedAt: { lt: todayMidnight },
-          status: { not: 'ASSIGNED' }
-        },
-        select: {
-          id: true,
-          frequency: true,
-          description: true,
-          dueDate: true
-        }
-      });
+      await withDbRetry(() =>
+        prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('sync_daily_tasks_for_today'))`;
 
-      if (expiredRecurringTasks.length === 0) {
-        lastSyncedDateStr = todayDateStr;
-        return;
-      }
+          const recurringTasks = await tx.task.findMany({
+            where: {
+              frequency: { in: ['DAILY', 'WEEKLY', 'MONTHLY'] },
+              isSystem: false,
+              NOT: [{ title: { in: ['Daily Meeting', 'Team Report'] } }],
+            },
+            select: {
+              id: true,
+              title: true,
+              description: true,
+              priority: true,
+              status: true,
+              frequency: true,
+              startDate: true,
+              dueDate: true,
+              completedAt: true,
+              departmentId: true,
+              assignedToId: true,
+              createdById: true,
+              isPinned: true,
+              createdAt: true,
+              updatedAt: true,
+            },
+          });
 
-      const updates: Prisma.PrismaPromise<unknown>[] = [];
-
-      for (const rTask of expiredRecurringTasks) {
-        if (rTask.dueDate) {
-          const taskEndStr = format(new Date(rTask.dueDate), 'yyyy-MM-dd');
-          if (todayDateStr > taskEndStr) {
-            // Task recurrence was stopped before today
-            continue;
+          if (recurringTasks.length === 0) {
+            return;
           }
-        }
 
-        if (rTask.frequency === 'DAILY') {
-          if (todayDayIdx === 0) {
-            // Sunday is an off day: Daily tasks do not assign on Sundays
-            continue;
-          }
-        }
-
-        if (rTask.frequency === 'WEEKLY') {
-          const match = rTask.description?.match(/WEEK_DAYS:([^|]+)/);
-          const scheduledDays = match ? match[1].split(',').map(s => s.trim().toUpperCase()) : [];
-          if (scheduledDays.length > 0 && !scheduledDays.includes(todayDayCode)) {
-            // Today is not one of the selected weekly recurrence days
-            continue;
-          }
-        }
-
-        if (rTask.frequency === 'MONTHLY') {
-          const startMatch = rTask.description?.match(/MONTH_START_DAY:(\d+)/) || rTask.description?.match(/MONTH_DAY:(\d+)/);
-          const endMatch = rTask.description?.match(/MONTH_END_DAY:(\d+)/);
-          const startDay = startMatch ? parseInt(startMatch[1], 10) : 1;
-          const endDay = endMatch ? parseInt(endMatch[1], 10) : startDay;
-          const minDay = Math.min(startDay, endDay);
-          const maxDay = Math.max(startDay, endDay);
-          const todayDateNum = new Date().getDate();
-          if (todayDateNum < minDay || todayDateNum > maxDay) {
-            // Today is outside the monthly recurrence window (e.g. Day 25 to 30)
-            continue;
-          }
-        }
-
-        const cleanDesc = (rTask.description || '')
-          .replace(/\s*\|\s*([A-Za-z_]+_)?ACHIEVED(_[A-Za-z]+)?:\d+/gi, '')
-          .replace(/\s*\|\s*IS_ACHIEVED_SAVED:(true|false)/gi, '')
-          .trim();
-
-        updates.push(
-          prisma.task.update({
-            where: { id: rTask.id },
-            data: {
-              status: 'ASSIGNED',
-              startedAt: null,
-              completedAt: null,
-              timeSpent: 0,
-              completionRemark: null,
-              description: cleanDesc
+          // Group occurrences by series root ID, ignoring split/replaced predecessors
+          const seriesMap = new Map<string, typeof recurringTasks>();
+          for (const task of recurringTasks) {
+            if (task.description?.includes('REPLACED_BY:')) {
+              continue;
             }
-          })
-        );
-      }
+            const rootId = extractDescTagValue(task.description, 'RECURRING_PARENT') || task.id;
+            const list = seriesMap.get(rootId) || [];
+            list.push(task);
+            seriesMap.set(rootId, list);
+          }
 
-      if (updates.length > 0) {
-        await prisma.$transaction(updates);
-      }
+          const getOccurrenceDateStr = (t: (typeof recurringTasks)[number]): string => {
+            const explicitOcc = extractDescTagValue(t.description, 'OCCURRENCE_DATE');
+            if (explicitOcc && /^\d{4}-\d{2}-\d{2}$/.test(explicitOcc)) {
+              return explicitOcc;
+            }
+            // Legacy task without OCCURRENCE_DATE: anchor to its most recent activity date so its completed/achieved work stays on that day
+            const anchorDate = t.completedAt || t.updatedAt || t.startDate || t.createdAt;
+            return getIstDateString(new Date(anchorDate));
+          };
+
+          for (const [seriesRootId, seriesTasks] of seriesMap.entries()) {
+            const hasTodayOrFutureOccurrence = seriesTasks.some(
+              (t) => getOccurrenceDateStr(t) >= todayDateStr
+            );
+            if (hasTodayOrFutureOccurrence) {
+              continue;
+            }
+
+            // Pick the latest occurrence in the series
+            const sorted = [...seriesTasks].sort((a, b) => {
+              const occA = getOccurrenceDateStr(a);
+              const occB = getOccurrenceDateStr(b);
+              if (occA !== occB) return occB.localeCompare(occA);
+              return b.createdAt.getTime() - a.createdAt.getTime();
+            });
+            const latest = sorted[0];
+            if (!latest) continue;
+
+            const latestOccDateStr = getOccurrenceDateStr(latest);
+
+            // Check if series was stopped before or on todayDateStr
+            const stoppedFrom = extractDescTagValue(latest.description, 'STOPPED_FROM');
+            if (stoppedFrom && /^\d{4}-\d{2}-\d{2}$/.test(stoppedFrom) && todayDateStr >= stoppedFrom) {
+              continue;
+            }
+            let futureStopDueDate: Date | null = null;
+            if (latest.dueDate) {
+              const dueIstStr = getIstDateString(new Date(latest.dueDate));
+              if (todayDateStr > dueIstStr) {
+                continue;
+              }
+              if (dueIstStr >= todayDateStr) {
+                futureStopDueDate = latest.dueDate;
+              }
+            }
+
+            if (!isDateScheduledForRecurringTask(latest, todayDateStr)) {
+              continue;
+            }
+
+            // Freeze previous occurrence to its own date WITHOUT altering its status, completedAt, timeSpent, remark, or ACHIEVED tags
+            const freezeDueDate = new Date(`${latestOccDateStr}T23:59:59.999+05:30`);
+            const existingSeriesStart =
+              extractDescTagValue(latest.description, 'SERIES_START_DATE') ||
+              (latest.startDate ? getIstDateString(new Date(latest.startDate)) : latestOccDateStr);
+
+            let frozenDesc = latest.description || '';
+            if (!extractDescTagValue(frozenDesc, 'OCCURRENCE_DATE')) {
+              frozenDesc = stripAndSetDescTag(frozenDesc, 'OCCURRENCE_DATE', latestOccDateStr);
+            }
+            if (!extractDescTagValue(frozenDesc, 'SERIES_START_DATE')) {
+              frozenDesc = stripAndSetDescTag(frozenDesc, 'SERIES_START_DATE', existingSeriesStart);
+            }
+            // Strip future stop marker from frozen past row ONLY if carrying a future custom stop date onto today's row
+            if (futureStopDueDate && stoppedFrom && stoppedFrom > todayDateStr) {
+              frozenDesc = frozenDesc.replace(/\s*\|\s*STOPPED_FROM:[^|\s]+/gi, '').trim();
+            }
+
+            await tx.task.update({
+              where: { id: latest.id },
+              data: {
+                dueDate: freezeDueDate,
+                description: frozenDesc,
+              },
+            });
+
+            // Create fresh Task occurrence for todayDateStr
+            const newDesc = buildFreshRecurringOccurrenceDescription(latest.description, {
+              seriesRootId,
+              seriesStartDateStr: existingSeriesStart,
+              occurrenceDateStr: todayDateStr,
+              startDateIso: todayStartIst.toISOString(),
+              checklistCodec: {
+                parse: parseChecklistFromDesc,
+                encode: encodeChecklistIntoDesc,
+              },
+            });
+
+            await tx.task.create({
+              data: {
+                title: latest.title,
+                description: newDesc,
+                priority: latest.priority,
+                status: 'ASSIGNED',
+                frequency: latest.frequency,
+                startDate: todayStartIst,
+                dueDate: futureStopDueDate,
+                startedAt: null,
+                completedAt: null,
+                timeSpent: 0,
+                completionRemark: null,
+                departmentId: latest.departmentId,
+                assignedToId: latest.assignedToId,
+                createdById: latest.createdById,
+                isPinned: latest.isPinned,
+                isSystem: false,
+              },
+            });
+          }
+        })
+      );
 
       lastSyncedDateStr = todayDateStr;
     } catch (err) {

@@ -24,12 +24,12 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
   const payload = token ? verifyToken(token) : null;
 
   await ensureHrDepartment();
+  await syncDailyTasksForToday();
 
-  // Parallelize all main queries including user and sync
-  const [currentUser, , parentDepartments, allModules, allUsers, allReports, allTasks] = await withDbRetry(() =>
+  // Parallelize all main queries including user and department data
+  const [currentUser, parentDepartments, allModules, allUsers, allReports, allTasks] = await withDbRetry(() =>
     Promise.all([
       payload ? getCachedUser(payload.userId) : Promise.resolve(null),
-      syncDailyTasksForToday(),
       prisma.department.findMany({
         where: { isActive: true, parentId: null },
         include: {

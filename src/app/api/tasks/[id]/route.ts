@@ -240,9 +240,12 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         .replace(/\s*\|\s*STOPPED_FROM:[^\s|]+/g, '')
         .replace(/\s*\|\s*REPLACED_BY:[^\s|]+/g, '')
         .replace(/\s*\|\s*REPLACED_TASK:[^\s|]+/g, '')
-        .replace(/START_DATE:[^|]+/g, `START_DATE:${todayStartDate.toISOString()}`)
+        .replace(/\s*\|\s*RECURRING_PARENT:[^\s|]+/g, '')
+        .replace(/\s*\|\s*OCCURRENCE_DATE:[^\s|]+/g, '')
+        .replace(/\s*\|\s*SERIES_START_DATE:[^\s|]+/g, '')
+        .replace(/START_DATE:[^|]+/g, `START_DATE:${todayStartDate.toISOString()} `)
         .trim();
-      const newTaskDesc = `${baseNewDesc} | REPLACED_TASK:${oldTask.id}`;
+      const newTaskDesc = `${baseNewDesc} | SERIES_START_DATE:${todayIst} | OCCURRENCE_DATE:${todayIst} | REPLACED_TASK:${oldTask.id}`;
 
       const { newTask, frozenOldTask } = await withDbRetry(() =>
         prisma.$transaction(async (tx) => {

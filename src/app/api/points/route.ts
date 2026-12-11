@@ -440,44 +440,14 @@ export async function PATCH(req: NextRequest) {
   }
 }
 
-// DELETE /api/points?id=... (Remove a deduction)
-export async function DELETE(req: NextRequest) {
-  try {
-    const session = await getSession();
-    if (!session) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const { searchParams } = new URL(req.url);
-    const deductionId = searchParams.get('id');
-
-    if (!deductionId) {
-      return NextResponse.json({ error: 'Missing deduction id' }, { status: 400 });
-    }
-
-    const existing = await prisma.pointDeduction.findUnique({
-      where: { id: deductionId }
-    });
-
-    if (!existing) {
-      return NextResponse.json({ error: 'Deduction record not found' }, { status: 404 });
-    }
-
-    const isGlobalAdmin = ['ADMIN', 'CEO', 'SUPER_ADMIN'].includes(session.role);
-    const isAuthor = existing.recordedById === session.userId;
-
-    if (!isGlobalAdmin && !isAuthor) {
-      return NextResponse.json({ error: 'Permission Denied: Only the manager who recorded this deduction can remove it.' }, { status: 403 });
-    }
-
-    await prisma.pointDeduction.delete({
-      where: { id: deductionId }
-    });
-
-    return NextResponse.json({ success: true });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Server error';
-    console.error('Error deleting deduction:', error);
-    return NextResponse.json({ error: message }, { status: 500 });
+// DELETE /api/points?id=... (Disabled: point deduction records are immutable)
+export async function DELETE() {
+  const session = await getSession();
+  if (!session) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  return NextResponse.json(
+    { error: 'Point deduction records cannot be deleted.' },
+    { status: 403 }
+  );
 }

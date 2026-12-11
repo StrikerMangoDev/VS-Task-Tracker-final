@@ -131,8 +131,16 @@ export async function GET(request: Request) {
         }
       }
 
+      const seriesParentMatch = desc.match(/RECURRING_PARENT:([^|\s]+)/);
+      const seriesStartMatch = desc.match(/SERIES_START_DATE:(\d{4}-\d{2}-\d{2})/);
+      const occDateMatch = desc.match(/OCCURRENCE_DATE:(\d{4}-\d{2}-\d{2})/);
+      const seriesRootId = seriesParentMatch ? seriesParentMatch[1].trim() : t.id;
+      const occurrenceDate = occDateMatch ? occDateMatch[1] : (t.startDate ? format(new Date(t.startDate), 'yyyy-MM-dd') : format(new Date(t.createdAt), 'yyyy-MM-dd'));
+
       return {
         id: t.id,
+        seriesRootId,
+        occurrenceDate,
         title: t.title,
         taskType,
         taskName,
@@ -144,7 +152,7 @@ export async function GET(request: Request) {
         monthEndDay,
         priority: t.priority,
         status: t.status,
-        startDate: t.startDate ? format(new Date(t.startDate), 'yyyy-MM-dd') : format(new Date(t.createdAt), 'yyyy-MM-dd'),
+        startDate: seriesStartMatch ? seriesStartMatch[1] : (t.startDate ? format(new Date(t.startDate), 'yyyy-MM-dd') : format(new Date(t.createdAt), 'yyyy-MM-dd')),
         dueDate: t.dueDate ? format(new Date(t.dueDate), 'yyyy-MM-dd') : null,
         createdAt: t.createdAt,
         isStopped,
@@ -158,7 +166,22 @@ export async function GET(request: Request) {
       };
     }).filter((t) => (includeReplaced && isAdmin) || !t.isReplaced);
 
-    return NextResponse.json({ tasks: recurringTasks });
+    // Deduplicate multi-day occurrence rows per recurring series, showing the latest occurrence
+    const latestBySeries = new Map<string, (typeof recurringTasks)[number]>();
+    for (const item of recurringTasks) {
+      const key = item.isReplaced ? `${item.seriesRootId}::replaced::${item.id}` : item.seriesRootId;
+      const existing = latestBySeries.get(key);
+      if (
+        !existing ||
+        item.occurrenceDate > existing.occurrenceDate ||
+        (item.occurrenceDate === existing.occurrenceDate &&
+          new Date(item.createdAt).getTime() > new Date(existing.createdAt).getTime())
+      ) {
+        latestBySeries.set(key, item);
+      }
+    }
+
+    return NextResponse.json({ tasks: Array.from(latestBySeries.values()) });
   } catch (error) {
     console.error('Error fetching recurring tasks:', error);
     return NextResponse.json({ error: 'Failed to fetch recurring tasks' }, { status: 500 });

@@ -7,6 +7,7 @@ import { format } from 'date-fns';
 import { compareAndRecordTaskChanges, recordTaskHistory } from '@/lib/task-history';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 import { notifyUsersOfTaskAssignment } from '@/lib/task-notifications';
+import { getIstDateString } from '@/lib/date/ist';
 
 // SECURITY: Shared helper to require admin role in server actions
 async function requireAdmin() {
@@ -94,9 +95,9 @@ export async function createTeamTask(data: {
       return { success: false, error: 'Due Date & Time is required.' };
     }
 
-    const todayStr = format(new Date(), 'yyyy-MM-dd');
-    const todayDayIdx = new Date().getDay();
-    const dateStr = isRecurring ? todayStr : (data.dueDate ? format(new Date(data.dueDate), 'yyyy-MM-dd') : todayStr);
+    const todayStr = getIstDateString();
+    const todayDayIdx = new Date(`${todayStr}T12:00:00+05:30`).getDay();
+    const dateStr = isRecurring ? todayStr : (data.dueDate ? getIstDateString(new Date(data.dueDate)) : todayStr);
 
     // Strict Holiday Rule: Tasks cannot be scheduled for or have end date/due date on an Official Holiday
     const holidayCheck = (prisma as any).holiday?.findFirst
@@ -133,17 +134,22 @@ export async function createTeamTask(data: {
       }
     }
 
-    let recurringStartDate = new Date(`${todayStr}T10:00:00`);
+    let recurringStartDate = new Date(`${todayStr}T10:00:00+05:30`);
     if (data.frequency === 'DAILY' && todayDayIdx === 0) {
-      const monday = new Date();
+      const monday = new Date(`${todayStr}T12:00:00+05:30`);
       monday.setDate(monday.getDate() + 1);
-      recurringStartDate = new Date(`${format(monday, 'yyyy-MM-dd')}T10:00:00`);
+      recurringStartDate = new Date(`${getIstDateString(monday)}T10:00:00+05:30`);
     }
+
+    const occDateStr = getIstDateString(recurringStartDate);
+    const taskDescription = isRecurring && !data.description.includes('OCCURRENCE_DATE:')
+      ? `${data.description} | SERIES_START_DATE:${occDateStr} | OCCURRENCE_DATE:${occDateStr}`
+      : data.description;
 
     const task = await prisma.task.create({
       data: {
         title: data.title,
-        description: data.description,
+        description: taskDescription,
         priority: data.priority,
         frequency: data.frequency,
         departmentId: data.departmentId,

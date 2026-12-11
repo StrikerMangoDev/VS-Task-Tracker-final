@@ -6,6 +6,7 @@ import { getSession } from '@/lib/auth/jwt';
 import { format } from 'date-fns';
 import { recordTaskHistory } from '@/lib/task-history';
 import { notifyUsersOfTaskAssignment } from '@/lib/task-notifications';
+import { getIstDateString } from '@/lib/date/ist';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -89,8 +90,8 @@ export async function POST(request: Request) {
     }
 
     // Validate that no assignee is marked ABSENT or not checked in on their task start/due date
-    const todayStr = format(new Date(), 'yyyy-MM-dd');
-    const todayDayIdx = new Date().getDay();
+    const todayStr = getIstDateString();
+    const todayDayIdx = new Date(`${todayStr}T12:00:00+05:30`).getDay();
     for (const assignment of assignments) {
       if (assignment.userId) {
         // Daily tasks do not assign on Sunday (Sunday is an off day; task starts on Monday)
@@ -198,15 +199,14 @@ export async function POST(request: Request) {
 
         if (timelineType === 'DAILY' || timelineType === 'WEEKLY' || timelineType === 'MONTHLY') {
           // Recurring tasks do not have an ending due date.
-          // They auto-assign during office hours (10:00 AM - 07:15 PM).
-          // DAILY tasks assign Monday–Saturday during office hours, excluding Sunday!
-          // If created on Sunday, start date moves to Monday 10:00 AM.
+          // DAILY tasks assign Monday–Saturday, excluding Sunday.
+          // If created on Sunday, start date moves to Monday 10:00 AM IST.
           if (timelineType === 'DAILY' && todayDayIdx === 0) {
-            const monday = new Date();
+            const monday = new Date(`${todayStr}T12:00:00+05:30`);
             monday.setDate(monday.getDate() + 1);
-            taskStartDate = new Date(`${format(monday, 'yyyy-MM-dd')}T10:00:00`);
+            taskStartDate = new Date(`${getIstDateString(monday)}T10:00:00+05:30`);
           } else {
-            taskStartDate = new Date(`${todayStr}T10:00:00`);
+            taskStartDate = new Date(`${todayStr}T10:00:00+05:30`);
           }
           taskDueDate = null;
         } else {
@@ -314,6 +314,12 @@ export async function POST(request: Request) {
           : '';
         const taskGroupTag = assignment.taskGroupId ? `TASK_GROUP:${assignment.taskGroupId} | ` : '';
 
+        const isRecurringTask = timelineType === 'DAILY' || timelineType === 'WEEKLY' || timelineType === 'MONTHLY';
+        const occDateStr = taskStartDate ? getIstDateString(taskStartDate) : todayStr;
+        const recurrenceMetaTags = isRecurringTask
+          ? `SERIES_START_DATE:${occDateStr} | OCCURRENCE_DATE:${occDateStr} | `
+          : '';
+
         const descTag = assignment.description ? `DESC:${assignment.description.replace(/\|/g, '-')} | ` : '';
         const readableDesc = assignment.description 
           ? assignment.description 
@@ -323,7 +329,7 @@ export async function POST(request: Request) {
           prisma.task.create({
             data: {
               title: finalTitle,
-              description: `${forTag}${brandTag}${typeTag}${nameTag}${assignByTag}${startTag}${timelineTag}${weekDaysTag}${monthDayTag}${taskGroupTag}${checklistTag}${descTag}TARGET:${assignment.target} | ${shortTag}${longTag}${postTag}${carouselTag}${thumbnailTag}${bannerTag}MODULE:${effectiveModuleId} | CHANNEL:${assignment.channelId || 'NONE'} | ${readableDesc}`,
+              description: `${forTag}${brandTag}${typeTag}${nameTag}${assignByTag}${startTag}${timelineTag}${weekDaysTag}${monthDayTag}${recurrenceMetaTags}${taskGroupTag}${checklistTag}${descTag}TARGET:${assignment.target} | ${shortTag}${longTag}${postTag}${carouselTag}${thumbnailTag}${bannerTag}MODULE:${effectiveModuleId} | CHANNEL:${assignment.channelId || 'NONE'} | ${readableDesc}`,
               priority: 'HIGH',
               status: 'ASSIGNED',
               frequency: timelineType,
