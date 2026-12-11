@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import { verifyToken } from '@/lib/auth/jwt';
 import { prisma } from '@/lib/db/prisma';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
+import { ensureHrDepartment } from '@/lib/departments/hr';
 import SettingsPageClient from './SettingsPageClient';
 
 export default async function SettingsPage() {
@@ -27,6 +28,8 @@ export default async function SettingsPage() {
       select: { id: true, name: true, channels: true }
     });
   }
+
+  await ensureHrDepartment();
 
   let departments = await prisma.department.findMany({
     where: { parentId: null },

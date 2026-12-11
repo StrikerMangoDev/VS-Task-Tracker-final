@@ -3299,13 +3299,15 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
       const details = parseTaskTitleDetails(taskToDelete);
       const isRecurring = taskToDelete.frequency === 'DAILY' || taskToDelete.frequency === 'WEEKLY' || taskToDelete.frequency === 'MONTHLY' || details.timelineType === 'DAILY' || details.timelineType === 'WEEKLY' || details.timelineType === 'MONTHLY';
 
-      const res = await fetch(`/api/tasks/${taskToDelete.id}`, {
+      const params = new URLSearchParams({
+        stopFrom: isRecurring ? deleteStopMode : 'all',
+      });
+      if (isRecurring && deleteStopMode === 'custom' && deleteCustomDate) {
+        params.set('customDate', deleteCustomDate);
+      }
+
+      const res = await fetch(`/api/tasks/${taskToDelete.id}?${params.toString()}`, {
         method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          stopFrom: isRecurring ? deleteStopMode : 'all',
-          customDate: deleteStopMode === 'custom' ? deleteCustomDate : undefined
-        })
       });
 
       if (!res.ok) {
@@ -4327,7 +4329,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
           />
         )}
 
-        <div className="relative z-10 shrink-0 pr-3 xl:border-r xl:border-amber-200/70">
+        <div className="relative z-10 shrink-0 pr-3">
           <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-gray-500">
             <span>Daily Work Portal</span>
             {departmentName && (
@@ -4343,7 +4345,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
           <span className={cn("block mt-1 h-[3px] w-9 rounded-full", isSimple ? "bg-[#DE5B49]" : "bg-[#F97316]")} />
         </div>
 
-        <div className="relative z-10 flex items-center gap-2 flex-wrap xl:flex-nowrap justify-start xl:justify-center flex-1 min-w-0">
+        <div className="relative z-10 flex items-center gap-2 flex-wrap xl:flex-nowrap justify-start xl:justify-end flex-1 min-w-0">
           {/* 1. Select Date */}
           <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
             <PopoverTrigger className={cn(
@@ -4732,6 +4734,8 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                               ? ['Workflow Setup', 'API Integration', 'Testing', 'Bug Fixing', 'Maintenance', 'General Task']
                               : deptNameLower.includes('market')
                               ? ['Campaign Planning', 'Ad Campaign', 'Lead Generation', 'Email Marketing', 'Analytics', 'General Task']
+                              : (deptNameLower === 'hr' || deptNameLower.includes('human resource'))
+                              ? ['Recruitment / Hiring', 'Onboarding', 'Attendance & Leave', 'Payroll & Compliance', 'Employee Engagement', 'Policy & Documentation', 'General Task']
                               : ['General Task', 'Project Work', 'Discussion / Meeting', 'Documentation', 'Review'];
 
                             const isAdCreativeMod = moduleObj.name.toLowerCase().includes('ad creative') || moduleObj.name.toLowerCase().includes('creative');
@@ -8023,6 +8027,8 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
           ? ['Workflow Setup', 'API Integration', 'Testing', 'Bug Fixing', 'Maintenance', 'General Task']
           : deptNameLower.includes('market')
           ? ['Campaign Planning', 'Ad Campaign', 'Lead Generation', 'Email Marketing', 'Analytics', 'General Task']
+          : (deptNameLower === 'hr' || deptNameLower.includes('human resource'))
+          ? ['Recruitment / Hiring', 'Onboarding', 'Attendance & Leave', 'Payroll & Compliance', 'Employee Engagement', 'Policy & Documentation', 'General Task']
           : ['General Task', 'Project Work', 'Discussion / Meeting', 'Documentation', 'Review'];
 
         const isAdCreativeMod = (editModuleObj?.name || '').toLowerCase().includes('ad creative') || (editModuleObj?.name || '').toLowerCase().includes('creative');

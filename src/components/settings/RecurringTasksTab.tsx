@@ -95,8 +95,11 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
 
   // Delete / Stop Modal State
   const [stoppingTask, setStoppingTask] = useState<RecurringTask | null>(null);
-  const [stopMode, setStopMode] = useState<'today' | 'tomorrow' | 'custom' | 'all'>('tomorrow');
+  const [stopMode, setStopMode] = useState<'today' | 'tomorrow' | 'custom'>('tomorrow');
   const [customStopDate, setCustomStopDate] = useState<string>(format(addDays(new Date(), 2), 'yyyy-MM-dd'));
+  const [isConfirmChecked, setIsConfirmChecked] = useState(false);
+  const [confirmCheckError, setConfirmCheckError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
   const todayStr = format(new Date(), 'yyyy-MM-dd');
@@ -232,20 +235,30 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
     setStoppingTask(task);
     setStopMode('tomorrow');
     setCustomStopDate(format(addDays(new Date(), 2), 'yyyy-MM-dd'));
+    setIsConfirmChecked(false);
+    setConfirmCheckError(null);
+    setDeleteError(null);
   };
 
   // Submit Delete / Stop
   const handleConfirmDelete = async () => {
     if (!stoppingTask) return;
+    if (!isConfirmChecked) {
+      setConfirmCheckError('Ticking this box is mandatory to confirm deletion.');
+      return;
+    }
+
+    setConfirmCheckError(null);
+    setDeleteError(null);
     setIsDeleting(true);
     try {
-      const res = await fetch(`/api/tasks/${stoppingTask.id}`, {
+      const params = new URLSearchParams({ stopFrom: stopMode });
+      if (stopMode === 'custom' && customStopDate) {
+        params.set('customDate', customStopDate);
+      }
+
+      const res = await fetch(`/api/tasks/${stoppingTask.id}?${params.toString()}`, {
         method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          stopFrom: stopMode,
-          customDate: stopMode === 'custom' ? customStopDate : undefined
-        })
       });
 
       if (!res.ok) {
@@ -256,7 +269,7 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
       setStoppingTask(null);
       await fetchRecurringTasks();
     } catch (err: any) {
-      alert(err.message || 'Error deleting task');
+      setDeleteError(err.message || 'Error deleting task');
     } finally {
       setIsDeleting(false);
     }
@@ -792,17 +805,40 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
               </label>
             </div>
 
-            {/* Permanent Delete Option Accordion / Check */}
-            <div className="pt-2 border-t border-gray-100">
-              <label className="flex items-center gap-2 cursor-pointer text-gray-500 hover:text-gray-700 text-[11px]">
+            {/* Mandatory Confirmation Checkbox (Past records always remain preserved) */}
+            <div className="pt-2.5 border-t border-gray-100">
+              <label
+                className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-colors text-[11px] ${
+                  confirmCheckError
+                    ? 'border-red-400 bg-red-50/70 text-red-700'
+                    : isConfirmChecked
+                      ? 'border-rose-300 bg-rose-50/40 text-gray-800'
+                      : 'border-gray-200 hover:border-gray-300 bg-gray-50/60 text-gray-600'
+                }`}
+              >
                 <input
                   type="checkbox"
-                  checked={stopMode === 'all'}
-                  onChange={(e) => setStopMode(e.target.checked ? 'all' : 'tomorrow')}
-                  className="rounded text-red-600"
+                  checked={isConfirmChecked}
+                  onChange={(e) => {
+                    setIsConfirmChecked(e.target.checked);
+                    if (e.target.checked) setConfirmCheckError(null);
+                  }}
+                  className="mt-0.5 rounded text-rose-600 focus:ring-rose-500"
                 />
-                <span>Permanently delete entire task template and all past records (not recommended)</span>
+                <span className="leading-snug">
+                  I confirm stopping/deleting this recurring task from the selected date. <strong className="font-semibold text-gray-800">All past records will remain safely preserved.</strong>
+                </span>
               </label>
+              {confirmCheckError && (
+                <p className="mt-1.5 ml-1 text-xs font-semibold text-red-600">
+                  {confirmCheckError}
+                </p>
+              )}
+              {deleteError && (
+                <p className="mt-1.5 ml-1 text-xs font-semibold text-red-600">
+                  {deleteError}
+                </p>
+              )}
             </div>
 
             <DialogFooter className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
@@ -821,7 +857,7 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
                 disabled={isDeleting}
                 className="h-9 px-5 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white shadow-xs"
               >
-                {isDeleting ? 'Processing...' : stopMode === 'all' ? 'Delete Permanently' : 'Confirm Deletion'}
+                {isDeleting ? 'Processing...' : 'Confirm Deletion'}
               </Button>
             </DialogFooter>
           </DialogContent>

@@ -4,6 +4,7 @@ import { verifyToken, getCachedUser } from '@/lib/auth/jwt';
 import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { syncDailyTasksForToday } from '@/lib/daily-tasks';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
+import { ensureHrDepartment } from '@/lib/departments/hr';
 import DepartmentTasksClient from './DepartmentTasksClient';
 
 export const dynamic = 'force-dynamic';
@@ -21,6 +22,8 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
 
   const token = cookieStore.get('auth_token')?.value;
   const payload = token ? verifyToken(token) : null;
+
+  await ensureHrDepartment();
 
   // Parallelize all main queries including user and sync
   const [currentUser, , parentDepartments, allModules, allUsers, allReports, allTasks] = await withDbRetry(() =>

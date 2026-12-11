@@ -6,6 +6,7 @@ import AttendanceClient, { TeamMember, AttendanceRecord } from './AttendanceClie
 import { getIstDateString, sanitizeBreaksForDate } from '@/lib/date/ist';
 import { syncPendingCheckInMailForToday } from '@/lib/attendance-alerts';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
+import { ensureHrDepartment } from '@/lib/departments/hr';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -71,6 +72,7 @@ export default async function AttendancePage() {
   }[] = [];
 
   try {
+    await ensureHrDepartment();
     await syncPendingCheckInMailForToday().catch(() => {});
 
     const [allActiveUsers, attendances, depts, holidays, rawLeaveRequests] = await Promise.all([

@@ -462,19 +462,21 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     }
 
     const { id } = await context.params;
-    const task = await prisma.task.findUnique({ where: { id } });
+    const task = await withDbRetry(() => prisma.task.findUnique({ where: { id } }));
     if (!task) {
       return NextResponse.json({ error: 'Task not found' }, { status: 404 });
     }
 
-    const allowedRoles = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'MANAGER'];
-    const isManager = allowedRoles.includes(session.role);
+    const roleUpper = (session.role || '').toUpperCase();
+    const allowedRoles = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'MANAGER', 'DATA_ANALYST'];
+    const isManager = allowedRoles.includes(roleUpper);
     const isCreator = task.createdById === session.userId;
 
     if (!isManager && !isCreator) {
       return NextResponse.json({ error: 'Forbidden: You do not have permission to delete this task' }, { status: 403 });
     }
 
+    const { searchParams } = new URL(request.url);
     let body: any = null;
     try {
       body = await request.json();
@@ -482,17 +484,27 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
       body = null;
     }
 
-    const currentUser = await prisma.user.findUnique({
-      where: { id: session.userId },
-      select: { name: true, role: { select: { name: true } } }
-    });
+    const currentUser = await withDbRetry(() =>
+      prisma.user.findUnique({
+        where: { id: session.userId },
+        select: { name: true, role: { select: { name: true } } }
+      })
+    );
 
-    const isRecurring = task.frequency === 'DAILY' || task.frequency === 'WEEKLY' || task.frequency === 'MONTHLY';
-    const stopFrom = body?.stopFrom; // 'today' | 'tomorrow' | 'custom' | 'all'
-    const customDate = body?.customDate;
+    const timelineMatch = (task.description || '').match(/TIMELINE:([^|\s]+)/i);
+    const timelineUpper = timelineMatch ? timelineMatch[1].trim().toUpperCase() : '';
+    const isRecurring =
+      task.frequency === 'DAILY' ||
+      task.frequency === 'WEEKLY' ||
+      task.frequency === 'MONTHLY' ||
+      timelineUpper === 'DAILY' ||
+      timelineUpper === 'WEEKLY' ||
+      timelineUpper === 'MONTHLY';
+    const stopFrom = searchParams.get('stopFrom') || body?.stopFrom; // 'today' | 'tomorrow' | 'custom'
+    const customDate = searchParams.get('customDate') || body?.customDate;
 
-    // Handle Recurring Task Safe Stop (Preserve Past History)
-    if (isRecurring && stopFrom && stopFrom !== 'all') {
+    // Handle Recurring Task Safe Stop (Always preserve past history — never permanently wipe recurring records)
+    if (isRecurring) {
       const todayIstStr = getIstDateString();
       let stopEffectiveDateStr = '';
       let lastActiveDateStr = '';
@@ -503,7 +515,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
       } else if (stopFrom === 'tomorrow') {
         stopEffectiveDateStr = shiftDateString(todayIstStr, 1);
         lastActiveDateStr = todayIstStr;
-      } else if (stopFrom === 'custom' && customDate) {
+      } else if (stopFrom === 'custom' && customDate && /^\d{4}-\d{2}-\d{2}$/.test(customDate)) {
         stopEffectiveDateStr = customDate;
         lastActiveDateStr = shiftDateString(customDate, -1);
       } else {
@@ -538,8 +550,10 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
         details: `Recurring task "${task.title}" stopped from ${stopEffectiveDateStr}. Past history preserved.`
       });
 
-      revalidatePath('/admin/departments');
-      revalidatePath('/departments/my');
+      try {
+        revalidatePath('/admin/departments');
+        revalidatePath('/departments/my');
+      } catch {}
 
       return NextResponse.json({
         success: true,

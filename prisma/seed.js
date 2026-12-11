@@ -53,7 +53,8 @@ async function main() {
     'E-commerce',
     'SEO',
     'Automation',
-    'Marketing'
+    'Marketing',
+    'HR'
   ];
   
   const createdDepts = {};

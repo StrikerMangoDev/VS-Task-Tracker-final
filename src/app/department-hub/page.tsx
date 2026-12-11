@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { verifyToken } from '@/lib/auth/jwt';
 import { prisma } from '@/lib/db/prisma';
 import { isHubAdminRole, resolveAllowedHubDepartmentIds } from '@/lib/department-hub';
+import { ensureHrDepartment } from '@/lib/departments/hr';
 import DepartmentHubClient from '@/components/department-hub/DepartmentHubClient';
 
 export const dynamic = 'force-dynamic';
@@ -60,6 +61,8 @@ export default async function DepartmentHubPage() {
   }
 
   const isAdmin = isHubAdminRole(user.role?.name);
+
+  await ensureHrDepartment();
 
   // Load all active departments (parent + sub-departments) for Admin selector/filter,
   // or scoped department display for non-admins
