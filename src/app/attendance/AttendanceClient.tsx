@@ -1693,30 +1693,30 @@ export default function AttendanceClient({
           )}
         </div>
 
-        {/* Right side controls: Department Filter (for Admin/CEO) + Member Selector (in Calendar view) + Date Filter Button */}
+        {/* Right side controls: Department Filter (for Admin/CEO) + Member Selector (in Calendar view) */}
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           {/* Department Filter for Admin, CEO, Data Analyst, or Managers with multiple sub-departments */}
           {(isGlobalAdmin || (isManagerOrAdmin && availableDepartments.length > 1)) && (
             <div className={cn(
-              "flex items-center gap-1 p-0.5 rounded-xl transition-all",
+              "flex items-center gap-1 px-1.5 py-1 rounded-xl transition-all h-9",
               isSimple
                 ? "bg-white border border-[#E8E5DF] shadow-xs"
                 : isSunrise
                   ? "bg-white/85 backdrop-blur-xl border border-white/95 shadow-[0_4px_16px_rgba(170,110,45,0.06)]"
                   : "bg-white/30 backdrop-blur-xl border border-white/50 shadow-xs"
             )}>
-              <span className="text-[11px] font-bold text-gray-500 pl-2 flex items-center gap-1 shrink-0">
-                <Building2 className="h-3.5 w-3.5 text-[#CC9630]" /> Dept:
-              </span>
               <Select value={selectedDepartment} onValueChange={(val) => { if (val) setSelectedDepartment(val); }}>
-                <SelectTrigger className={cn(
-                  "h-7 min-w-[160px] font-bold text-xs text-gray-800 border-none bg-transparent shadow-none focus:ring-0",
-                  isSimple ? "text-gray-900" : "text-gray-900"
-                )}>
-                  <SelectValue placeholder="Select Department Page">
+                <SelectTrigger
+                  size="sm"
+                  className="h-7 w-auto max-w-[220px] px-1.5 py-0 font-bold text-xs text-gray-900 border-none bg-transparent shadow-none focus:ring-0 focus-visible:ring-0 cursor-pointer"
+                >
+                  <span className="text-[11px] font-bold text-gray-500 flex items-center gap-1 shrink-0">
+                    <Building2 className="h-3.5 w-3.5 text-[#CC9630]" /> Dept:
+                  </span>
+                  <SelectValue placeholder="Department" className="truncate">
                     {selectedDepartment === 'all'
-                      ? `🏢 All Departments (${teamMembers.length})`
-                      : `Pg ${currentDeptPageIndex + 1}: ${selectedDepartment}`}
+                      ? `All (${teamMembers.length})`
+                      : selectedDepartment}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent className={cn(
@@ -1751,7 +1751,7 @@ export default function AttendanceClient({
                   size="sm"
                   variant="ghost"
                   onClick={() => setSelectedDepartment('all')}
-                  className="h-6 px-1.5 text-[10px] font-bold text-amber-700 hover:text-amber-900 hover:bg-amber-100/60 rounded-md mr-1 cursor-pointer"
+                  className="h-6 px-1.5 text-[10px] font-bold text-amber-700 hover:text-amber-900 hover:bg-amber-100/60 rounded-md cursor-pointer shrink-0"
                   title="View all departments"
                 >
                   All
@@ -1763,23 +1763,25 @@ export default function AttendanceClient({
           {/* Member Selector (when in Monthly Calendar view) */}
           {activeTab === 'calendar' && isManagerOrAdmin && (
             <div className={cn(
-              "flex items-center gap-1.5 p-0.5 rounded-xl transition-all",
+              "flex items-center gap-1 px-1.5 py-1 rounded-xl transition-all h-9",
               isSimple
                 ? "bg-white border border-[#E8E5DF] shadow-xs"
-                : "bg-white/30 backdrop-blur-xl border border-white/50 shadow-xs"
+                : isSunrise
+                  ? "bg-white/85 backdrop-blur-xl border border-white/95 shadow-[0_4px_16px_rgba(170,110,45,0.06)]"
+                  : "bg-white/30 backdrop-blur-xl border border-white/50 shadow-xs"
             )}>
-              <span className="text-[11px] font-bold text-gray-500 pl-2 flex items-center gap-1">
-                <User className="h-3.5 w-3.5 text-[#CC9630]" /> View Member:
-              </span>
               <Select value={selectedUserId} onValueChange={(val) => { if (val) setSelectedUserId(val); }}>
-                <SelectTrigger className={cn(
-                  "h-7 min-w-[190px] font-bold text-xs text-gray-800 border-none bg-transparent shadow-none focus:ring-0",
-                  isSimple ? "border-gray-200 bg-white" : "bg-white/30 backdrop-blur-md border-white/50"
-                )}>
-                  <SelectValue placeholder="Select Team Member">
+                <SelectTrigger
+                  size="sm"
+                  className="h-7 w-auto max-w-[250px] px-1.5 py-0 font-bold text-xs text-gray-900 border-none bg-transparent shadow-none focus:ring-0 focus-visible:ring-0 cursor-pointer"
+                >
+                  <span className="text-[11px] font-bold text-gray-500 flex items-center gap-1 shrink-0">
+                    <User className="h-3.5 w-3.5 text-[#CC9630]" /> Member:
+                  </span>
+                  <SelectValue placeholder="Select Member" className="truncate">
                     {selectedUserId === currentUser.id
-                      ? `👤 My Own (${currentUser.name})`
-                      : teamMembers.find(m => m.id === selectedUserId)?.name || 'Select Team Member'}
+                      ? `${currentUser.name} (Me)`
+                      : teamMembers.find(m => m.id === selectedUserId)?.name || 'Select Member'}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent className={cn(
