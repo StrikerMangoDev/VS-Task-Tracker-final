@@ -429,10 +429,15 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
               cutoffToday.setHours(19, 15, 0, 0);
               const isOverdue = !isSunday && now > cutoffToday && currentStatus !== 'COMPLETED' && currentStatus !== 'VERIFIED';
 
+              const recStartObj = task.startDate ? new Date(task.startDate) : (task.createdAt ? new Date(task.createdAt) : new Date());
+              const recStartStr = !isNaN(recStartObj.getTime()) ? format(recStartObj, 'dd MMM yyyy') : format(now, 'dd MMM yyyy');
+              const recDueObj = task.dueDate ? new Date(task.dueDate) : now;
+              const recDueStr = !isNaN(recDueObj.getTime()) ? format(recDueObj, 'dd MMM yyyy') : format(now, 'dd MMM yyyy');
+
               return (
                 <>
                   <span className="px-3.5 py-2.5 rounded-2xl text-xs md:text-sm font-bold border border-emerald-200 bg-emerald-50 text-emerald-800 shadow-sm flex items-center gap-1.5">
-                    🚀 Daily: 10:00 AM (Office Start)
+                    🚀 Daily: {recStartStr}
                   </span>
                   <span className="px-3.5 py-2.5 rounded-2xl text-xs md:text-sm font-bold border border-indigo-200 bg-indigo-50 text-indigo-800 shadow-sm flex items-center gap-1.5">
                     🗓️ Daily (Mon–Sat)
@@ -440,7 +445,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
                   <span className={`px-4 py-2.5 rounded-2xl text-xs md:text-sm font-extrabold border shadow-sm flex items-center gap-2 ${
                     isSunday ? 'bg-gray-100 text-gray-700 border-gray-200' : isOverdue ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-amber-100/90 text-amber-900 border-amber-200'
                   }`}>
-                    {isSunday ? '🏖️ Sunday Off (No Assignment)' : '📅 Due: Today, 07:15 PM (Office End)'}
+                    {isSunday ? '🏖️ Sunday Off (No Assignment)' : `📅 Due: ${recDueStr}`}
                     {isOverdue && (
                       <span className="text-[10px] bg-rose-600 text-white font-black px-2 py-0.5 rounded-full ml-1 animate-pulse">
                         DUE
@@ -459,11 +464,15 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
               const cutoffToday = new Date();
               cutoffToday.setHours(19, 15, 0, 0);
               const isOverdue = isTodayScheduled && now > cutoffToday && currentStatus !== 'COMPLETED' && currentStatus !== 'VERIFIED';
+              const recStartObj = task.startDate ? new Date(task.startDate) : (task.createdAt ? new Date(task.createdAt) : now);
+              const recStartStr = !isNaN(recStartObj.getTime()) ? format(recStartObj, 'dd MMM yyyy') : format(now, 'dd MMM yyyy');
+              const recDueObj = task.dueDate ? new Date(task.dueDate) : now;
+              const recDueStr = !isNaN(recDueObj.getTime()) ? format(recDueObj, 'dd MMM yyyy') : format(now, 'dd MMM yyyy');
 
               return (
                 <>
                   <span className="px-3.5 py-2.5 rounded-2xl text-xs md:text-sm font-bold border border-blue-200 bg-blue-50 text-blue-800 shadow-sm flex items-center gap-1.5">
-                    🚀 Weekly: 10:00 AM (Office Start)
+                    🚀 Weekly: {recStartStr}
                   </span>
                   <span className="px-3.5 py-2.5 rounded-2xl text-xs md:text-sm font-bold border border-indigo-200 bg-indigo-50 text-indigo-800 shadow-sm flex items-center gap-1.5">
                     🗓️ {display}
@@ -471,7 +480,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
                   <span className={`px-4 py-2.5 rounded-2xl text-xs md:text-sm font-extrabold border shadow-sm flex items-center gap-2 ${
                     !isTodayScheduled ? 'bg-gray-100 text-gray-700 border-gray-200' : isOverdue ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-amber-100/90 text-amber-900 border-amber-200'
                   }`}>
-                    {!isTodayScheduled ? '⏸️ Not Scheduled Today' : '📅 Due: Today, 07:15 PM (Office End)'}
+                    {!isTodayScheduled ? '⏸️ Not Scheduled Today' : `📅 Due: ${recDueStr}`}
                     {isOverdue && (
                       <span className="text-[10px] bg-rose-600 text-white font-black px-2 py-0.5 rounded-full ml-1 animate-pulse">
                         DUE
@@ -495,11 +504,15 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
               const cutoffToday = new Date();
               cutoffToday.setHours(19, 15, 0, 0);
               const isOverdue = isTodayScheduled && now > cutoffToday && currentStatus !== 'COMPLETED' && currentStatus !== 'VERIFIED';
+              const recStartObj = task.startDate ? new Date(task.startDate) : (task.createdAt ? new Date(task.createdAt) : now);
+              const recStartStr = !isNaN(recStartObj.getTime()) ? format(recStartObj, 'dd MMM yyyy') : format(now, 'dd MMM yyyy');
+              const recDueObj = task.dueDate ? new Date(task.dueDate) : now;
+              const recDueStr = !isNaN(recDueObj.getTime()) ? format(recDueObj, 'dd MMM yyyy') : format(now, 'dd MMM yyyy');
 
               return (
                 <>
                   <span className="px-3.5 py-2.5 rounded-2xl text-xs md:text-sm font-bold border border-purple-200 bg-purple-50 text-purple-800 shadow-sm flex items-center gap-1.5">
-                    🚀 Monthly: 10:00 AM (Office Start)
+                    🚀 Monthly: {recStartStr}
                   </span>
                   <span className="px-3.5 py-2.5 rounded-2xl text-xs md:text-sm font-bold border border-indigo-200 bg-indigo-50 text-indigo-800 shadow-sm flex items-center gap-1.5">
                     🗓️ {display}
@@ -507,7 +520,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
                   <span className={`px-4 py-2.5 rounded-2xl text-xs md:text-sm font-extrabold border shadow-sm flex items-center gap-2 ${
                     !isTodayScheduled ? 'bg-gray-100 text-gray-700 border-gray-200' : isOverdue ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-amber-100/90 text-amber-900 border-amber-200'
                   }`}>
-                    {!isTodayScheduled ? '⏸️ Not Scheduled Today' : '📅 Due: Today, 07:15 PM (Office End)'}
+                    {!isTodayScheduled ? '⏸️ Not Scheduled Today' : `📅 Due: ${recDueStr}`}
                     {isOverdue && (
                       <span className="text-[10px] bg-rose-600 text-white font-black px-2 py-0.5 rounded-full ml-1 animate-pulse">
                         DUE
@@ -5074,7 +5087,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
 
                                                 {row.timelineType === 'DAILY' && (
                                                   <p className="text-[11px] text-amber-900 bg-amber-50/90 p-2.5 rounded-xl border border-amber-200/80 leading-relaxed font-medium">
-                                                    🔄 Daily task starts today and automatically re-assigns every workday (Mon–Sat, excluding Sundays) during office hours (10:00 AM – 07:15 PM) until deleted.
+                                                    🔄 Daily task starts today and automatically re-assigns every workday (Mon–Sat, excluding Sundays) until deleted.
                                                   </p>
                                                 )}
 
@@ -5176,7 +5189,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                                       </div>
                                                     </div>
                                                     <p className="text-[11px] text-purple-900 bg-purple-50/90 p-2.5 rounded-xl border border-purple-200/80 leading-relaxed font-medium mt-2">
-                                                      🗓️ Task will auto-assign and run from Day {row.monthStartDay || row.monthDay || 1} to Day {row.monthEndDay || row.monthStartDay || row.monthDay || 1} of every month during office hours (10:00 AM – 07:15 PM).
+                                                      🗓️ Task will auto-assign and run from Day {row.monthStartDay || row.monthDay || 1} to Day {row.monthEndDay || row.monthStartDay || row.monthDay || 1} of every month.
                                                     </p>
                                                   </div>
                                                 )}
@@ -5188,16 +5201,11 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                         {/* Start Date & Time */}
                                         <div>
                                           <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center justify-between">
-                                            <span>{(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') ? 'Start Time (Office Hours)' : 'Start Date & Time'} <span className="text-red-500">*</span></span>
-                                            {(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') && (
-                                              <span className="text-[10px] text-amber-800 font-bold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-300/50">
-                                                ⏰ 10:00 AM
-                                              </span>
-                                            )}
+                                            <span>{(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') ? 'Start Date' : 'Start Date & Time'} <span className="text-red-500">*</span></span>
                                           </label>
                                           {(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') ? (
                                             <div className="h-10 px-3.5 bg-amber-500/5 border border-amber-300/60 rounded-xl flex items-center justify-between text-xs font-bold text-amber-900 select-none shadow-xs">
-                                              <span>10:00 AM (Office Start)</span>
+                                              <span>{format(new Date(), 'dd MMM yyyy')}</span>
                                               <span className="text-[10px] bg-amber-200/70 text-amber-800 font-extrabold px-2 py-0.5 rounded-full">
                                                 {row.timelineType === 'DAILY' ? 'Auto Daily' : row.timelineType === 'WEEKLY' ? 'Auto Weekly' : 'Auto Monthly'}
                                               </span>
@@ -5216,16 +5224,11 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                         {/* Due Date & Time */}
                                         <div>
                                           <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center justify-between">
-                                            <span>{(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') ? 'Due Time (Office Hours)' : 'Due Date & Time'} <span className="text-red-500">*</span></span>
-                                            {(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') && (
-                                              <span className="text-[10px] text-amber-800 font-bold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-300/50">
-                                                ⏰ 07:15 PM
-                                              </span>
-                                            )}
+                                            <span>{(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') ? 'Due Date' : 'Due Date & Time'} <span className="text-red-500">*</span></span>
                                           </label>
                                           {(row.timelineType === 'DAILY' || row.timelineType === 'WEEKLY' || row.timelineType === 'MONTHLY') ? (
                                             <div className="h-10 px-3.5 bg-amber-500/5 border border-amber-300/60 rounded-xl flex items-center justify-between text-xs font-bold text-amber-900 select-none shadow-xs">
-                                              <span>07:15 PM (Office End)</span>
+                                              <span>{format(new Date(), 'dd MMM yyyy')}</span>
                                               <span className="text-[10px] bg-amber-200/70 text-amber-800 font-extrabold px-2 py-0.5 rounded-full">
                                                 {row.timelineType === 'DAILY' ? 'Auto Daily' : row.timelineType === 'WEEKLY' ? 'Auto Weekly' : 'Auto Monthly'}
                                               </span>
@@ -5246,7 +5249,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                         <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50/50 border border-amber-200/80 text-amber-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
                                           <span className="text-base">✨</span>
                                           <span>
-                                            <strong className="font-bold text-amber-950">Daily Recurring Task:</strong> Starting today, this task auto-assigns every workday (Mon–Sat, excluding Sundays) for office hours (10:00 AM – 07:15 PM) until deleted. Neither start date nor due date required.
+                                            <strong className="font-bold text-amber-950">Daily Recurring Task:</strong> Starting today, this task auto-assigns every workday (Mon–Sat, excluding Sundays) until deleted. Neither start date nor due date required.
                                           </span>
                                         </div>
                                       )}
@@ -5255,7 +5258,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                         <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-50 to-indigo-50/50 border border-blue-200/80 text-blue-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
                                           <span className="text-base">🗓️</span>
                                           <span>
-                                            <strong className="font-bold text-blue-950">Weekly Recurring Task:</strong> Auto-assigns every week on selected working days ({row.weekDays && row.weekDays.length > 0 ? (row.weekDays.length === 7 ? 'All Days' : row.weekDays.map(d => d.slice(0, 3)).join(', ')) : 'Select Days'}) for office hours (10:00 AM – 07:15 PM) until deleted. Neither start date nor due date required.
+                                            <strong className="font-bold text-blue-950">Weekly Recurring Task:</strong> Auto-assigns every week on selected working days ({row.weekDays && row.weekDays.length > 0 ? (row.weekDays.length === 7 ? 'All Days' : row.weekDays.map(d => d.slice(0, 3)).join(', ')) : 'Select Days'}) until deleted. Neither start date nor due date required.
                                           </span>
                                         </div>
                                       )}
@@ -5264,7 +5267,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                         <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-purple-50 to-pink-50/50 border border-purple-200/80 text-purple-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
                                           <span className="text-base">🗓️</span>
                                           <span>
-                                            <strong className="font-bold text-purple-950">Monthly Recurring Task:</strong> Auto-assigns every month between Day {row.monthStartDay || row.monthDay || 1} and Day {row.monthEndDay || row.monthStartDay || row.monthDay || 1} for office hours (10:00 AM – 07:15 PM) until deleted. Neither start date nor due date required.
+                                            <strong className="font-bold text-purple-950">Monthly Recurring Task:</strong> Auto-assigns every month between Day {row.monthStartDay || row.monthDay || 1} and Day {row.monthEndDay || row.monthStartDay || row.monthDay || 1} until deleted. Neither start date nor due date required.
                                           </span>
                                         </div>
                                       )}
@@ -7673,19 +7676,20 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                 )}
                               </td>
                               <td className="p-3 text-center text-xs font-mono text-gray-600 whitespace-nowrap">
-                                {timelineType === 'DAILY' ? (
-                                  <span className="font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                                    Daily (10:00 AM)
-                                  </span>
-                                ) : timelineType === 'WEEKLY' ? (
-                                  <span className="font-semibold text-blue-800 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
-                                    Weekly (10:00 AM)
-                                  </span>
-                                ) : timelineType === 'MONTHLY' ? (
-                                  <span className="font-semibold text-purple-800 bg-purple-50 px-2 py-0.5 rounded-md border border-purple-200">
-                                    Monthly (10:00 AM)
-                                  </span>
-                                ) : (startDate ? format(new Date(startDate), 'dd MMM yyyy, hh:mm a') : (task.startDate ? format(new Date(task.startDate), 'dd MMM yyyy, hh:mm a') : '-'))}
+                                {(timelineType === 'DAILY' || timelineType === 'WEEKLY' || timelineType === 'MONTHLY') ? (() => {
+                                  const recStart = startDate ? new Date(startDate) : (task.startDate ? new Date(task.startDate) : (task.createdAt ? new Date(task.createdAt) : null));
+                                  const dateLabel = recStart && !isNaN(recStart.getTime()) ? format(recStart, 'dd MMM yyyy') : '-';
+                                  const badgeStyle = timelineType === 'DAILY'
+                                    ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                                    : timelineType === 'WEEKLY'
+                                      ? 'text-blue-800 bg-blue-50 border-blue-200'
+                                      : 'text-purple-800 bg-purple-50 border-purple-200';
+                                  return (
+                                    <span className={`font-semibold px-2 py-0.5 rounded-md border ${badgeStyle}`}>
+                                      {dateLabel}
+                                    </span>
+                                  );
+                                })() : (startDate ? format(new Date(startDate), 'dd MMM yyyy, hh:mm a') : (task.startDate ? format(new Date(task.startDate), 'dd MMM yyyy, hh:mm a') : '-'))}
                               </td>
                               <td className="p-3 text-center whitespace-nowrap">
                                 <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${
@@ -7701,19 +7705,22 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                 </span>
                               </td>
                               <td className="p-3 text-center text-xs font-mono text-gray-600 whitespace-nowrap">
-                                {timelineType === 'DAILY' ? (
-                                  <span className="font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                                    Daily (07:15 PM)
-                                  </span>
-                                ) : timelineType === 'WEEKLY' ? (
-                                  <span className="font-semibold text-indigo-800 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
-                                    Weekly (07:15 PM)
-                                  </span>
-                                ) : timelineType === 'MONTHLY' ? (
-                                  <span className="font-semibold text-purple-800 bg-purple-50 px-2 py-0.5 rounded-md border border-purple-200">
-                                    Monthly (07:15 PM)
-                                  </span>
-                                ) : (task.dueDate ? format(new Date(task.dueDate), 'dd MMM yyyy, hh:mm a') : 'No Due Date')}
+                                {(timelineType === 'DAILY' || timelineType === 'WEEKLY' || timelineType === 'MONTHLY') ? (() => {
+                                  const recDue = task.dueDate
+                                    ? new Date(task.dueDate)
+                                    : ((dateFilter === 'Custom' && dateRange.from) ? new Date(dateRange.to || dateRange.from) : new Date());
+                                  const dateLabel = recDue && !isNaN(recDue.getTime()) ? format(recDue, 'dd MMM yyyy') : '-';
+                                  const badgeStyle = timelineType === 'DAILY'
+                                    ? 'text-amber-800 bg-amber-50 border-amber-200'
+                                    : timelineType === 'WEEKLY'
+                                      ? 'text-indigo-800 bg-indigo-50 border-indigo-200'
+                                      : 'text-purple-800 bg-purple-50 border-purple-200';
+                                  return (
+                                    <span className={`font-semibold px-2 py-0.5 rounded-md border ${badgeStyle}`}>
+                                      {dateLabel}
+                                    </span>
+                                  );
+                                })() : (task.dueDate ? format(new Date(task.dueDate), 'dd MMM yyyy, hh:mm a') : 'No Due Date')}
                               </td>
                               <td className="p-3 text-center">
                                 <div className="flex flex-col items-center justify-center gap-1">
@@ -7863,9 +7870,13 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                             <span className="text-sm md:text-base font-bold text-gray-900 block truncate">{assignedUser?.name || 'Unassigned'}</span>
                                           </div>
                                           <div className="min-w-0">
-                                            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">Start Date & Time</span>
+                                            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">
+                                              {(timelineType === 'DAILY' || timelineType === 'WEEKLY' || timelineType === 'MONTHLY') ? 'Start Date' : 'Start Date & Time'}
+                                            </span>
                                             <span className="text-sm md:text-base font-mono font-bold text-gray-800 block">
-                                              {startDate ? format(new Date(startDate), 'dd MMM yyyy, hh:mm a') : (task.startDate ? format(new Date(task.startDate), 'dd MMM yyyy, hh:mm a') : 'Not Set')}
+                                              {(timelineType === 'DAILY' || timelineType === 'WEEKLY' || timelineType === 'MONTHLY')
+                                                ? format(new Date(startDate || task.startDate || task.createdAt || new Date()), 'dd MMM yyyy')
+                                                : (startDate ? format(new Date(startDate), 'dd MMM yyyy, hh:mm a') : (task.startDate ? format(new Date(task.startDate), 'dd MMM yyyy, hh:mm a') : 'Not Set'))}
                                             </span>
                                           </div>
                                           <div className="min-w-0">
@@ -7875,8 +7886,19 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                             </span>
                                           </div>
                                           <div className="min-w-0">
-                                            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">Due Date & Time</span>
-                                            <span className="text-sm md:text-base font-mono font-bold text-gray-800 block">{task.dueDate ? format(new Date(task.dueDate), 'dd MMM yyyy, hh:mm a') : 'No Due Date'}</span>
+                                            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">
+                                              {(timelineType === 'DAILY' || timelineType === 'WEEKLY' || timelineType === 'MONTHLY') ? 'Due Date' : 'Due Date & Time'}
+                                            </span>
+                                            <span className="text-sm md:text-base font-mono font-bold text-gray-800 block">
+                                              {(timelineType === 'DAILY' || timelineType === 'WEEKLY' || timelineType === 'MONTHLY')
+                                                ? format(
+                                                    task.dueDate
+                                                      ? new Date(task.dueDate)
+                                                      : ((dateFilter === 'Custom' && dateRange.from) ? new Date(dateRange.to || dateRange.from) : new Date()),
+                                                    'dd MMM yyyy'
+                                                  )
+                                                : (task.dueDate ? format(new Date(task.dueDate), 'dd MMM yyyy, hh:mm a') : 'No Due Date')}
+                                            </span>
                                           </div>
                                           {(task.status === 'COMPLETED' || task.status === 'VERIFIED') && (task.completedAt || task.updatedAt) && (
                                             <div className="min-w-0">
@@ -8374,7 +8396,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
 
                             {editTimelineType === 'DAILY' && (
                               <p className="text-[11px] text-amber-900 bg-amber-50/90 p-2.5 rounded-xl border border-amber-200/80 leading-relaxed font-medium">
-                                🔄 Daily task starts today and automatically re-assigns every workday (Mon–Sat, excluding Sundays) during office hours (10:00 AM – 07:15 PM) until deleted.
+                                🔄 Daily task starts today and automatically re-assigns every workday (Mon–Sat, excluding Sundays) until deleted.
                               </p>
                             )}
 
@@ -8470,7 +8492,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                                   </div>
                                 </div>
                                 <p className="text-[11px] text-purple-900 bg-purple-50/90 p-2.5 rounded-xl border border-purple-200/80 leading-relaxed font-medium mt-2">
-                                  🗓️ Task will auto-assign and run from Day {editMonthStartDay || editMonthDay || 1} to Day {editMonthEndDay || editMonthStartDay || editMonthDay || 1} of every month during office hours (10:00 AM – 07:15 PM).
+                                  🗓️ Task will auto-assign and run from Day {editMonthStartDay || editMonthDay || 1} to Day {editMonthEndDay || editMonthStartDay || editMonthDay || 1} of every month.
                                 </p>
                               </div>
                             )}
@@ -8482,16 +8504,11 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                     {/* Start Date & Time */}
                     <div>
                       <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center justify-between">
-                        <span>{(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') ? 'Start Time (Office Hours)' : 'Start Date & Time'} <span className="text-red-500">*</span></span>
-                        {(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') && (
-                          <span className="text-[10px] text-amber-800 font-bold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-300/50">
-                            ⏰ 10:00 AM
-                          </span>
-                        )}
+                        <span>{(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') ? 'Start Date' : 'Start Date & Time'} <span className="text-red-500">*</span></span>
                       </label>
                       {(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') ? (
                         <div className="h-10 px-3.5 bg-amber-500/5 border border-amber-300/60 rounded-xl flex items-center justify-between text-xs font-bold text-amber-900 select-none shadow-xs">
-                          <span>10:00 AM (Office Start)</span>
+                          <span>{editStartDate && !isNaN(new Date(editStartDate).getTime()) ? format(new Date(editStartDate), 'dd MMM yyyy') : format(new Date(), 'dd MMM yyyy')}</span>
                           <span className="text-[10px] bg-amber-200/70 text-amber-800 font-extrabold px-2 py-0.5 rounded-full">
                             {editTimelineType === 'DAILY' ? 'Auto Daily' : editTimelineType === 'WEEKLY' ? 'Auto Weekly' : 'Auto Monthly'}
                           </span>
@@ -8510,16 +8527,11 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                     {/* Due Date & Time */}
                     <div>
                       <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center justify-between">
-                        <span>{(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') ? 'Due Time (Office Hours)' : 'Due Date & Time'} <span className="text-red-500">*</span></span>
-                        {(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') && (
-                          <span className="text-[10px] text-amber-800 font-bold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-300/50">
-                            ⏰ 07:15 PM
-                          </span>
-                        )}
+                        <span>{(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') ? 'Due Date' : 'Due Date & Time'} <span className="text-red-500">*</span></span>
                       </label>
                       {(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') ? (
                         <div className="h-10 px-3.5 bg-amber-500/5 border border-amber-300/60 rounded-xl flex items-center justify-between text-xs font-bold text-amber-900 select-none shadow-xs">
-                          <span>07:15 PM (Office End)</span>
+                          <span>{editDueDate && !isNaN(new Date(editDueDate).getTime()) ? format(new Date(editDueDate), 'dd MMM yyyy') : format(new Date(), 'dd MMM yyyy')}</span>
                           <span className="text-[10px] bg-amber-200/70 text-amber-800 font-extrabold px-2 py-0.5 rounded-full">
                             {editTimelineType === 'DAILY' ? 'Auto Daily' : editTimelineType === 'WEEKLY' ? 'Auto Weekly' : 'Auto Monthly'}
                           </span>
@@ -8551,7 +8563,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                     <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50/50 border border-amber-200/80 text-amber-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
                       <span className="text-base">✨</span>
                       <span>
-                        <strong className="font-bold text-amber-950">Daily Recurring Task:</strong> Starting today, this task auto-assigns every workday (Mon–Sat, excluding Sundays) for office hours (10:00 AM – 07:15 PM) until deleted. Neither start date nor due date required.
+                        <strong className="font-bold text-amber-950">Daily Recurring Task:</strong> Starting today, this task auto-assigns every workday (Mon–Sat, excluding Sundays) until deleted. Neither start date nor due date required.
                       </span>
                     </div>
                   )}
@@ -8560,7 +8572,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                     <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-50 to-indigo-50/50 border border-blue-200/80 text-blue-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
                       <span className="text-base">🗓️</span>
                       <span>
-                        <strong className="font-bold text-blue-950">Weekly Recurring Task:</strong> Auto-assigns every week on selected working days ({editWeekDays && editWeekDays.length > 0 ? (editWeekDays.length === 7 ? 'All Days' : editWeekDays.map(d => d.slice(0, 3)).join(', ')) : 'Select Days'}) for office hours (10:00 AM – 07:15 PM) until deleted. Neither start date nor due date required.
+                        <strong className="font-bold text-blue-950">Weekly Recurring Task:</strong> Auto-assigns every week on selected working days ({editWeekDays && editWeekDays.length > 0 ? (editWeekDays.length === 7 ? 'All Days' : editWeekDays.map(d => d.slice(0, 3)).join(', ')) : 'Select Days'}) until deleted. Neither start date nor due date required.
                       </span>
                     </div>
                   )}
@@ -8569,7 +8581,7 @@ export default function TeamReportDashboard({ teamReports, tasks = [], modules, 
                     <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-purple-50 to-pink-50/50 border border-purple-200/80 text-purple-900 text-xs font-medium flex items-center gap-2 shadow-2xs">
                       <span className="text-base">🗓️</span>
                       <span>
-                        <strong className="font-bold text-purple-950">Monthly Recurring Task:</strong> Auto-assigns every month between Day {editMonthStartDay || editMonthDay || 1} and Day {editMonthEndDay || editMonthStartDay || editMonthDay || 1} for office hours (10:00 AM – 07:15 PM) until deleted. Neither start date nor due date required.
+                        <strong className="font-bold text-purple-950">Monthly Recurring Task:</strong> Auto-assigns every month between Day {editMonthStartDay || editMonthDay || 1} and Day {editMonthEndDay || editMonthStartDay || editMonthDay || 1} until deleted. Neither start date nor due date required.
                       </span>
                     </div>
                   )}

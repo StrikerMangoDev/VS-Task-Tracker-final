@@ -164,7 +164,7 @@ export async function createTeamTask(data: {
       userName: creator?.name || 'Manager',
       userRole: creator?.role?.name || session.role,
       action: 'TASK_CREATED',
-      details: isRecurring ? `${data.frequency === 'WEEKLY' ? 'Weekly' : 'Daily'} Recurring task created (auto-repeats 10:00 AM - 07:15 PM)` : `Task created and assigned with due date: ${data.dueDate ? format(new Date(data.dueDate), 'dd MMM yyyy, hh:mm a') : 'No Due Date'}`
+      details: isRecurring ? `${data.frequency === 'WEEKLY' ? 'Weekly' : 'Daily'} Recurring task created (auto-repeats)` : `Task created and assigned with due date: ${data.dueDate ? format(new Date(data.dueDate), 'dd MMM yyyy, hh:mm a') : 'No Due Date'}`
     });
 
     if (task.assignedToId) {
