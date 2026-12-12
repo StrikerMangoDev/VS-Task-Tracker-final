@@ -263,6 +263,8 @@ export default function PointsClient({
   }, [isGlobalAdmin, isSuperManager, currentUser.id]);
 
   const [selectedDepartment, setSelectedDepartment] = useState<string>('all');
+  const [selectedTeamMemberFilter, setSelectedTeamMemberFilter] = useState<string>('all');
+  const [selectedRecordedByFilter, setSelectedRecordedByFilter] = useState<string>('all');
 
   const getMainDeptName = useCallback((m: TeamMember) => {
     return m.department?.parent?.name || m.department?.name || 'Department';
@@ -309,6 +311,42 @@ export default function PointsClient({
     const memberIdSet = new Set(filteredTeamMembers.map((m) => m.id));
     return records.filter((r) => memberIdSet.has(r.memberId));
   }, [records, filteredTeamMembers, selectedDepartment]);
+
+  const historyTeamMemberOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of filteredTeamMembers) {
+      map.set(m.id, m.name);
+    }
+    for (const r of filteredRecords) {
+      if (r.memberId && r.memberName && !map.has(r.memberId)) {
+        map.set(r.memberId, r.memberName);
+      }
+    }
+    return Array.from(map.entries())
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [filteredTeamMembers, filteredRecords]);
+
+  const historyRecordedByOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of filteredRecords) {
+      const name = (r.recordedBy || '').trim();
+      if (name) set.add(name);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [filteredRecords]);
+
+  const historyDisplayedRecords = useMemo(() => {
+    return filteredRecords.filter((r) => {
+      if (selectedTeamMemberFilter !== 'all' && r.memberId !== selectedTeamMemberFilter) {
+        return false;
+      }
+      if (selectedRecordedByFilter !== 'all' && (r.recordedBy || '').trim() !== selectedRecordedByFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [filteredRecords, selectedTeamMemberFilter, selectedRecordedByFilter]);
 
   // Synchronize records with the database on mount
   useEffect(() => {
@@ -486,33 +524,6 @@ export default function PointsClient({
   // Pending records awaiting verification
   const pendingRecords = useMemo(() => {
     return records.filter(r => r.status === 'PENDING');
-  }, [records]);
-
-  // Calculate Member Totals (Strict Rule: Only APPROVED deductions subtract from score!)
-  const memberPointMap = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const m of teamMembers) {
-      map.set(m.id, 100);
-    }
-    for (const r of records) {
-      if (r.status === 'APPROVED' || !r.status) {
-        const current = map.get(r.memberId) ?? 100;
-        map.set(r.memberId, Math.max(0, current - r.pointsDeducted));
-      }
-    }
-    return map;
-  }, [teamMembers, records]);
-
-  // Pending deductions per member (awaiting Super Admin)
-  const memberPendingMap = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const r of records) {
-      if (r.status === 'PENDING') {
-        const current = map.get(r.memberId) ?? 0;
-        map.set(r.memberId, Number((current + r.pointsDeducted).toFixed(2)));
-      }
-    }
-    return map;
   }, [records]);
 
   // Super Admin Verification (Approve or Deny) - Opens On-Screen Popup Modal
@@ -903,129 +914,6 @@ export default function PointsClient({
       {/* TAB 4: EVALUATIONS & DEDUCTION RECORDS (Scoped by role) */}
       {activeTab === 'team' && teamMembers.length > 0 && (
         <div className="space-y-6 animate-in fade-in duration-200">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-lg sm:text-xl font-bold text-gray-900 flex items-center gap-2">
-                <UserCheck className="h-5 w-5 text-indigo-600" />
-                <span>
-                  {isTeamMember
-                    ? `My Performance Points & Deductions (${currentMonthStr})`
-                    : isDataAnalyst
-                      ? `All Departments Performance Points (${currentMonthStr})`
-                      : `Team Member Performance Points (${currentMonthStr})`}
-                </span>
-              </h2>
-              <p className="text-xs text-gray-700 font-semibold mt-1">
-                {isTeamMember
-                  ? 'View your monthly point balance, deducted points, cut reasons, and verification status.'
-                  : isDataAnalyst
-                    ? 'Company-wide visibility across all departments showing employee scores, point deductions, and reasons.'
-                    : isManagerPointViewRole(currentUser.role)
-                      ? `Monitor point status and recorded deductions for your department (${currentUser.departmentName}) and yourself.`
-                      : 'Monitor team point status, review recorded deductions, and manage evaluations as outlined in Section 5.'}
-              </p>
-            </div>
-
-            {manageableMembers.length > 0 && (
-              <button
-                type="button"
-                onClick={() => handleOpenDeductModal(manageableMembers[0].id)}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all shadow-md shadow-indigo-600/20 cursor-pointer self-start sm:self-auto"
-              >
-                <Plus className="h-4 w-4" />
-                <span>Record Point Deduction</span>
-              </button>
-            )}
-          </div>
-
-          {/* Team Members Score Cards */}
-          <div className={cn(
-            "grid gap-4",
-            isTeamMember ? "grid-cols-1 max-w-md" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
-          )}>
-            {filteredTeamMembers.map((member) => {
-              const currentPts = memberPointMap.get(member.id) ?? 100;
-              const memberTier = RATING_TIERS.find(t => currentPts >= t.min && currentPts <= t.max) || RATING_TIERS[4];
-              const memberRecords = filteredRecords.filter(r => r.memberId === member.id);
-              const isAllowedToDeduct = canDeductForMember(member);
-
-              return (
-                <div
-                  key={member.id}
-                  className="rounded-2xl p-5 border flex flex-col justify-between hover:shadow-lg transition-all bg-white/50 backdrop-blur-md border-white/60 shadow-sm"
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-3 mb-2">
-                      <div>
-                        <h4 className="font-extrabold text-gray-950 text-base">{member.name}</h4>
-                        <p className="text-xs font-bold text-gray-700">{member.department?.name || 'Department'}</p>
-                      </div>
-
-                      <div className="text-right">
-                        <div className="text-2xl font-black text-gray-950">{currentPts}</div>
-                        <div className="text-[10px] text-gray-600 uppercase font-black">/ 100 Pts</div>
-                      </div>
-                    </div>
-
-                    {/* Reporting Manager Info */}
-                    <div className="mb-3">
-                      {member.manager ? (
-                        <div className="inline-flex items-center gap-1.5 text-xs font-bold text-gray-900 bg-white/70 border border-amber-200/80 px-2.5 py-1 rounded-md shadow-2xs">
-                          <Users className="h-3.5 w-3.5 text-[#CC9630]" />
-                          <span>Reports to: <strong className="text-gray-950 font-black">{member.manager.name}</strong></span>
-                        </div>
-                      ) : (
-                        <span className="text-[10px] text-gray-500 font-semibold italic">No manager assigned</span>
-                      )}
-                    </div>
-
-                    <div className="mb-2">
-                      <span className={cn("inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border", memberTier.badgeClass)}>
-                        {memberTier.rating}
-                      </span>
-                    </div>
-
-                    {/* Pending Verification Notice if any */}
-                    {(memberPendingMap.get(member.id) || 0) > 0 && (
-                      <div className="mb-3">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-black bg-amber-100/90 text-amber-950 border border-amber-300">
-                          <Clock className="h-3.5 w-3.5 text-amber-700 animate-pulse" />
-                          <span>⏳ {memberPendingMap.get(member.id)} pts pending verification</span>
-                        </span>
-                      </div>
-                    )}
-
-                    <div className="w-full h-2 rounded-full bg-gray-200/80 overflow-hidden mb-3">
-                      <div className={cn("h-full rounded-full", memberTier.barColor)} style={{ width: `${currentPts}%` }} />
-                    </div>
-                  </div>
-
-                  <div className="pt-3 border-t border-gray-200/60 flex items-center justify-between text-xs">
-                    <span className="text-gray-800 font-extrabold">
-                      {memberRecords.length} {memberRecords.length === 1 ? 'deduction' : 'deductions'}
-                    </span>
-                    {isAllowedToDeduct ? (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenDeductModal(member.id)}
-                        className="text-indigo-700 font-black hover:underline cursor-pointer flex items-center gap-0.5"
-                      >
-                        <Plus className="h-4 w-4" /> Deduct
-                      </button>
-                    ) : (
-                      <span
-                        className="text-gray-600 text-xs font-bold flex items-center gap-1 select-none"
-                        title={`Only ${member.manager?.name || 'Assigned Manager'} can cut points for this user`}
-                      >
-                        🔒 Manager Only
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
           {/* Super Admin Verification Alert Banner if pending */}
           {!isTeamMember && pendingRecords.length > 0 && (
             <div id="pending-approvals" className="p-4 rounded-3xl bg-amber-50/80 backdrop-blur-md border border-amber-300/80 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm scroll-mt-20">
@@ -1048,25 +936,94 @@ export default function PointsClient({
 
           {/* Recorded Deductions Log Table */}
           <div className="rounded-3xl p-6 bg-white/50 backdrop-blur-md border border-white/60 shadow-md">
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <h3 className="text-base font-black text-gray-950 flex items-center gap-2">
                 <FileText className="h-5 w-5 text-indigo-600" />
                 <span>
                   {isTeamMember
-                    ? `My Point Deduction Records (${filteredRecords.length})`
-                    : `Recorded Deductions History (${filteredRecords.length})`}
+                    ? `My Point Deduction Records (${historyDisplayedRecords.length})`
+                    : `Recorded Deductions History (${historyDisplayedRecords.length})`}
                 </span>
               </h3>
-              <span className="text-xs text-gray-700 font-bold bg-white/80 px-3 py-1 rounded-lg border border-gray-200/80 shadow-2xs">
-                Only Verified deductions subtract points
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {!isTeamMember && (
+                  <div className="flex items-center gap-1.5 bg-white border border-gray-200 rounded-xl px-2.5 h-9 shadow-2xs">
+                    <Users className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                    <label htmlFor="deduction-member-filter" className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">
+                      Member:
+                    </label>
+                    <select
+                      id="deduction-member-filter"
+                      value={selectedTeamMemberFilter}
+                      onChange={(e) => setSelectedTeamMemberFilter(e.target.value)}
+                      className="bg-transparent text-xs font-bold text-gray-900 focus:outline-none cursor-pointer pr-1 max-w-[150px]"
+                    >
+                      <option value="all">All Team Members</option>
+                      {historyTeamMemberOptions.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-1.5 bg-white border border-gray-200 rounded-xl px-2.5 h-9 shadow-2xs">
+                  <UserCheck className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                  <label htmlFor="deduction-recordedby-filter" className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">
+                    Recorded By:
+                  </label>
+                  <select
+                    id="deduction-recordedby-filter"
+                    value={selectedRecordedByFilter}
+                    onChange={(e) => setSelectedRecordedByFilter(e.target.value)}
+                    className="bg-transparent text-xs font-bold text-gray-900 focus:outline-none cursor-pointer pr-1 max-w-[150px]"
+                  >
+                    <option value="all">All Recorded By</option>
+                    {historyRecordedByOptions.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {(selectedTeamMemberFilter !== 'all' || selectedRecordedByFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTeamMemberFilter('all');
+                      setSelectedRecordedByFilter('all');
+                    }}
+                    className="h-9 px-2.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-extrabold cursor-pointer transition-colors"
+                  >
+                    Reset
+                  </button>
+                )}
+
+                <span className="text-xs text-gray-700 font-bold bg-white/80 px-3 py-1.5 rounded-lg border border-gray-200/80 shadow-2xs">
+                  Only Verified deductions subtract points
+                </span>
+                {manageableMembers.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenDeductModal(manageableMembers[0].id)}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all shadow-md shadow-indigo-600/20 cursor-pointer"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>Record Point Deduction</span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            {filteredRecords.length === 0 ? (
+            {historyDisplayedRecords.length === 0 ? (
               <div className="py-10 text-center text-gray-600 font-bold text-xs bg-white/50 rounded-2xl border border-dashed border-gray-300">
-                {isTeamMember
-                  ? 'No point deductions have been recorded for you this month. You currently have 100 points.'
-                  : 'No point deductions have been recorded for this month. All visible members currently have 100 points.'}
+                {selectedTeamMemberFilter !== 'all' || selectedRecordedByFilter !== 'all'
+                  ? 'No deduction records match the selected Team Member or Recorded By filter.'
+                  : isTeamMember
+                    ? 'No point deductions have been recorded for you this month. You currently have 100 points.'
+                    : 'No point deductions have been recorded for this month. All visible members currently have 100 points.'}
               </div>
             ) : (
               <div className="overflow-x-auto rounded-2xl border border-white/70 bg-white/60 backdrop-blur-xs">
@@ -1085,7 +1042,7 @@ export default function PointsClient({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-200/70 text-gray-900 bg-white/40">
-                    {filteredRecords.map((r) => {
+                    {historyDisplayedRecords.map((r) => {
                       return (
                         <tr key={r.id} className="hover:bg-white/70 transition-colors">
                           <td className="py-3.5 px-4 text-gray-950 font-bold whitespace-nowrap">{r.date}</td>
