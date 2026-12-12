@@ -412,6 +412,10 @@ export default function AttendanceClient({
 
   // Live ticking counter for working time
   const [nowTick, setNowTick] = useState(0);
+  const [expandedBreakSummary, setExpandedBreakSummary] = useState<{
+    userId: string;
+    category: 'overall' | 'lunch' | 'short' | 'tea' | 'meeting';
+  } | null>(null);
   useEffect(() => {
     setIsMounted(true);
     setNowTick(Date.now());
@@ -2515,57 +2519,277 @@ export default function AttendanceClient({
                           )}
                         </td>
                         <td className="py-1.5 px-2 text-center">
-                          {hasBreaks || record?.currentBreakStart ? (
-                            <div className="flex flex-col gap-1 items-center w-full">
-                              {breaksList.map((b: any, bIdx: number) => {
-                                const isMeeting = isMeetingBreakType(b.type, b.countsAsWorkingTime);
-                                const titleDetails = `${isMeeting ? 'Meeting' : 'Break'}: ${b.type}\nStart: ${formatTimeOnly(b.startTime, true)}\nEnd: ${b.endTime ? formatTimeOnly(b.endTime, true) : 'Ongoing'}\nDuration: ${formatDurationMinutes(b.durationSeconds)}${isMeeting ? ' (Counted in Working Hours)' : ''}${b.mom ? `\nMOM: ${b.mom}` : ''}`;
-                                return (
-                                  <div
-                                    key={bIdx}
-                                    title={titleDetails}
-                                    className={cn(
-                                      'inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-md border shadow-2xs transition-colors whitespace-nowrap',
-                                      isMeeting
-                                        ? 'bg-blue-500/10 text-blue-900 border-blue-300/70 hover:bg-blue-500/20'
-                                        : 'bg-amber-500/10 text-amber-900 border-amber-300/60 hover:bg-amber-500/20'
-                                    )}
-                                  >
-                                    <span className="shrink-0">
-                                      {isMeeting
-                                        ? '🤝'
-                                        : b.type?.toLowerCase().includes('lunch')
-                                          ? '🍱'
-                                          : b.type?.toLowerCase().includes('tea')
-                                            ? '☕'
-                                            : '⏱️'}
-                                    </span>
-                                    <span className="font-bold whitespace-nowrap">{b.type}:</span>
-                                    <span className="text-gray-700 font-mono text-[10px] whitespace-nowrap">{formatBreakTimeRange(b.startTime, b.endTime)}</span>
-                                    <span className={cn('font-extrabold whitespace-nowrap', isMeeting ? 'text-blue-700' : 'text-amber-800')}>
-                                      ({formatDurationMinutes(b.durationSeconds)}{isMeeting ? ' · Working' : ''})
-                                    </span>
-                                  </div>
-                                );
-                              })}
-                              {record?.currentBreakStart && (
-                                <div
-                                  title={`Started live ${isMeetingBreakType(record.currentBreakType) ? 'meeting' : 'break'} at ${formatTimeOnly(record.currentBreakStart, true)}`}
-                                  className={cn(
-                                    'inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-0.5 rounded-md border animate-pulse whitespace-nowrap',
-                                    isMeetingBreakType(record.currentBreakType)
-                                      ? 'bg-blue-500/20 text-blue-950 border-blue-400'
-                                      : 'bg-amber-500/20 text-amber-950 border-amber-400'
-                                  )}
-                                >
-                                  <span className="shrink-0">{isMeetingBreakType(record.currentBreakType) ? '🤝' : '☕'}</span>
-                                  <span className="whitespace-nowrap">{record.currentBreakType || 'Break'}:</span>
-                                  <span className="whitespace-nowrap font-mono text-[10px]">Started {formatTimeOnly(record.currentBreakStart, true)}</span>
-                                  <span className="text-rose-700 font-black whitespace-nowrap">(Live)</span>
+                          {hasBreaks || record?.currentBreakStart ? (() => {
+                            type BreakCat = 'overall' | 'lunch' | 'short' | 'tea' | 'meeting';
+                            const classifyBreak = (rawType?: string | null, countsAsWorking?: boolean | null): BreakCat | 'other' => {
+                              if (isMeetingBreakType(rawType, countsAsWorking)) return 'meeting';
+                              const t = (rawType || '').toLowerCase();
+                              if (t.includes('lunch')) return 'lunch';
+                              if (t.includes('short')) return 'short';
+                              if (t.includes('tea')) return 'tea';
+                              return 'other';
+                            };
+
+                            const liveStartMs = record?.currentBreakStart ? new Date(record.currentBreakStart).getTime() : 0;
+                            const hasLiveBreak = Boolean(record?.currentBreakStart && !Number.isNaN(liveStartMs));
+                            const liveElapsedSec = hasLiveBreak && isToday && isMounted && nowTick > liveStartMs
+                              ? Math.max(0, Math.floor((nowTick - liveStartMs) / 1000))
+                              : 0;
+                            const liveCat = hasLiveBreak ? classifyBreak(record?.currentBreakType) : null;
+
+                            let lunchSec = 0;
+                            let shortSec = 0;
+                            let teaSec = 0;
+                            let meetingSec = 0;
+                            let overallBreakSec = 0;
+                            let lunchCount = 0;
+                            let shortCount = 0;
+                            let teaCount = 0;
+                            let meetingCount = 0;
+                            let overallBreakCount = 0;
+
+                            for (const b of breaksList) {
+                              const dur = Math.max(0, Number(b.durationSeconds) || 0);
+                              const cat = classifyBreak(b.type, b.countsAsWorkingTime);
+                              if (cat === 'meeting') {
+                                meetingSec += dur;
+                                meetingCount += 1;
+                              } else {
+                                overallBreakSec += dur;
+                                overallBreakCount += 1;
+                                if (cat === 'lunch') {
+                                  lunchSec += dur;
+                                  lunchCount += 1;
+                                } else if (cat === 'short') {
+                                  shortSec += dur;
+                                  shortCount += 1;
+                                } else if (cat === 'tea') {
+                                  teaSec += dur;
+                                  teaCount += 1;
+                                }
+                              }
+                            }
+
+                            if (hasLiveBreak) {
+                              if (liveCat === 'meeting') {
+                                meetingSec += liveElapsedSec;
+                                meetingCount += 1;
+                              } else {
+                                overallBreakSec += liveElapsedSec;
+                                overallBreakCount += 1;
+                                if (liveCat === 'lunch') {
+                                  lunchSec += liveElapsedSec;
+                                  lunchCount += 1;
+                                } else if (liveCat === 'short') {
+                                  shortSec += liveElapsedSec;
+                                  shortCount += 1;
+                                } else if (liveCat === 'tea') {
+                                  teaSec += liveElapsedSec;
+                                  teaCount += 1;
+                                }
+                              }
+                            }
+
+                            const summaryButtons: Array<{
+                              key: BreakCat;
+                              emoji: string;
+                              label: string;
+                              count: number;
+                              seconds: number;
+                              tone: 'overall' | 'break' | 'meeting';
+                            }> = [
+                              { key: 'overall', emoji: '📋', label: 'Overall', count: overallBreakCount, seconds: overallBreakSec, tone: 'overall' },
+                              { key: 'lunch', emoji: '🍱', label: 'Lunch Break', count: lunchCount, seconds: lunchSec, tone: 'break' },
+                              { key: 'short', emoji: '⏱️', label: 'Short Break', count: shortCount, seconds: shortSec, tone: 'break' },
+                              { key: 'tea', emoji: '☕', label: 'Tea Break', count: teaCount, seconds: teaSec, tone: 'break' },
+                              { key: 'meeting', emoji: '🤝', label: 'Meeting Working', count: meetingCount, seconds: meetingSec, tone: 'meeting' },
+                            ];
+
+                            const activeCat =
+                              expandedBreakSummary?.userId === member.id
+                                ? expandedBreakSummary.category
+                                : null;
+
+                            const activeBtnMeta = activeCat
+                              ? summaryButtons.find((btn) => btn.key === activeCat) || null
+                              : null;
+
+                            const filteredBreaks = activeCat
+                              ? breaksList.filter((b: any) =>
+                                  activeCat === 'overall'
+                                    ? true
+                                    : classifyBreak(b.type, b.countsAsWorkingTime) === activeCat
+                                )
+                              : [];
+
+                            const showLiveInExpanded = Boolean(
+                              activeCat &&
+                              hasLiveBreak &&
+                              (activeCat === 'overall' || liveCat === activeCat)
+                            );
+
+                            return (
+                              <div className="flex flex-col items-center gap-1.5 w-full max-w-[490px] mx-auto">
+                                {/* 5 Category Summary Buttons */}
+                                <div className="flex flex-wrap items-center justify-center gap-1">
+                                  {summaryButtons.map((btn) => {
+                                    const isActive = activeCat === btn.key;
+                                    const isLiveThis =
+                                      hasLiveBreak &&
+                                      (btn.key === liveCat || (btn.key === 'overall' && liveCat !== 'meeting'));
+                                    const hasData =
+                                      btn.count > 0 ||
+                                      btn.seconds > 0 ||
+                                      isLiveThis ||
+                                      (btn.key === 'overall' && (breaksList.length > 0 || hasLiveBreak));
+
+                                    return (
+                                      <button
+                                        key={btn.key}
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedBreakSummary((prev) =>
+                                            prev?.userId === member.id && prev.category === btn.key
+                                              ? null
+                                              : { userId: member.id, category: btn.key }
+                                          )
+                                        }
+                                        title={`Click to view ${btn.label} summary (${btn.count} taken)`}
+                                        className={cn(
+                                          'inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-1 rounded-lg border transition-all cursor-pointer whitespace-nowrap',
+                                          isActive
+                                            ? btn.tone === 'meeting'
+                                              ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
+                                              : btn.tone === 'overall'
+                                                ? 'bg-slate-800 text-white border-slate-900 shadow-xs'
+                                                : 'bg-amber-600 text-white border-amber-700 shadow-xs'
+                                            : btn.tone === 'meeting'
+                                              ? 'bg-blue-500/10 text-blue-900 border-blue-300/70 hover:bg-blue-500/20'
+                                              : btn.tone === 'overall'
+                                                ? 'bg-slate-100 text-slate-800 border-slate-300/80 hover:bg-slate-200/70'
+                                                : 'bg-amber-500/10 text-amber-950 border-amber-300/70 hover:bg-amber-500/20',
+                                          !hasData && !isActive && 'opacity-60 hover:opacity-100'
+                                        )}
+                                      >
+                                        <span className="shrink-0">{btn.emoji}</span>
+                                        <span>{btn.label}</span>
+                                        <span
+                                          className={cn(
+                                            'font-mono text-[10px] font-black',
+                                            isActive
+                                              ? 'text-white/95'
+                                              : btn.tone === 'meeting'
+                                                ? 'text-blue-700'
+                                                : btn.tone === 'overall'
+                                                  ? 'text-slate-700'
+                                                  : 'text-amber-800'
+                                          )}
+                                        >
+                                          ({btn.count} • {formatDurationMinutes(btn.seconds)})
+                                        </span>
+                                        {isLiveThis && (
+                                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-ping" />
+                                        )}
+                                      </button>
+                                    );
+                                  })}
                                 </div>
-                              )}
-                            </div>
-                          ) : (
+
+                                {/* Detailed Summary Drawer shown when any of the 5 buttons is clicked */}
+                                {activeBtnMeta && (
+                                  <div className="w-full rounded-xl border border-amber-200/90 bg-white/95 p-2 shadow-xs text-left animate-in fade-in duration-150">
+                                    <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-gray-200/80">
+                                      <span className="text-[10px] font-black uppercase tracking-wider text-gray-700">
+                                        {activeBtnMeta.emoji} {activeBtnMeta.label} Summary •{' '}
+                                        {filteredBreaks.length + (showLiveInExpanded ? 1 : 0)}{' '}
+                                        {filteredBreaks.length + (showLiveInExpanded ? 1 : 0) === 1 ? 'entry' : 'entries'} •{' '}
+                                        {formatDurationMinutes(activeBtnMeta.seconds)}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setExpandedBreakSummary(null)}
+                                        className="text-xs font-black text-gray-400 hover:text-gray-800 px-1 leading-none cursor-pointer"
+                                        aria-label="Close break summary"
+                                      >
+                                        ×
+                                      </button>
+                                    </div>
+
+                                    {filteredBreaks.length === 0 && !showLiveInExpanded ? (
+                                      <div className="text-[11px] font-semibold text-gray-500 py-1 text-center">
+                                        No {activeBtnMeta.label.toLowerCase()} recorded on this date.
+                                      </div>
+                                    ) : (
+                                      <div className="flex flex-col gap-1 items-center">
+                                        {filteredBreaks.map((b: any, bIdx: number) => {
+                                          const isMeeting = isMeetingBreakType(b.type, b.countsAsWorkingTime);
+                                          const titleDetails = `${isMeeting ? 'Meeting' : 'Break'}: ${b.type}\nStart: ${formatTimeOnly(b.startTime, true)}\nEnd: ${b.endTime ? formatTimeOnly(b.endTime, true) : 'Ongoing'}\nDuration: ${formatDurationMinutes(b.durationSeconds)}${isMeeting ? ' (Counted in Working Hours)' : ''}${b.mom ? `\nMOM: ${b.mom}` : ''}`;
+                                          return (
+                                            <div
+                                              key={bIdx}
+                                              title={titleDetails}
+                                              className={cn(
+                                                'w-full flex flex-col gap-0.5 text-[10.5px] font-semibold px-2.5 py-1 rounded-md border shadow-2xs',
+                                                isMeeting
+                                                  ? 'bg-blue-500/10 text-blue-900 border-blue-300/70'
+                                                  : 'bg-amber-500/10 text-amber-900 border-amber-300/60'
+                                              )}
+                                            >
+                                              <div className="flex items-center justify-between gap-2 whitespace-nowrap">
+                                                <div className="inline-flex items-center gap-1 min-w-0">
+                                                  <span className="shrink-0">
+                                                    {isMeeting
+                                                      ? '🤝'
+                                                      : b.type?.toLowerCase().includes('lunch')
+                                                        ? '🍱'
+                                                        : b.type?.toLowerCase().includes('tea')
+                                                          ? '☕'
+                                                          : '⏱️'}
+                                                  </span>
+                                                  <span className="font-bold">{b.type}:</span>
+                                                  <span className="text-gray-700 font-mono text-[10px]">
+                                                    {formatBreakTimeRange(b.startTime, b.endTime)}
+                                                  </span>
+                                                </div>
+                                                <span className={cn('font-extrabold shrink-0', isMeeting ? 'text-blue-700' : 'text-amber-800')}>
+                                                  ({formatDurationMinutes(b.durationSeconds)}{isMeeting ? ' · Working' : ''})
+                                                </span>
+                                              </div>
+                                              {isMeeting && b.mom && (
+                                                <div className="text-[10px] text-blue-950/90 font-medium pl-5 whitespace-normal break-words">
+                                                  <span className="font-bold">MOM:</span> {b.mom}
+                                                </div>
+                                              )}
+                                            </div>
+                                          );
+                                        })}
+                                        {showLiveInExpanded && record?.currentBreakStart && (
+                                          <div
+                                            title={`Started live ${isMeetingBreakType(record.currentBreakType) ? 'meeting' : 'break'} at ${formatTimeOnly(record.currentBreakStart, true)}`}
+                                            className={cn(
+                                              'w-full inline-flex items-center justify-between gap-2 text-[10.5px] font-bold px-2.5 py-1 rounded-md border animate-pulse whitespace-nowrap',
+                                              isMeetingBreakType(record.currentBreakType)
+                                                ? 'bg-blue-500/20 text-blue-950 border-blue-400'
+                                                : 'bg-amber-500/20 text-amber-950 border-amber-400'
+                                            )}
+                                          >
+                                            <span className="inline-flex items-center gap-1">
+                                              <span>{isMeetingBreakType(record.currentBreakType) ? '🤝' : '☕'}</span>
+                                              <span>{record.currentBreakType || 'Break'}:</span>
+                                              <span className="font-mono text-[10px]">Started {formatTimeOnly(record.currentBreakStart, true)}</span>
+                                            </span>
+                                            <span className="text-rose-700 font-black">
+                                              (Live{liveElapsedSec > 0 ? ` · ${formatDurationMinutes(liveElapsedSec)}` : ''})
+                                            </span>
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })() : (
                             <span className="text-gray-400 text-xs">--</span>
                           )}
                         </td>
