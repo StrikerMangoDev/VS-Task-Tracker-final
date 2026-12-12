@@ -99,7 +99,7 @@ async function dispatchApprovedPointDeductionEmail(params: {
   }
 }
 
-// GET /api/points?userId=...&all=true&month=YYYY-MM
+// GET /api/points?userId=...&all=true&month=YYYY-MM&months=YYYY-MM,YYYY-MM...
 export async function GET(req: NextRequest) {
   try {
     const session = await getSession();
@@ -111,6 +111,7 @@ export async function GET(req: NextRequest) {
     const targetUserId = searchParams.get('userId') || session.userId;
     const fetchAll = searchParams.get('all') === 'true';
     const rawMonth = searchParams.get('month') || '';
+    const rawMonthsParam = searchParams.get('months') || '';
     const defaultMonth = format(new Date(), 'yyyy-MM');
     const currentMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(rawMonth) ? rawMonth : defaultMonth;
 
@@ -124,12 +125,25 @@ export async function GET(req: NextRequest) {
 
     // Return scoped point deduction records for calendar and records view
     if (fetchAll) {
-      const monthFilter = {
-        OR: [
-          { month: currentMonth },
-          { date: { startsWith: currentMonth } }
-        ]
-      };
+      const parsedMonths = rawMonthsParam
+        .split(',')
+        .map((m) => m.trim())
+        .filter((m) => /^\d{4}-(0[1-9]|1[0-2])$/.test(m));
+      const targetMonths = parsedMonths.length > 0 ? Array.from(new Set(parsedMonths)) : [currentMonth];
+
+      const monthFilter = targetMonths.length === 1
+        ? {
+            OR: [
+              { month: targetMonths[0] },
+              { date: { startsWith: targetMonths[0] } }
+            ]
+          }
+        : {
+            OR: [
+              { month: { in: targetMonths } },
+              ...targetMonths.map((m) => ({ date: { startsWith: m } }))
+            ]
+          };
       const scopedWhere = allowedUserIds === null
         ? monthFilter
         : { AND: [monthFilter, { userId: { in: Array.from(allowedUserIds) } }] };

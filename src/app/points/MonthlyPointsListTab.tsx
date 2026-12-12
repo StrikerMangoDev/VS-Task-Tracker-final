@@ -54,6 +54,27 @@ interface MonthlyPointsListTabProps {
   hideDepartmentFilter?: boolean;
 }
 
+type PointsPeriodType = 'MONTHLY' | 'QUARTERLY' | 'HALF_YEARLY' | 'YEARLY';
+
+const PERIOD_TYPE_OPTIONS: Array<{ value: PointsPeriodType; label: string }> = [
+  { value: 'MONTHLY', label: 'Monthly' },
+  { value: 'QUARTERLY', label: 'Quarterly' },
+  { value: 'HALF_YEARLY', label: 'Half Yearly' },
+  { value: 'YEARLY', label: 'Yearly' },
+];
+
+const QUARTER_OPTIONS = [
+  { value: 'Q1', label: 'Q1 (Jan – Mar)', months: ['01', '02', '03'] },
+  { value: 'Q2', label: 'Q2 (Apr – Jun)', months: ['04', '05', '06'] },
+  { value: 'Q3', label: 'Q3 (Jul – Sep)', months: ['07', '08', '09'] },
+  { value: 'Q4', label: 'Q4 (Oct – Dec)', months: ['10', '11', '12'] },
+];
+
+const HALF_YEAR_OPTIONS = [
+  { value: 'H1', label: 'H1 (Jan – Jun)', months: ['01', '02', '03', '04', '05', '06'] },
+  { value: 'H2', label: 'H2 (Jul – Dec)', months: ['07', '08', '09', '10', '11', '12'] },
+];
+
 const MONTH_OPTIONS = [
   { value: '01', label: 'January' },
   { value: '02', label: 'February' },
@@ -69,8 +90,9 @@ const MONTH_OPTIONS = [
   { value: '12', label: 'December' },
 ];
 
-function getScoreTier(points: number) {
-  if (points >= 85) {
+function getScoreTier(points: number, basePoints = 100) {
+  const pct = basePoints > 0 ? (points / basePoints) * 100 : 0;
+  if (pct >= 85) {
     return {
       label: 'Excellent',
       badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
@@ -78,7 +100,7 @@ function getScoreTier(points: number) {
       scoreText: 'text-emerald-700',
     };
   }
-  if (points >= 75) {
+  if (pct >= 75) {
     return {
       label: 'Very Good',
       badgeClass: 'bg-blue-100 text-blue-800 border-blue-300',
@@ -86,7 +108,7 @@ function getScoreTier(points: number) {
       scoreText: 'text-blue-700',
     };
   }
-  if (points >= 65) {
+  if (pct >= 65) {
     return {
       label: 'Good',
       badgeClass: 'bg-amber-100 text-amber-800 border-amber-300',
@@ -94,7 +116,7 @@ function getScoreTier(points: number) {
       scoreText: 'text-amber-700',
     };
   }
-  if (points >= 55) {
+  if (pct >= 55) {
     return {
       label: 'Needs Improvement',
       badgeClass: 'bg-orange-100 text-orange-800 border-orange-300',
@@ -137,8 +159,13 @@ export function MonthlyPointsListTab({
   const now = useMemo(() => new Date(), []);
   const defaultMonth = String(now.getMonth() + 1).padStart(2, '0');
   const defaultYear = String(now.getFullYear());
+  const defaultQuarter = `Q${Math.floor(now.getMonth() / 3) + 1}`;
+  const defaultHalf = now.getMonth() < 6 ? 'H1' : 'H2';
 
+  const [periodType, setPeriodType] = useState<PointsPeriodType>('MONTHLY');
   const [selectedMonth, setSelectedMonth] = useState<string>(defaultMonth);
+  const [selectedQuarter, setSelectedQuarter] = useState<string>(defaultQuarter);
+  const [selectedHalf, setSelectedHalf] = useState<string>(defaultHalf);
   const [selectedYear, setSelectedYear] = useState<string>(defaultYear);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedDepartment, setSelectedDepartment] = useState<string>('all');
@@ -153,9 +180,40 @@ export function MonthlyPointsListTab({
   const [refreshTick, setRefreshTick] = useState<number>(0);
   const [historyMember, setHistoryMember] = useState<MonthlyPointsMember | null>(null);
 
-  const monthKey = `${selectedYear}-${selectedMonth}`;
-  const selectedMonthLabel = MONTH_OPTIONS.find((m) => m.value === selectedMonth)?.label || selectedMonth;
-  const periodTitle = `${selectedMonthLabel} ${selectedYear}`;
+  const periodSpec = useMemo(() => {
+    if (periodType === 'QUARTERLY') {
+      const q = QUARTER_OPTIONS.find((item) => item.value === selectedQuarter) || QUARTER_OPTIONS[0];
+      return {
+        monthsList: q.months.map((m) => `${selectedYear}-${m}`),
+        title: `${q.label} ${selectedYear}`,
+        requestKey: `QUARTERLY:${selectedYear}:${q.value}`,
+      };
+    }
+    if (periodType === 'HALF_YEARLY') {
+      const h = HALF_YEAR_OPTIONS.find((item) => item.value === selectedHalf) || HALF_YEAR_OPTIONS[0];
+      return {
+        monthsList: h.months.map((m) => `${selectedYear}-${m}`),
+        title: `${h.label} ${selectedYear}`,
+        requestKey: `HALF_YEARLY:${selectedYear}:${h.value}`,
+      };
+    }
+    if (periodType === 'YEARLY') {
+      return {
+        monthsList: MONTH_OPTIONS.map((m) => `${selectedYear}-${m.value}`),
+        title: `Year ${selectedYear}`,
+        requestKey: `YEARLY:${selectedYear}`,
+      };
+    }
+    const monthLabel = MONTH_OPTIONS.find((m) => m.value === selectedMonth)?.label || selectedMonth;
+    return {
+      monthsList: [`${selectedYear}-${selectedMonth}`],
+      title: `${monthLabel} ${selectedYear}`,
+      requestKey: `MONTHLY:${selectedYear}-${selectedMonth}`,
+    };
+  }, [periodType, selectedMonth, selectedQuarter, selectedHalf, selectedYear]);
+
+  const monthKey = periodSpec.requestKey;
+  const periodTitle = periodSpec.title;
   const loading = loadedMonthKey !== monthKey && !fetchError;
 
   const triggerReload = useCallback(() => {
@@ -166,7 +224,8 @@ export function MonthlyPointsListTab({
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/points?all=true&month=${encodeURIComponent(monthKey)}`, {
+    const monthsQuery = periodSpec.monthsList.join(',');
+    fetch(`/api/points?all=true&months=${encodeURIComponent(monthsQuery)}`, {
       cache: 'no-store',
     })
       .then(async (res) => {
@@ -244,7 +303,18 @@ export function MonthlyPointsListTab({
         const pendingDeducted = Number(
           pendingRecords.reduce((sum, r) => sum + Number(r.pointsDeducted || 0), 0).toFixed(2)
         );
-        const remainingPoints = Math.max(0, Number((100 - verifiedDeducted).toFixed(2)));
+
+        // Points are always scored out of 100: for Quarterly/Half Yearly/Yearly, compute the average monthly score (100 - monthCut) across months in the period.
+        const monthsCount = Math.max(1, periodSpec.monthsList.length);
+        let monthlyScoreSum = 0;
+        for (const mKey of periodSpec.monthsList) {
+          const cutInMonth = approvedRecords
+            .filter((r) => (r as MonthlyApiPointRecord & { month?: string }).month === mKey || (r.date || '').startsWith(mKey))
+            .reduce((sum, r) => sum + Number(r.pointsDeducted || 0), 0);
+          monthlyScoreSum += Math.max(0, 100 - cutInMonth);
+        }
+        const remainingPoints = Number((monthlyScoreSum / monthsCount).toFixed(2));
+        const avgMonthlyCut = Number((verifiedDeducted / monthsCount).toFixed(2));
 
         return {
           member,
@@ -253,11 +323,13 @@ export function MonthlyPointsListTab({
           pendingCount: pendingRecords.length,
           verifiedDeducted,
           pendingDeducted,
+          avgMonthlyCut,
+          startingPoints: 100,
           remainingPoints,
-          tier: getScoreTier(remainingPoints),
+          tier: getScoreTier(remainingPoints, 100),
         };
       });
-  }, [teamMembers, monthRecords, searchQuery, selectedDepartment]);
+  }, [teamMembers, monthRecords, searchQuery, selectedDepartment, periodSpec.monthsList]);
 
   const summaryStats = useMemo(() => {
     const totalMembers = memberRows.length;
@@ -266,7 +338,7 @@ export function MonthlyPointsListTab({
     );
     const fullScoreCount = memberRows.filter((row) => row.remainingPoints === 100).length;
     const avgRemaining = totalMembers > 0
-      ? Number((memberRows.reduce((sum, row) => sum + row.remainingPoints, 0) / totalMembers).toFixed(1))
+      ? Number((memberRows.reduce((sum, row) => sum + row.remainingPoints, 0) / totalMembers).toFixed(2))
       : 100;
 
     return {
@@ -282,11 +354,12 @@ export function MonthlyPointsListTab({
     return memberRows.find((row) => row.member.id === historyMember.id) || null;
   }, [historyMember, memberRows]);
 
-  const isDefaultPeriod = selectedMonth === defaultMonth && selectedYear === defaultYear;
+  const isDefaultPeriod =
+    periodType === 'MONTHLY' && selectedMonth === defaultMonth && selectedYear === defaultYear;
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
-      {/* Header & Month / Year Filter Card */}
+      {/* Header & Period / Year Filter Card */}
       <div className={cn(
         'rounded-3xl p-5 sm:p-6 border shadow-sm space-y-4',
         isSimple
@@ -297,37 +370,109 @@ export function MonthlyPointsListTab({
           <div>
             <h2 className="text-lg sm:text-xl font-black text-gray-900 flex items-center gap-2">
               <span className="w-2.5 h-6 rounded-full bg-amber-500 inline-block" />
-              <span>Monthly Points List &amp; Deduction History</span>
+              <span>Points List &amp; Deduction History</span>
             </h2>
             <p className="text-xs font-medium text-gray-600 mt-1">
-              Select Month &amp; Year to inspect remaining points per member and view full date-wise deduction history with reasons.
+              Filter by Monthly, Quarterly, Half Yearly, or Yearly to inspect remaining points per member and view full deduction history.
             </p>
           </div>
 
-          {/* Month, Year & Search Controls */}
+          {/* Period Type, Sub-Period, Year & Search Controls */}
           <div className="flex flex-wrap items-center gap-2.5">
-            {/* Month Filter */}
-            <div className="flex items-center gap-1.5 bg-white border border-amber-200/80 rounded-xl px-3 h-10 shadow-2xs">
-              <Calendar className="h-4 w-4 text-amber-600 shrink-0" />
-              <label htmlFor="points-list-month" className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-                Month:
+            {/* Period Type Filter (Monthly / Quarterly / Half Yearly / Yearly) */}
+            <div className="flex items-center gap-1.5 bg-white border border-amber-300/90 rounded-xl px-3 h-10 shadow-2xs">
+              <label htmlFor="points-period-type" className="text-[11px] font-bold text-amber-700 uppercase tracking-wider">
+                Period:
               </label>
               <select
-                id="points-list-month"
-                value={selectedMonth}
+                id="points-period-type"
+                value={periodType}
                 onChange={(e) => {
                   setFetchError(null);
-                  setSelectedMonth(e.target.value);
+                  setPeriodType(e.target.value as PointsPeriodType);
                 }}
                 className="bg-transparent text-xs font-extrabold text-gray-900 focus:outline-none cursor-pointer pr-1"
               >
-                {MONTH_OPTIONS.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
+                {PERIOD_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
                   </option>
                 ))}
               </select>
             </div>
+
+            {/* Sub-Period Filter */}
+            {periodType === 'MONTHLY' && (
+              <div className="flex items-center gap-1.5 bg-white border border-amber-200/80 rounded-xl px-3 h-10 shadow-2xs">
+                <Calendar className="h-4 w-4 text-amber-600 shrink-0" />
+                <label htmlFor="points-list-month" className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
+                  Month:
+                </label>
+                <select
+                  id="points-list-month"
+                  value={selectedMonth}
+                  onChange={(e) => {
+                    setFetchError(null);
+                    setSelectedMonth(e.target.value);
+                  }}
+                  className="bg-transparent text-xs font-extrabold text-gray-900 focus:outline-none cursor-pointer pr-1"
+                >
+                  {MONTH_OPTIONS.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {periodType === 'QUARTERLY' && (
+              <div className="flex items-center gap-1.5 bg-white border border-amber-200/80 rounded-xl px-3 h-10 shadow-2xs">
+                <Calendar className="h-4 w-4 text-amber-600 shrink-0" />
+                <label htmlFor="points-list-quarter" className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
+                  Quarter:
+                </label>
+                <select
+                  id="points-list-quarter"
+                  value={selectedQuarter}
+                  onChange={(e) => {
+                    setFetchError(null);
+                    setSelectedQuarter(e.target.value);
+                  }}
+                  className="bg-transparent text-xs font-extrabold text-gray-900 focus:outline-none cursor-pointer pr-1"
+                >
+                  {QUARTER_OPTIONS.map((q) => (
+                    <option key={q.value} value={q.value}>
+                      {q.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {periodType === 'HALF_YEARLY' && (
+              <div className="flex items-center gap-1.5 bg-white border border-amber-200/80 rounded-xl px-3 h-10 shadow-2xs">
+                <Calendar className="h-4 w-4 text-amber-600 shrink-0" />
+                <label htmlFor="points-list-half" className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
+                  Half:
+                </label>
+                <select
+                  id="points-list-half"
+                  value={selectedHalf}
+                  onChange={(e) => {
+                    setFetchError(null);
+                    setSelectedHalf(e.target.value);
+                  }}
+                  className="bg-transparent text-xs font-extrabold text-gray-900 focus:outline-none cursor-pointer pr-1"
+                >
+                  {HALF_YEAR_OPTIONS.map((h) => (
+                    <option key={h.value} value={h.value}>
+                      {h.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Year Filter */}
             <div className="flex items-center gap-1.5 bg-white border border-amber-200/80 rounded-xl px-3 h-10 shadow-2xs">
@@ -387,7 +532,10 @@ export function MonthlyPointsListTab({
                 type="button"
                 onClick={() => {
                   setFetchError(null);
+                  setPeriodType('MONTHLY');
                   setSelectedMonth(defaultMonth);
+                  setSelectedQuarter(defaultQuarter);
+                  setSelectedHalf(defaultHalf);
                   setSelectedYear(defaultYear);
                 }}
                 className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-extrabold transition-colors cursor-pointer"
@@ -403,11 +551,13 @@ export function MonthlyPointsListTab({
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
           <div className="rounded-2xl p-3.5 bg-white/80 border border-amber-100 shadow-2xs">
             <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-gray-500">
-              <span>Selected Month</span>
+              <span>Selected Period</span>
               <Calendar className="h-3.5 w-3.5 text-amber-600" />
             </div>
             <div className="text-base sm:text-lg font-black text-gray-900 mt-1">{periodTitle}</div>
-            <div className="text-[11px] font-semibold text-gray-500">Base: 100 Pts / Member</div>
+            <div className="text-[11px] font-semibold text-gray-500">
+              Base: 100 Pts / Member{periodSpec.monthsList.length > 1 ? ` (${periodSpec.monthsList.length} mo avg)` : ''}
+            </div>
           </div>
 
           <div className="rounded-2xl p-3.5 bg-white/80 border border-indigo-100 shadow-2xs">
@@ -442,7 +592,15 @@ export function MonthlyPointsListTab({
             <div className="text-base sm:text-lg font-black text-emerald-700 mt-1">
               {summaryStats.avgRemaining} / 100
             </div>
-            <div className="text-[11px] font-semibold text-gray-500">Monthly team average</div>
+            <div className="text-[11px] font-semibold text-gray-500">
+              {periodType === 'MONTHLY'
+                ? 'Monthly team average'
+                : periodType === 'QUARTERLY'
+                  ? 'Quarterly team average'
+                  : periodType === 'HALF_YEARLY'
+                    ? 'Half-yearly team average'
+                    : 'Yearly team average'}
+            </div>
           </div>
         </div>
       </div>
@@ -483,10 +641,10 @@ export function MonthlyPointsListTab({
                 <tr>
                   <th className="py-3.5 px-4 w-12">#</th>
                   <th className="py-3.5 px-4">Member Name</th>
-                  <th className="py-3.5 px-4 whitespace-nowrap">Month &amp; Year</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">{periodType === 'MONTHLY' ? 'Month & Year' : 'Selected Period'}</th>
                   <th className="py-3.5 px-4 text-center whitespace-nowrap">Starting Points</th>
                   <th className="py-3.5 px-4 text-center whitespace-nowrap">Points Cut</th>
-                  <th className="py-3.5 px-4 whitespace-nowrap">Remaining Points</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">{periodType === 'MONTHLY' ? 'Remaining Points' : 'Avg. Points (Out of 100)'}</th>
                   <th className="py-3.5 px-4 text-center whitespace-nowrap">History</th>
                 </tr>
               </thead>
@@ -522,14 +680,21 @@ export function MonthlyPointsListTab({
                         {periodTitle}
                       </td>
                       <td className="py-3.5 px-4 text-center font-bold text-gray-700 whitespace-nowrap">
-                        100 Pts
+                        {row.startingPoints} Pts
                       </td>
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
                         <div className="flex flex-col items-center gap-1">
                           {row.verifiedDeducted > 0 ? (
-                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-black bg-rose-100 text-rose-700 border border-rose-200">
-                              -{row.verifiedDeducted} Pts
-                            </span>
+                            <div className="flex flex-col items-center">
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-black bg-rose-100 text-rose-700 border border-rose-200">
+                                -{row.verifiedDeducted} Pts
+                              </span>
+                              {periodSpec.monthsList.length > 1 && (
+                                <span className="text-[10px] font-semibold text-gray-500 mt-0.5">
+                                  Avg -{row.avgMonthlyCut}/mo
+                                </span>
+                              )}
+                            </div>
                           ) : (
                             <span className="text-xs font-bold text-gray-400">0 Pts</span>
                           )}
@@ -543,7 +708,7 @@ export function MonthlyPointsListTab({
                       <td className="py-3.5 px-4 min-w-[180px]">
                         <div className="flex items-center justify-between gap-2 mb-1">
                           <span className={cn('text-sm font-black', row.tier.scoreText)}>
-                            {row.remainingPoints} / 100 Pts
+                            {row.remainingPoints} / {row.startingPoints} Pts
                           </span>
                           <span className={cn(
                             'inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black uppercase border',
@@ -555,7 +720,7 @@ export function MonthlyPointsListTab({
                         <div className="w-full h-1.5 rounded-full bg-gray-200/80 overflow-hidden">
                           <div
                             className={cn('h-full rounded-full transition-all', row.tier.barColor)}
-                            style={{ width: `${row.remainingPoints}%` }}
+                            style={{ width: `${row.startingPoints > 0 ? Math.min(100, (row.remainingPoints / row.startingPoints) * 100) : 0}%` }}
                           />
                         </div>
                       </td>
@@ -628,7 +793,7 @@ export function MonthlyPointsListTab({
             <div className="grid grid-cols-3 gap-3 my-4 shrink-0">
               <div className="rounded-2xl p-3 bg-gray-50 border border-gray-200 text-center">
                 <span className="text-[10px] font-black uppercase text-gray-500 block">Starting</span>
-                <span className="text-base font-black text-gray-900">100 Pts</span>
+                <span className="text-base font-black text-gray-900">{activeHistoryRow.startingPoints} Pts</span>
               </div>
               <div className="rounded-2xl p-3 bg-rose-50 border border-rose-200 text-center">
                 <span className="text-[10px] font-black uppercase text-rose-700 block">Verified Cut</span>
@@ -636,7 +801,7 @@ export function MonthlyPointsListTab({
               </div>
               <div className="rounded-2xl p-3 bg-emerald-50 border border-emerald-200 text-center">
                 <span className="text-[10px] font-black uppercase text-emerald-700 block">Remaining</span>
-                <span className="text-base font-black text-emerald-700">{activeHistoryRow.remainingPoints} / 100</span>
+                <span className="text-base font-black text-emerald-700">{activeHistoryRow.remainingPoints} / {activeHistoryRow.startingPoints}</span>
               </div>
             </div>
 
@@ -649,7 +814,7 @@ export function MonthlyPointsListTab({
                     No point deductions in {periodTitle}!
                   </p>
                   <p className="text-xs font-semibold text-emerald-700 mt-1">
-                    {activeHistoryRow.member.name} has full 100 / 100 points for this month.
+                    {activeHistoryRow.member.name} has full {activeHistoryRow.startingPoints} / {activeHistoryRow.startingPoints} points for this {periodType === 'MONTHLY' ? 'month' : 'period'}.
                   </p>
                 </div>
               ) : (

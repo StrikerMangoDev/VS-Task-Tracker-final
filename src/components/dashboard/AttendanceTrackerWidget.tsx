@@ -79,7 +79,7 @@ interface AttendanceTrackerWidgetProps {
 const getStorageKey = (uid?: string) => uid ? `vastu_attendance_live_session_${uid}` : 'vastu_attendance_live_session';
 const getBreakReasonStorageKey = (uid?: string) => uid ? `vastu_autobreak_reason_${uid}` : 'vastu_autobreak_reason';
 const AUTO_BREAK_DELAY_MS = 30_000;
-const MOUSE_IDLE_DELAY_MS = 180_000; // 3 minutes (180 seconds)
+const MOUSE_IDLE_DELAY_MS = 300_000; // 5 minutes (300 seconds)
 
 interface BrowserIdleDetectorInstance extends EventTarget {
   userState?: 'active' | 'idle' | null;
@@ -659,7 +659,7 @@ export function AttendanceTrackerWidget({
         ) {
           triggerAutoBreakRef.current(
             lastMove,
-            'No mouse or keyboard activity detected for 3 minutes.'
+            'No mouse or keyboard activity detected for 5 minutes.'
           );
         }
       }
@@ -899,7 +899,7 @@ export function AttendanceTrackerWidget({
           }
         }
 
-        // 2. System-wide mouse & keyboard idle detection (3 minutes), works even when browser is minimized / in background.
+        // 2. System-wide mouse & keyboard idle detection (5 minutes), works even when browser is minimized / in background.
         // Only triggers when user is actively WORKING (does nothing if already ON_BREAK / CHECKED_OUT / IDLE).
         const nextUserState = detector.userState || null;
         const prevUserState = prevIdleUserStateRef.current;
@@ -923,7 +923,7 @@ export function AttendanceTrackerWidget({
             );
             triggerAutoBreakRef.current(
               backdatedIdleStart,
-              'No mouse or keyboard movement was detected for 3 minutes.'
+              'No mouse or keyboard movement was detected for 5 minutes.'
             );
           }
         }
@@ -1116,7 +1116,7 @@ export function AttendanceTrackerWidget({
     triggerAutoBreakRef.current = triggerAutoBreak;
   });
 
-  // Start OS Screen Lock & OS-wide 3-min Mouse Idle listener; background tab switching alone does not trigger if OS mouse is active.
+  // Start OS Screen Lock & OS-wide 5-min Mouse Idle listener; background tab switching alone does not trigger if OS mouse is active.
   useEffect(() => {
     if (!mounted || !userId) return;
     void startScreenLockDetector(false);
@@ -1691,7 +1691,7 @@ export function AttendanceTrackerWidget({
               title={
                 idleSensorStatus === 'denied'
                   ? "Activity sensor blocked in browser site settings. Allow 'Your device use' for background mouse & screen lock detection."
-                  : 'Allow OS mouse-idle (3m) & screen-lock (30s) detection even when portal is minimized'
+                  : 'Allow OS mouse-idle (5m) & screen-lock (30s) detection even when portal is minimized'
               }
             >
               <Sparkles className="h-3 w-3 shrink-0" />
@@ -1844,7 +1844,7 @@ export function AttendanceTrackerWidget({
       const breakReasonDisplay =
         session.currentBreak?.reason ||
         (isAutoBreak
-          ? 'Screen was locked, device went to sleep (30s+), or no mouse activity was detected for 3+ minutes.'
+          ? 'Screen was locked, device went to sleep (30s+), or no mouse activity was detected for 5+ minutes.'
           : `Manually started ${breakType} from the portal Break menu.`);
 
       return (
@@ -2285,7 +2285,7 @@ export function AttendanceTrackerWidget({
 
               <p className="text-xs sm:text-sm text-gray-600 mt-2 max-w-sm leading-relaxed">
                 {idleSensorStatus === 'unsupported'
-                  ? 'Activity Sensor (30s screen-lock & 3-min mouse idle tracking) requires Google Chrome or Microsoft Edge over HTTPS.'
+                  ? 'Activity Sensor (30s screen-lock & 5-min mouse idle tracking) requires Google Chrome or Microsoft Edge over HTTPS.'
                   : 'Activity Sensor must be enabled before using the Daily Work Portal. You cannot continue working until this permission is allowed.'}
               </p>
             </div>
