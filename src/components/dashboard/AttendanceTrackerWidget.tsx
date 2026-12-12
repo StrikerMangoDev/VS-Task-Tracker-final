@@ -21,7 +21,9 @@ import {
   Users,
   AlertCircle,
   CheckCircle2,
-  Mail
+  Mail,
+  ShieldCheck,
+  ShieldAlert
 } from 'lucide-react';
 import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
@@ -124,7 +126,9 @@ export function AttendanceTrackerWidget({
   const [meetingMom, setMeetingMom] = useState<string>('');
   const [breakModalError, setBreakModalError] = useState<string | null>(null);
   const [meetingMailBanner, setMeetingMailBanner] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
-  const [idleSensorStatus, setIdleSensorStatus] = useState<'granted' | 'prompt' | 'denied' | 'unsupported'>('unsupported');
+  const [idleSensorStatus, setIdleSensorStatus] = useState<'checking' | 'granted' | 'prompt' | 'denied' | 'unsupported'>('checking');
+  const [isEnablingSensor, setIsEnablingSensor] = useState(false);
+  const [sensorError, setSensorError] = useState<string | null>(null);
 
   const handleCloseCelebration = useCallback(() => {
     setShowCelebration(false);
@@ -801,6 +805,11 @@ export function AttendanceTrackerWidget({
       return;
     }
 
+    if (requestPromptIfNeeded) {
+      setIsEnablingSensor(true);
+      setSensorError(null);
+    }
+
     try {
       let granted = false;
       if (navigator.permissions?.query) {
@@ -809,8 +818,11 @@ export function AttendanceTrackerWidget({
           setIdleSensorStatus(permStatus.state as 'granted' | 'prompt' | 'denied');
           permStatus.onchange = () => {
             setIdleSensorStatus(permStatus.state as 'granted' | 'prompt' | 'denied');
-            if (permStatus.state === 'granted' && !idleDetectorActiveRef.current) {
-              void startScreenLockDetector(false);
+            if (permStatus.state === 'granted') {
+              setSensorError(null);
+              if (!idleDetectorActiveRef.current) {
+                void startScreenLockDetector(false);
+              }
             }
           };
           if (permStatus.state === 'granted') {
@@ -819,12 +831,20 @@ export function AttendanceTrackerWidget({
             const req = await IdleDetectorCtor.requestPermission();
             setIdleSensorStatus(req);
             granted = req === 'granted';
+            if (!granted) {
+              setSensorError('Permission was not granted. Please click Enable Activity Sensor and choose Allow.');
+            }
+          } else if (permStatus.state === 'denied' && requestPromptIfNeeded) {
+            setSensorError('Activity Sensor is blocked in browser site settings. Please allow "Your device use" from the address bar.');
           }
         }
       } else if (requestPromptIfNeeded && IdleDetectorCtor.requestPermission) {
         const req = await IdleDetectorCtor.requestPermission();
         setIdleSensorStatus(req);
         granted = req === 'granted';
+        if (!granted) {
+          setSensorError('Permission was not granted. Please allow Activity Sensor to continue.');
+        }
       } else {
         setIdleSensorStatus('prompt');
       }
@@ -912,8 +932,20 @@ export function AttendanceTrackerWidget({
       await detector.start({ threshold: MOUSE_IDLE_DELAY_MS, signal: controller.signal });
       idleDetectorActiveRef.current = true;
       setIdleSensorStatus('granted');
-    } catch {
+      setSensorError(null);
+    } catch (err) {
       idleDetectorActiveRef.current = false;
+      if (requestPromptIfNeeded) {
+        setSensorError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Could not enable Activity Sensor. Please allow browser permission and try again.'
+        );
+      }
+    } finally {
+      if (requestPromptIfNeeded) {
+        setIsEnablingSensor(false);
+      }
     }
   }, []);
 
@@ -923,8 +955,9 @@ export function AttendanceTrackerWidget({
     isCheckingInRef.current = true;
     setIsCheckingIn(true);
     setCheckInError(null);
-    // Request screen-lock detection permission inside the Check In gesture (non-blocking fallback if declined)
-    void startScreenLockDetector(true);
+    if (!idleDetectorActiveRef.current) {
+      void startScreenLockDetector(false);
+    }
     try {
       const loc = await getBrowserLocation({ required: true });
       if (!loc) {
@@ -1643,7 +1676,7 @@ export function AttendanceTrackerWidget({
           </div>
 
           {/* 1-click Idle / Mouse Sensor Activation Pill (shown only if Chrome IdleDetector permission not yet granted) */}
-          {idleSensorStatus !== 'granted' && idleSensorStatus !== 'unsupported' && (
+          {idleSensorStatus !== 'checking' && idleSensorStatus !== 'granted' && idleSensorStatus !== 'unsupported' && (
             <button
               type="button"
               onClick={() => void startScreenLockDetector(true)}
@@ -2196,9 +2229,143 @@ export function AttendanceTrackerWidget({
     return null;
   };
 
+  const shouldShowMandatorySensorPopup =
+    mounted &&
+    initialCheckDone &&
+    idleSensorStatus !== 'checking' &&
+    idleSensorStatus !== 'granted' &&
+    session.status !== 'ON_BREAK' &&
+    session.status !== 'CHECKED_OUT';
+
   return (
     <>
       {renderContent()}
+      {shouldShowMandatorySensorPopup && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[10001] overflow-y-auto bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-300">
+          <div
+            className={cn(
+              "relative w-full max-w-md overflow-hidden rounded-[2.5rem] p-6 sm:p-8 text-center transition-all animate-in zoom-in-95 duration-300 my-auto",
+              isSimple
+                ? "bg-[#FFFDF9] border border-[#E8E5DF] shadow-2xl text-gray-900"
+                : "bg-white/92 backdrop-blur-2xl border-2 border-white/80 shadow-[0_25px_60px_rgba(15,23,42,0.3),inset_0_1px_4px_rgba(255,255,255,0.95)] text-gray-900"
+            )}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="absolute -top-24 -left-24 w-48 h-48 bg-sky-400/25 rounded-full blur-3xl pointer-events-none" />
+            <div className="absolute -bottom-24 -right-24 w-48 h-48 bg-indigo-400/20 rounded-full blur-3xl pointer-events-none" />
+
+            <div className="flex flex-col items-center">
+              <div className={cn(
+                "w-18 h-18 rounded-2xl flex items-center justify-center mb-4 text-white shadow-lg border border-white/60 ring-4 ring-white/50",
+                idleSensorStatus === 'denied' || idleSensorStatus === 'unsupported'
+                  ? "bg-gradient-to-tr from-rose-600 to-orange-500 shadow-rose-500/30"
+                  : "bg-gradient-to-tr from-sky-600 to-indigo-600 shadow-sky-500/30"
+              )}>
+                {idleSensorStatus === 'denied' || idleSensorStatus === 'unsupported' ? (
+                  <ShieldAlert className="h-9 w-9 text-white stroke-[2.2]" />
+                ) : (
+                  <ShieldCheck className="h-9 w-9 text-white stroke-[2.2]" />
+                )}
+              </div>
+
+              <span className={cn(
+                "text-[11px] font-black uppercase tracking-widest px-3 py-1 rounded-full mb-2",
+                idleSensorStatus === 'denied' || idleSensorStatus === 'unsupported'
+                  ? "text-rose-900 bg-rose-100 border border-rose-300"
+                  : "text-sky-900 bg-sky-100 border border-sky-300"
+              )}>
+                Mandatory Security &amp; Activity Check
+              </span>
+
+              <h2 className="text-2xl font-black text-gray-950 tracking-tight">
+                {idleSensorStatus === 'unsupported'
+                  ? 'Supported Browser Required'
+                  : 'Enable Activity Sensor'}
+              </h2>
+
+              <p className="text-xs sm:text-sm text-gray-600 mt-2 max-w-sm leading-relaxed">
+                {idleSensorStatus === 'unsupported'
+                  ? 'Activity Sensor (30s screen-lock & 3-min mouse idle tracking) requires Google Chrome or Microsoft Edge over HTTPS.'
+                  : 'Activity Sensor must be enabled before using the Daily Work Portal. You cannot continue working until this permission is allowed.'}
+              </p>
+            </div>
+
+            {idleSensorStatus === 'denied' && (
+              <div className="my-4 rounded-2xl bg-rose-50 border border-rose-200 p-4 text-left text-xs text-rose-950 space-y-1.5">
+                <div className="font-black text-rose-800 uppercase tracking-wider text-[10.5px]">
+                  How to Allow Permission in Chrome / Edge:
+                </div>
+                <p className="font-semibold">1. Click the Tune / Lock icon on the left side of your browser address bar.</p>
+                <p className="font-semibold">2. Find <strong>Your device use</strong> (or open Site Settings) and switch it to <strong>Allow</strong>.</p>
+                <p className="font-semibold">3. Click <strong>Check Permission Again</strong> or reload the page.</p>
+              </div>
+            )}
+
+            {sensorError && (
+              <div className="my-3 flex items-center gap-2 text-left rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{sensorError}</span>
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-col gap-2.5">
+              {idleSensorStatus === 'prompt' && (
+                <button
+                  type="button"
+                  onClick={() => void startScreenLockDetector(true)}
+                  disabled={isEnablingSensor}
+                  className="w-full flex items-center justify-center gap-2 py-3.5 px-6 rounded-2xl bg-gradient-to-r from-sky-600 via-indigo-600 to-blue-700 hover:from-sky-700 hover:to-indigo-800 text-white font-black text-sm shadow-lg shadow-sky-600/30 transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer disabled:opacity-75"
+                >
+                  {isEnablingSensor ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Waiting for Browser Permission...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-4 w-4" />
+                      <span>Enable Activity Sensor</span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              {(idleSensorStatus === 'denied' || idleSensorStatus === 'unsupported') && (
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void startScreenLockDetector(false)}
+                    className="flex-1 flex items-center justify-center gap-1.5 py-3 px-4 rounded-2xl bg-sky-600 hover:bg-sky-700 text-white font-black text-xs sm:text-sm shadow-md transition-all cursor-pointer"
+                  >
+                    <ShieldCheck className="h-4 w-4" />
+                    <span>Check Permission Again</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.location.reload()}
+                    className="flex items-center justify-center gap-1.5 py-3 px-4 rounded-2xl bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-xs sm:text-sm border border-gray-200 transition-all cursor-pointer"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    <span>Reload</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4 pt-3 border-t border-gray-200/70 flex items-center justify-center">
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="text-xs font-semibold text-gray-500 hover:text-rose-600 transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <LogOut className="h-3 w-3" />
+                <span>Sign Out / Switch Account</span>
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
       {mounted && meetingMailBanner && typeof document !== 'undefined' && createPortal(
         <div className="fixed bottom-5 right-5 z-[10000] max-w-md animate-in slide-in-from-bottom-4 duration-300">
           <div
