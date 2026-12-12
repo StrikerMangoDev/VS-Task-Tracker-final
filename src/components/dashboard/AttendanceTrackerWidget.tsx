@@ -17,12 +17,22 @@ import {
   Calendar,
   Sparkles,
   Loader2,
-  MapPin
+  MapPin,
+  Users,
+  AlertCircle,
+  CheckCircle2,
+  Mail
 } from 'lucide-react';
 import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
-import { getIstDateString, getIstAutoCheckoutMs, sanitizeBreaksForDate } from '@/lib/date/ist';
+import {
+  getIstDateString,
+  getIstAutoCheckoutMs,
+  sanitizeBreaksForDate,
+  sumNonWorkingBreakSeconds,
+  isMeetingBreakType
+} from '@/lib/date/ist';
 import { getBrowserLocation } from '@/lib/location';
 import MangoCheckInCelebration from './MangoCheckInCelebration';
 
@@ -33,6 +43,8 @@ export interface BreakRecord {
   startTime: number;
   endTime?: number;
   durationSeconds?: number;
+  mom?: string;
+  countsAsWorkingTime?: boolean;
 }
 
 export interface AttendanceSession {
@@ -49,6 +61,7 @@ export interface AttendanceSession {
   currentBreak: {
     type: string;
     startTime: number;
+    reason?: string;
   } | null;
   breaks: BreakRecord[];
 }
@@ -62,11 +75,26 @@ interface AttendanceTrackerWidgetProps {
 }
 
 const getStorageKey = (uid?: string) => uid ? `vastu_attendance_live_session_${uid}` : 'vastu_attendance_live_session';
+const getBreakReasonStorageKey = (uid?: string) => uid ? `vastu_autobreak_reason_${uid}` : 'vastu_autobreak_reason';
+const AUTO_BREAK_DELAY_MS = 30_000;
+const MOUSE_IDLE_DELAY_MS = 180_000; // 3 minutes (180 seconds)
+
+interface BrowserIdleDetectorInstance extends EventTarget {
+  userState?: 'active' | 'idle' | null;
+  screenState?: 'locked' | 'unlocked' | null;
+  start: (options?: { threshold?: number; signal?: AbortSignal }) => Promise<void>;
+}
+
+interface BrowserIdleDetectorConstructor {
+  new (): BrowserIdleDetectorInstance;
+  requestPermission?: () => Promise<'granted' | 'denied'>;
+}
 
 const BREAK_OPTIONS = [
   { id: 'lunch', label: 'Lunch Break', icon: Utensils, hint: '30 min' },
-  { id: 'tea', label: 'Tea Break', icon: Coffee, hint: '10 min' },
   { id: 'short', label: 'Short Break', icon: Clock, hint: '10 min' },
+  { id: 'tea', label: 'Tea Break', icon: Coffee, hint: '10 min' },
+  { id: 'meeting', label: 'Meeting', icon: Users, hint: 'Working Hrs' },
 ];
 
 export function AttendanceTrackerWidget({
@@ -91,6 +119,13 @@ export function AttendanceTrackerWidget({
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
   const [showCelebration, setShowCelebration] = useState(false);
 
+  // Auto-break type selector & Meeting MOM state
+  const [selectedBreakOption, setSelectedBreakOption] = useState<string>('');
+  const [meetingMom, setMeetingMom] = useState<string>('');
+  const [breakModalError, setBreakModalError] = useState<string | null>(null);
+  const [meetingMailBanner, setMeetingMailBanner] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
+  const [idleSensorStatus, setIdleSensorStatus] = useState<'granted' | 'prompt' | 'denied' | 'unsupported'>('unsupported');
+
   const handleCloseCelebration = useCallback(() => {
     setShowCelebration(false);
   }, []);
@@ -108,6 +143,15 @@ export function AttendanceTrackerWidget({
   const isCheckingInRef = useRef(false);
   const isBreakActionRef = useRef(false);
   const autoCheckoutInFlightRef = useRef(false);
+  const autoBreakTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastLoopTickMsRef = useRef<number>(Date.now());
+  const lastPerfTickMsRef = useRef<number>(typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const screenLockedAtRef = useRef<number | null>(null);
+  const idleDetectorActiveRef = useRef<boolean>(false);
+  const idleAbortRef = useRef<AbortController | null>(null);
+  const lastForegroundMouseMoveRef = useRef<number>(Date.now());
+  const lastWorkingResumeAtRef = useRef<number>(0);
+  const prevIdleUserStateRef = useRef<string | null>(null);
 
   useEffect(() => {
     sessionRef.current = session;
@@ -168,15 +212,34 @@ export function AttendanceTrackerWidget({
       if (rec && rec.checkInTime && rec.status !== 'ABSENT') {
         const cTime = new Date(rec.checkInTime).getTime();
         let coTime = rec.checkOutTime ? new Date(rec.checkOutTime).getTime() : null;
+        let cbStartMs = rec.currentBreakStart ? new Date(rec.currentBreakStart).getTime() : 0;
+        let storedReason: string | undefined;
+        if (cbStartMs) {
+          try {
+            const rawReason = localStorage.getItem(getBreakReasonStorageKey(uid));
+            if (rawReason) {
+              const parsed = JSON.parse(rawReason) as { startTime?: number; reason?: string };
+              if (parsed.reason && (!parsed.startTime || Math.abs(parsed.startTime - cbStartMs) < 15_000)) {
+                storedReason = parsed.reason;
+              }
+            }
+          } catch { }
+          if (!storedReason && sessionRef.current.currentBreak?.reason) {
+            storedReason = sessionRef.current.currentBreak.reason;
+          }
+        }
         let cb = rec.currentBreakType && rec.currentBreakStart ? {
           type: rec.currentBreakType,
-          startTime: new Date(rec.currentBreakStart).getTime()
+          startTime: cbStartMs,
+          ...(storedReason ? { reason: storedReason } : {}),
         } : null;
-        const rawBreaks: BreakRecord[] = Array.isArray(rec.breaks) ? rec.breaks.map((b: { type: string; startTime: string | number; endTime?: string | number; durationSeconds?: number }) => ({
+        const rawBreaks: BreakRecord[] = Array.isArray(rec.breaks) ? rec.breaks.map((b: { type: string; startTime: string | number; endTime?: string | number; durationSeconds?: number; mom?: string; countsAsWorkingTime?: boolean }) => ({
           type: b.type,
           startTime: typeof b.startTime === 'string' ? new Date(b.startTime).getTime() : Number(b.startTime),
           endTime: b.endTime ? (typeof b.endTime === 'string' ? new Date(b.endTime).getTime() : Number(b.endTime)) : undefined,
-          durationSeconds: b.durationSeconds || 0
+          durationSeconds: b.durationSeconds || 0,
+          ...(b.mom ? { mom: b.mom } : {}),
+          ...(b.countsAsWorkingTime !== undefined ? { countsAsWorkingTime: Boolean(b.countsAsWorkingTime) } : {}),
         })) : [];
         const brs = sanitizeBreaksForDate(rawBreaks, todayDate);
 
@@ -368,6 +431,30 @@ export function AttendanceTrackerWidget({
     };
   }, [userId]);
 
+  // Reset modal selection state whenever break starts/ends
+  useEffect(() => {
+    if (session.status !== 'ON_BREAK') {
+      setSelectedBreakOption('');
+      setMeetingMom('');
+      setBreakModalError(null);
+    } else if (session.currentBreak?.type) {
+      const t = session.currentBreak.type;
+      if (t.toLowerCase() === 'auto break') {
+        setSelectedBreakOption('');
+      } else {
+        setSelectedBreakOption(t);
+      }
+      setBreakModalError(null);
+    }
+  }, [session.status, session.currentBreak?.type]);
+
+  // Auto-dismiss meeting email feedback banner
+  useEffect(() => {
+    if (!meetingMailBanner) return;
+    const t = setTimeout(() => setMeetingMailBanner(null), 7000);
+    return () => clearTimeout(t);
+  }, [meetingMailBanner]);
+
   // Save session whenever it changes
   const updateSession = (newSession: AttendanceSession) => {
     sessionRef.current = newSession;
@@ -407,6 +494,7 @@ export function AttendanceTrackerWidget({
       breaks?: BreakRecord[] | null;
     };
     updatedTasks?: Array<{ id: string; status: string; startedAt: string | null; timeSpent: number; description: string | null }>;
+    meetingMailResult?: { sent: boolean; configured: boolean; error?: string } | null;
     error?: string;
   }> => {
     if (!userId) {
@@ -447,7 +535,7 @@ export function AttendanceTrackerWidget({
           };
           updatedTasks?: Array<{ id: string; status: string; startedAt: string | null; timeSpent: number; description: string | null }>;
           error?: string;
-        } | null = null;
+        } & { meetingMailResult?: { sent: boolean; configured: boolean; error?: string } | null } | null = null;
         try {
           data = await res.json();
         } catch {
@@ -494,7 +582,12 @@ export function AttendanceTrackerWidget({
           } catch { }
         }
 
-        return { ok: true, attendance: data.attendance, updatedTasks: data.updatedTasks };
+        return {
+          ok: true,
+          attendance: data.attendance,
+          updatedTasks: data.updatedTasks,
+          meetingMailResult: data.meetingMailResult ?? null,
+        };
       } catch (err) {
         console.error('Failed to sync attendance state to API:', err);
         lastError = 'Network error while saving attendance. Please check your connection and try again.';
@@ -514,6 +607,59 @@ export function AttendanceTrackerWidget({
 
     const interval = setInterval(() => {
       const now = Date.now();
+      const perfNow = typeof performance !== 'undefined' ? performance.now() : now;
+      const prevTick = lastLoopTickMsRef.current;
+      const prevPerf = lastPerfTickMsRef.current;
+      lastLoopTickMsRef.current = now;
+      lastPerfTickMsRef.current = perfNow;
+
+      const wallDelta = now - prevTick;
+      const perfDelta = perfNow - prevPerf;
+      const sleepDrift = wallDelta - perfDelta;
+      const isHidden = typeof document !== 'undefined' && document.hidden;
+
+      // Trigger auto-break ONLY on genuine OS sleep / screen suspend (never on normal Chrome background tab throttling):
+      // 1. Visible foreground tab slept/paused >= 30s
+      // 2. Monotonic clock froze vs wall clock >= 30s (OS system sleep in foreground or background)
+      const detectedSystemSleep =
+        wallDelta >= AUTO_BREAK_DELAY_MS &&
+        (!isHidden || sleepDrift >= AUTO_BREAK_DELAY_MS);
+
+      if (
+        sessionRef.current.status === 'WORKING' &&
+        sessionRef.current.checkInTime &&
+        detectedSystemSleep &&
+        now < getIstAutoCheckoutMs(sessionRef.current.date || getIstDateString())
+      ) {
+        triggerAutoBreakRef.current(
+          prevTick,
+          isHidden
+            ? 'Device went to sleep or system suspended for 30+ seconds.'
+            : 'Screen or browser session suspended for 30+ seconds.'
+        );
+      }
+
+      // Foreground mouse/keyboard inactivity fallback when browser is visible & OS IdleDetector isn't active.
+      // (When browser is minimized/background without IdleDetector, OS IdleDetector handles mouse tracking safely.)
+      if (
+        !isHidden &&
+        !idleDetectorActiveRef.current &&
+        sessionRef.current.status === 'WORKING' &&
+        sessionRef.current.checkInTime &&
+        now < getIstAutoCheckoutMs(sessionRef.current.date || getIstDateString())
+      ) {
+        const lastMove = lastForegroundMouseMoveRef.current;
+        if (
+          now - lastMove >= MOUSE_IDLE_DELAY_MS &&
+          lastMove >= lastWorkingResumeAtRef.current
+        ) {
+          triggerAutoBreakRef.current(
+            lastMove,
+            'No mouse or keyboard activity detected for 3 minutes.'
+          );
+        }
+      }
+
       setCurrentTime(new Date());
       const todayDateStr = getIstDateString();
       const sessionDate = session.date || todayDateStr;
@@ -537,14 +683,15 @@ export function AttendanceTrackerWidget({
             type: session.currentBreak.type || 'Break',
             startTime: bStart,
             endTime: cappedEnd,
-            durationSeconds: dur
+            durationSeconds: dur,
+            ...(isMeetingBreakType(session.currentBreak.type) ? { countsAsWorkingTime: true } : {}),
           };
           if (sanitizeBreaksForDate([closedBreak], sessionDate).length > 0) {
             updatedBreaks.push(closedBreak);
           }
         }
 
-        const totalBreaksSec = updatedBreaks.reduce((acc, b) => acc + (b.durationSeconds || 0), 0);
+        const totalBreaksSec = sumNonWorkingBreakSeconds(updatedBreaks);
         const actualWorkSec = Math.max(0, Math.floor((effectiveOutMs - inTimeMs) / 1000) - totalBreaksSec);
 
         if (isStaleDaySession) {
@@ -596,24 +743,27 @@ export function AttendanceTrackerWidget({
       }
 
       if (session.status === 'WORKING' && session.checkInTime) {
-        const totalPastBreaksSec = session.breaks.reduce(
-          (acc, b) => acc + (b.durationSeconds || 0),
-          0
-        );
+        const totalPastBreaksSec = sumNonWorkingBreakSeconds(session.breaks);
         const totalElapsed = Math.floor((now - session.checkInTime) / 1000);
         const activeWork = Math.max(0, totalElapsed - totalPastBreaksSec);
         setWorkSeconds(activeWork);
       } else if (session.status === 'ON_BREAK' && session.currentBreak && session.checkInTime) {
-        // Work timer is frozen at the moment break started
-        const totalPastBreaksSec = session.breaks.reduce(
-          (acc, b) => acc + (b.durationSeconds || 0),
-          0
-        );
-        const elapsedAtBreakStart = Math.floor(
-          (session.currentBreak.startTime - session.checkInTime) / 1000
-        );
-        const frozenWork = Math.max(0, elapsedAtBreakStart - totalPastBreaksSec);
-        setWorkSeconds(frozenWork);
+        const totalPastBreaksSec = sumNonWorkingBreakSeconds(session.breaks);
+        if (isMeetingBreakType(session.currentBreak.type)) {
+          // Meeting duration counts toward active working hours
+          const liveWork = Math.max(
+            0,
+            Math.floor((now - session.checkInTime) / 1000) - totalPastBreaksSec
+          );
+          setWorkSeconds(liveWork);
+        } else {
+          // Work timer is frozen at the moment non-working break started
+          const elapsedAtBreakStart = Math.floor(
+            (session.currentBreak.startTime - session.checkInTime) / 1000
+          );
+          const frozenWork = Math.max(0, elapsedAtBreakStart - totalPastBreaksSec);
+          setWorkSeconds(frozenWork);
+        }
 
         // Break elapsed timer ticks
         const currentBreakElapsed = Math.max(
@@ -622,10 +772,7 @@ export function AttendanceTrackerWidget({
         );
         setBreakSeconds(currentBreakElapsed);
       } else if (session.status === 'CHECKED_OUT' && session.checkInTime && session.checkOutTime) {
-        const totalPastBreaksSec = session.breaks.reduce(
-          (acc, b) => acc + (b.durationSeconds || 0),
-          0
-        );
+        const totalPastBreaksSec = sumNonWorkingBreakSeconds(session.breaks);
         const totalElapsed = Math.floor(
           (session.checkOutTime - session.checkInTime) / 1000
         );
@@ -646,12 +793,138 @@ export function AttendanceTrackerWidget({
     return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
   };
 
+  const startScreenLockDetector = useCallback(async (requestPromptIfNeeded: boolean) => {
+    if (typeof window === 'undefined') return;
+    const IdleDetectorCtor = (window as unknown as { IdleDetector?: BrowserIdleDetectorConstructor }).IdleDetector;
+    if (!IdleDetectorCtor) {
+      setIdleSensorStatus('unsupported');
+      return;
+    }
+
+    try {
+      let granted = false;
+      if (navigator.permissions?.query) {
+        const permStatus = await navigator.permissions.query({ name: 'idle-detection' as PermissionName }).catch(() => null);
+        if (permStatus) {
+          setIdleSensorStatus(permStatus.state as 'granted' | 'prompt' | 'denied');
+          permStatus.onchange = () => {
+            setIdleSensorStatus(permStatus.state as 'granted' | 'prompt' | 'denied');
+            if (permStatus.state === 'granted' && !idleDetectorActiveRef.current) {
+              void startScreenLockDetector(false);
+            }
+          };
+          if (permStatus.state === 'granted') {
+            granted = true;
+          } else if (permStatus.state === 'prompt' && requestPromptIfNeeded && IdleDetectorCtor.requestPermission) {
+            const req = await IdleDetectorCtor.requestPermission();
+            setIdleSensorStatus(req);
+            granted = req === 'granted';
+          }
+        }
+      } else if (requestPromptIfNeeded && IdleDetectorCtor.requestPermission) {
+        const req = await IdleDetectorCtor.requestPermission();
+        setIdleSensorStatus(req);
+        granted = req === 'granted';
+      } else {
+        setIdleSensorStatus('prompt');
+      }
+
+      if (!granted || idleDetectorActiveRef.current) return;
+
+      idleAbortRef.current?.abort();
+      const controller = new AbortController();
+      idleAbortRef.current = controller;
+
+      const detector = new IdleDetectorCtor();
+      prevIdleUserStateRef.current = null;
+      detector.addEventListener('change', () => {
+        // 1. OS Screen Lock detection (30s)
+        if (detector.screenState === 'locked') {
+          if (
+            sessionRef.current.status !== 'WORKING' ||
+            isBreakActionRef.current ||
+            autoCheckoutInFlightRef.current
+          ) {
+            return;
+          }
+          if (!screenLockedAtRef.current) {
+            screenLockedAtRef.current = Date.now();
+          }
+          const lockedStart = screenLockedAtRef.current;
+          if (autoBreakTimerRef.current) clearTimeout(autoBreakTimerRef.current);
+          autoBreakTimerRef.current = setTimeout(() => {
+            if (detector.screenState === 'locked' && sessionRef.current.status === 'WORKING') {
+              triggerAutoBreakRef.current(
+                lockedStart,
+                'Your screen was locked for more than 30 seconds.'
+              );
+            }
+          }, AUTO_BREAK_DELAY_MS);
+        } else if (detector.screenState === 'unlocked') {
+          if (autoBreakTimerRef.current) {
+            clearTimeout(autoBreakTimerRef.current);
+            autoBreakTimerRef.current = null;
+          }
+          const lockedStart = screenLockedAtRef.current;
+          screenLockedAtRef.current = null;
+          if (
+            lockedStart &&
+            Date.now() - lockedStart >= AUTO_BREAK_DELAY_MS &&
+            sessionRef.current.status === 'WORKING'
+          ) {
+            triggerAutoBreakRef.current(
+              lockedStart,
+              'Your screen was locked for more than 30 seconds.'
+            );
+          }
+        }
+
+        // 2. System-wide mouse & keyboard idle detection (3 minutes), works even when browser is minimized / in background.
+        // Only triggers when user is actively WORKING (does nothing if already ON_BREAK / CHECKED_OUT / IDLE).
+        const nextUserState = detector.userState || null;
+        const prevUserState = prevIdleUserStateRef.current;
+        prevIdleUserStateRef.current = nextUserState;
+
+        if (nextUserState === 'active') {
+          lastForegroundMouseMoveRef.current = Date.now();
+        } else if (nextUserState === 'idle' && prevUserState !== 'idle') {
+          if (
+            sessionRef.current.status === 'WORKING' &&
+            sessionRef.current.checkInTime &&
+            !isBreakActionRef.current &&
+            !autoCheckoutInFlightRef.current &&
+            detector.screenState !== 'locked'
+          ) {
+            const nowMs = Date.now();
+            const backdatedIdleStart = Math.max(
+              nowMs - MOUSE_IDLE_DELAY_MS,
+              lastWorkingResumeAtRef.current || 0,
+              sessionRef.current.checkInTime
+            );
+            triggerAutoBreakRef.current(
+              backdatedIdleStart,
+              'No mouse or keyboard movement was detected for 3 minutes.'
+            );
+          }
+        }
+      });
+
+      await detector.start({ threshold: MOUSE_IDLE_DELAY_MS, signal: controller.signal });
+      idleDetectorActiveRef.current = true;
+      setIdleSensorStatus('granted');
+    } catch {
+      idleDetectorActiveRef.current = false;
+    }
+  }, []);
+
   // Actions
   const handleCheckIn = async () => {
     if (isCheckingInRef.current || isCheckingIn) return;
     isCheckingInRef.current = true;
     setIsCheckingIn(true);
     setCheckInError(null);
+    // Request screen-lock detection permission inside the Check In gesture (non-blocking fallback if declined)
+    void startScreenLockDetector(true);
     try {
       const loc = await getBrowserLocation({ required: true });
       if (!loc) {
@@ -708,6 +981,13 @@ export function AttendanceTrackerWidget({
       };
 
       updateSession(nextSession);
+      const nowStamp = Date.now();
+      lastLoopTickMsRef.current = nowStamp;
+      lastPerfTickMsRef.current = typeof performance !== 'undefined' ? performance.now() : nowStamp;
+      lastForegroundMouseMoveRef.current = nowStamp;
+      lastWorkingResumeAtRef.current = nowStamp;
+      prevIdleUserStateRef.current = 'active';
+      screenLockedAtRef.current = null;
       setShowCelebration(true);
     } catch (err) {
       console.error('Error during check in:', err);
@@ -730,6 +1010,117 @@ export function AttendanceTrackerWidget({
     } catch { }
     window.location.href = '/login';
   };
+
+  const triggerAutoBreak = async (offTimestampMs: number, reasonText: string) => {
+    const cur = sessionRef.current;
+    if (
+      cur.status !== 'WORKING' ||
+      !cur.checkInTime ||
+      isBreakActionRef.current ||
+      autoCheckoutInFlightRef.current ||
+      isCheckingInRef.current
+    ) {
+      return;
+    }
+
+    const safeStartMs = Math.min(Date.now(), Math.max(cur.checkInTime, offTimestampMs));
+    const todayStr = getIstDateString();
+    if (safeStartMs >= getIstAutoCheckoutMs(cur.date || todayStr)) {
+      return;
+    }
+
+    if (autoBreakTimerRef.current) {
+      clearTimeout(autoBreakTimerRef.current);
+      autoBreakTimerRef.current = null;
+    }
+    screenLockedAtRef.current = null;
+
+    isBreakActionRef.current = true;
+    try {
+      const result = await syncAttendanceToApi({
+        action: 'START_BREAK',
+        status: 'PRESENT',
+        checkInTime: new Date(cur.checkInTime).toISOString(),
+        currentBreakType: 'Auto Break',
+        currentBreakStart: new Date(safeStartMs).toISOString(),
+      });
+
+      if (!result.ok) {
+        return;
+      }
+
+      const confirmedStart = result.attendance?.currentBreakStart
+        ? new Date(result.attendance.currentBreakStart).getTime()
+        : safeStartMs;
+      const resolvedStart = Number.isNaN(confirmedStart) ? safeStartMs : confirmedStart;
+
+      try {
+        localStorage.setItem(
+          getBreakReasonStorageKey(userId),
+          JSON.stringify({ startTime: resolvedStart, reason: reasonText })
+        );
+      } catch { }
+
+      const nextSession: AttendanceSession = {
+        ...sessionRef.current,
+        status: 'ON_BREAK',
+        currentBreak: {
+          type: result.attendance?.currentBreakType || 'Auto Break',
+          startTime: resolvedStart,
+          reason: reasonText,
+        },
+      };
+      updateSession(nextSession);
+    } catch (err) {
+      console.error('Error starting auto break on screen off:', err);
+    } finally {
+      isBreakActionRef.current = false;
+    }
+  };
+
+  const triggerAutoBreakRef = useRef(triggerAutoBreak);
+  useEffect(() => {
+    triggerAutoBreakRef.current = triggerAutoBreak;
+  });
+
+  // Start OS Screen Lock & OS-wide 3-min Mouse Idle listener; background tab switching alone does not trigger if OS mouse is active.
+  useEffect(() => {
+    if (!mounted || !userId) return;
+    void startScreenLockDetector(false);
+
+    const recordActivity = () => {
+      if (typeof document !== 'undefined' && !document.hidden && sessionRef.current.status === 'WORKING') {
+        lastForegroundMouseMoveRef.current = Date.now();
+      }
+    };
+
+    const handleVisibilityReset = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        lastForegroundMouseMoveRef.current = Date.now();
+      }
+    };
+
+    const activityEvents = ['mousemove', 'mousedown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll'] as const;
+    for (const ev of activityEvents) {
+      window.addEventListener(ev, recordActivity, { passive: true });
+    }
+    document.addEventListener('visibilitychange', handleVisibilityReset);
+
+    return () => {
+      for (const ev of activityEvents) {
+        window.removeEventListener(ev, recordActivity);
+      }
+      document.removeEventListener('visibilitychange', handleVisibilityReset);
+      if (autoBreakTimerRef.current) {
+        clearTimeout(autoBreakTimerRef.current);
+        autoBreakTimerRef.current = null;
+      }
+      idleAbortRef.current?.abort();
+      idleAbortRef.current = null;
+      idleDetectorActiveRef.current = false;
+      screenLockedAtRef.current = null;
+    };
+  }, [mounted, userId, startScreenLockDetector]);
 
   const handleStartBreak = async (breakLabel: string, now: number) => {
     if (session.status !== 'WORKING' || isBreakActionRef.current) return;
@@ -761,12 +1152,22 @@ export function AttendanceTrackerWidget({
         ? new Date(result.attendance.currentBreakStart).getTime()
         : now;
 
+      const resolvedStart = Number.isNaN(confirmedBreakStartMs) ? now : confirmedBreakStartMs;
+      const manualReason = `Manually started ${result.attendance?.currentBreakType || breakLabel} from Break menu.`;
+      try {
+        localStorage.setItem(
+          getBreakReasonStorageKey(userId),
+          JSON.stringify({ startTime: resolvedStart, reason: manualReason })
+        );
+      } catch { }
+
       const nextSession: AttendanceSession = {
         ...sessionRef.current,
         status: 'ON_BREAK',
         currentBreak: {
           type: result.attendance?.currentBreakType || breakLabel,
-          startTime: Number.isNaN(confirmedBreakStartMs) ? now : confirmedBreakStartMs,
+          startTime: resolvedStart,
+          reason: manualReason,
         },
       };
       updateSession(nextSession);
@@ -781,8 +1182,26 @@ export function AttendanceTrackerWidget({
     }
   };
 
-  const handleResumeWorking = async () => {
+  const submitEndBreak = async (overrideBreakType?: string, momText?: string) => {
     if (session.status !== 'ON_BREAK' || !session.currentBreak || isBreakActionRef.current) return;
+
+    const currentType = session.currentBreak.type || 'Break';
+    const isAutoBreak = currentType.trim().toLowerCase() === 'auto break';
+    const finalBreakType = (overrideBreakType || (isAutoBreak ? selectedBreakOption : currentType)).trim();
+
+    if (!finalBreakType || finalBreakType.toLowerCase() === 'auto break') {
+      setBreakModalError('Please select a break type to resume working.');
+      return;
+    }
+
+    const trimmedMom = (momText !== undefined ? momText : meetingMom).trim();
+    const isMeeting = isMeetingBreakType(finalBreakType);
+    if (isMeeting && !trimmedMom) {
+      setBreakModalError('Minutes of Meeting (MOM) is required for Meeting before resuming.');
+      return;
+    }
+
+    setBreakModalError(null);
     isBreakActionRef.current = true;
     setIsResuming(true);
     try {
@@ -796,10 +1215,11 @@ export function AttendanceTrackerWidget({
       );
 
       const completedBreak: BreakRecord = {
-        type: session.currentBreak.type || 'Break',
+        type: finalBreakType,
         startTime: breakStartTime,
         endTime: now,
         durationSeconds: duration,
+        ...(isMeeting ? { mom: trimmedMom, countsAsWorkingTime: true } : {}),
       };
 
       const nextBreaks = [...session.breaks, completedBreak];
@@ -808,18 +1228,18 @@ export function AttendanceTrackerWidget({
         action: 'END_BREAK',
         status: 'PRESENT',
         checkInTime: session.checkInTime ? new Date(session.checkInTime).toISOString() : undefined,
-        currentBreakType: null,
+        currentBreakType: finalBreakType,
         currentBreakStart: null,
+        ...(isMeeting ? { mom: trimmedMom } : {}),
         breaks: nextBreaks
       });
 
       if (!result.ok) {
-        if (typeof window !== 'undefined') {
-          window.alert(result.error || 'Failed to resume work. Please try again.');
-          if (result.unauthorized) {
-            router.replace('/login');
-            router.refresh();
-          }
+        setBreakModalError(result.error || 'Failed to resume work. Please try again.');
+        if (result.unauthorized && typeof window !== 'undefined') {
+          window.alert(result.error || 'Session expired. Please login again.');
+          router.replace('/login');
+          router.refresh();
         }
         return;
       }
@@ -836,16 +1256,45 @@ export function AttendanceTrackerWidget({
       };
 
       updateSession(nextSession);
+      try {
+        localStorage.removeItem(getBreakReasonStorageKey(userId));
+      } catch { }
+      const resumeStamp = Date.now();
+      lastLoopTickMsRef.current = resumeStamp;
+      lastPerfTickMsRef.current = typeof performance !== 'undefined' ? performance.now() : resumeStamp;
+      lastForegroundMouseMoveRef.current = resumeStamp;
+      lastWorkingResumeAtRef.current = resumeStamp;
+      prevIdleUserStateRef.current = 'active';
+      screenLockedAtRef.current = null;
       setBreakSeconds(0);
+      setSelectedBreakOption('');
+      setMeetingMom('');
+      setBreakModalError(null);
+
+      if (isMeeting && result.meetingMailResult) {
+        if (result.meetingMailResult.sent) {
+          setMeetingMailBanner({
+            type: 'success',
+            text: 'Meeting completed — MOM sent to your Reporting Manager via Outlook & Meeting time added to working hours.',
+          });
+        } else {
+          setMeetingMailBanner({
+            type: 'warning',
+            text: `Meeting saved in working hours, but Outlook MOM email was not sent: ${result.meetingMailResult.error || 'Check Mail Settings / Reporting Manager.'}`,
+          });
+        }
+      }
     } catch (err) {
       console.error('Error resuming work:', err);
-      if (typeof window !== 'undefined') {
-        window.alert('Failed to resume work. Please try again.');
-      }
+      setBreakModalError('Failed to resume work. Please try again.');
     } finally {
       isBreakActionRef.current = false;
       setIsResuming(false);
     }
+  };
+
+  const handleResumeWorking = () => {
+    void submitEndBreak();
   };
 
   const handleCheckOut = async () => {
@@ -884,6 +1333,7 @@ export function AttendanceTrackerWidget({
         startTime: breakStartTime,
         endTime: now,
         durationSeconds: duration,
+        ...(isMeetingBreakType(session.currentBreak.type) ? { countsAsWorkingTime: true } : {}),
       });
     }
 
@@ -901,7 +1351,7 @@ export function AttendanceTrackerWidget({
     const checkInMs = session.checkInTime && !isNaN(new Date(session.checkInTime).getTime())
       ? new Date(session.checkInTime).getTime()
       : now;
-    const totalBreaksSec = updatedBreaks.reduce((acc, b) => acc + (b.durationSeconds || 0), 0);
+    const totalBreaksSec = sumNonWorkingBreakSeconds(updatedBreaks);
     const totalWorkingSec = Math.max(0, Math.floor((now - checkInMs) / 1000) - totalBreaksSec);
     const checkoutStatus = totalWorkingSec >= 6.5 * 3600 ? 'PRESENT' : 'HALF_DAY';
 
@@ -1192,6 +1642,32 @@ export function AttendanceTrackerWidget({
             </span>
           </div>
 
+          {/* 1-click Idle / Mouse Sensor Activation Pill (shown only if Chrome IdleDetector permission not yet granted) */}
+          {idleSensorStatus !== 'granted' && idleSensorStatus !== 'unsupported' && (
+            <button
+              type="button"
+              onClick={() => void startScreenLockDetector(true)}
+              className={cn(
+                "h-8 px-2.5 rounded-xl text-[11px] font-bold flex items-center gap-1 border transition-all cursor-pointer",
+                idleSensorStatus === 'denied'
+                  ? "bg-rose-500/15 border-rose-300/40 text-rose-700"
+                  : isSunrise
+                    ? "bg-sky-500/20 border-sky-300/40 text-sky-100 hover:bg-sky-500/30 backdrop-blur-md"
+                    : "bg-sky-50 border-sky-200 text-sky-800 hover:bg-sky-100"
+              )}
+              title={
+                idleSensorStatus === 'denied'
+                  ? "Activity sensor blocked in browser site settings. Allow 'Your device use' for background mouse & screen lock detection."
+                  : 'Allow OS mouse-idle (3m) & screen-lock (30s) detection even when portal is minimized'
+              }
+            >
+              <Sparkles className="h-3 w-3 shrink-0" />
+              <span className="hidden md:inline">
+                {idleSensorStatus === 'denied' ? 'Activity Blocked' : 'Enable Activity Sensor'}
+              </span>
+            </button>
+          )}
+
           {/* Break Dropdown Button - 90% Transparent */}
           <div className="relative" ref={breakMenuRef}>
             <Button
@@ -1324,40 +1800,58 @@ export function AttendanceTrackerWidget({
       );
     }
 
-    // 3. STATE: ON BREAK (Timer Paused, Break Timer running, "Resume Working" button & blocking modal)
+    // 3. STATE: ON BREAK (Timer Paused or In Meeting, "Resume Working" / Break Type Selector & MOM blocking modal)
     if (session.status === 'ON_BREAK') {
       const breakType = session.currentBreak?.type || 'Break';
-      const isLunch = breakType.toLowerCase().includes('lunch');
-      const isTea = breakType.toLowerCase().includes('tea');
+      const isAutoBreak = breakType.trim().toLowerCase() === 'auto break';
+      const effectiveType = isAutoBreak ? (selectedBreakOption || 'Auto Break') : breakType;
+      const isMeeting = isMeetingBreakType(effectiveType);
+      const isLunch = effectiveType.toLowerCase().includes('lunch');
+      const isTea = effectiveType.toLowerCase().includes('tea');
+      const breakReasonDisplay =
+        session.currentBreak?.reason ||
+        (isAutoBreak
+          ? 'Screen was locked, device went to sleep (30s+), or no mouse activity was detected for 3+ minutes.'
+          : `Manually started ${breakType} from the portal Break menu.`);
 
       return (
         <>
           <div className="flex items-center gap-2">
-            {/* Break Status Pill - 90% Transparent */}
+            {/* Break / Meeting Status Pill */}
             <div
               className={cn(
                 "h-8 px-2.5 rounded-xl flex items-center gap-2 border text-xs font-semibold select-none",
-                isSimple
-                  ? "bg-[#FFFDF7] border-[#F0ECE4] text-amber-900 shadow-2xs"
-                  : isSunrise
-                    ? "bg-amber-500/20 border-amber-300/40 text-amber-100 backdrop-blur-md shadow-xs"
-                    : "bg-white/10 backdrop-blur-md border-white/30 text-amber-950 shadow-xs"
+                isMeeting
+                  ? isSimple
+                    ? "bg-blue-50 border-blue-200 text-blue-900 shadow-2xs"
+                    : isSunrise
+                      ? "bg-blue-500/25 border-blue-300/40 text-blue-100 backdrop-blur-md shadow-xs"
+                      : "bg-blue-500/15 backdrop-blur-md border-blue-300/40 text-blue-950 shadow-xs"
+                  : isSimple
+                    ? "bg-[#FFFDF7] border-[#F0ECE4] text-amber-900 shadow-2xs"
+                    : isSunrise
+                      ? "bg-amber-500/20 border-amber-300/40 text-amber-100 backdrop-blur-md shadow-xs"
+                      : "bg-white/10 backdrop-blur-md border-white/30 text-amber-950 shadow-xs"
               )}
-              title={`Currently on ${breakType}. Work timer is paused.`}
+              title={
+                isMeeting
+                  ? `Currently in Meeting (${formatTime(workSeconds)} total working). Enter MOM to complete.`
+                  : `Currently on ${breakType}. Work timer is paused.`
+              }
             >
               <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
+                <span className={cn("animate-ping absolute inline-flex h-full w-full rounded-full opacity-75", isMeeting ? "bg-blue-400" : "bg-amber-400")}></span>
+                <span className={cn("relative inline-flex rounded-full h-2 w-2", isMeeting ? "bg-blue-500" : "bg-amber-500")}></span>
               </span>
-              <span className={cn("font-bold", isSunrise ? "text-amber-100" : "text-amber-950")}>
+              <span className={cn("font-bold", isSunrise ? (isMeeting ? "text-blue-100" : "text-amber-100") : (isMeeting ? "text-blue-950" : "text-amber-950"))}>
                 {breakType}
               </span>
-              <span className={cn("font-mono text-[11px] px-1.5 py-0.5 rounded-md font-bold", isSunrise ? "text-amber-200 bg-white/15" : "text-amber-900 bg-amber-100/40")}>
+              <span className={cn("font-mono text-[11px] px-1.5 py-0.5 rounded-md font-bold", isSunrise ? "text-amber-100 bg-white/15" : isMeeting ? "text-blue-900 bg-blue-100/70" : "text-amber-900 bg-amber-100/40")}>
                 {formatTime(breakSeconds)}
               </span>
             </div>
 
-            {/* Resume Working Button - 90% Transparent */}
+            {/* Resume Working Button */}
             <Button
               size="sm"
               onClick={handleResumeWorking}
@@ -1381,20 +1875,20 @@ export function AttendanceTrackerWidget({
             </Button>
           </div>
 
-          {/* Blocking Pop-Up Modal while On Break */}
+          {/* Blocking Pop-Up Modal while On Break / Screen Return */}
           {mounted && typeof document !== 'undefined' && createPortal(
-            <div className="fixed inset-0 z-[9999] overflow-y-auto bg-slate-950/45 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-300">
+            <div className="fixed inset-0 z-[9999] overflow-y-auto bg-slate-950/50 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-300">
               <div
                 className={cn(
                   "relative w-full max-w-lg overflow-hidden rounded-[2.5rem] p-6 sm:p-8 text-center transition-all animate-in zoom-in-95 duration-300 my-auto",
                   isSimple
                     ? "bg-[#FFFDF9] border border-[#E8E5DF] shadow-2xl text-gray-900"
-                    : "bg-white/85 backdrop-blur-2xl border-2 border-white/80 shadow-[0_25px_60px_rgba(76,63,184,0.22),inset_0_1px_4px_rgba(255,255,255,0.95)] text-gray-900"
+                    : "bg-white/90 backdrop-blur-2xl border-2 border-white/80 shadow-[0_25px_60px_rgba(76,63,184,0.22),inset_0_1px_4px_rgba(255,255,255,0.95)] text-gray-900"
                 )}
                 onClick={(e) => e.stopPropagation()}
               >
                 {/* Ambient background glow */}
-                <div className="absolute -top-24 -left-24 w-48 h-48 bg-amber-400/25 rounded-full blur-3xl pointer-events-none" />
+                <div className={cn("absolute -top-24 -left-24 w-48 h-48 rounded-full blur-3xl pointer-events-none", isMeeting ? "bg-blue-400/25" : "bg-amber-400/25")} />
                 <div className="absolute -bottom-24 -right-24 w-48 h-48 bg-teal-400/25 rounded-full blur-3xl pointer-events-none" />
 
                 {/* Header Icon & Tag */}
@@ -1416,11 +1910,15 @@ export function AttendanceTrackerWidget({
                     ) : (
                       <div className={cn(
                         "w-18 h-18 rounded-2xl flex items-center justify-center transition-transform hover:scale-105 text-white",
-                        isSimple
-                          ? "bg-gradient-to-tr from-amber-500 to-amber-400 shadow-md"
-                          : "bg-gradient-to-tr from-amber-500 to-amber-400 shadow-lg shadow-amber-500/30 border border-white/60 ring-4 ring-white/50"
+                        isMeeting
+                          ? "bg-gradient-to-tr from-blue-600 to-indigo-500 shadow-lg shadow-blue-500/30 border border-white/60 ring-4 ring-white/50"
+                          : isSimple
+                            ? "bg-gradient-to-tr from-amber-500 to-amber-400 shadow-md"
+                            : "bg-gradient-to-tr from-amber-500 to-amber-400 shadow-lg shadow-amber-500/30 border border-white/60 ring-4 ring-white/50"
                       )}>
-                        {isTea ? (
+                        {isMeeting ? (
+                          <Users className="h-9 w-9 text-white drop-shadow stroke-[2.3]" />
+                        ) : isTea ? (
                           <Coffee className="h-9 w-9 text-white drop-shadow stroke-[2.3]" />
                         ) : (
                           <Clock className="h-9 w-9 text-white drop-shadow stroke-[2.3]" />
@@ -1428,55 +1926,170 @@ export function AttendanceTrackerWidget({
                       </div>
                     )}
                     <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                      <span className="relative inline-flex rounded-full h-4 w-4 bg-amber-500 border-2 border-white shadow-xs"></span>
+                      <span className={cn("animate-ping absolute inline-flex h-full w-full rounded-full opacity-75", isMeeting ? "bg-blue-400" : "bg-amber-400")}></span>
+                      <span className={cn("relative inline-flex rounded-full h-4 w-4 border-2 border-white shadow-xs", isMeeting ? "bg-blue-500" : "bg-amber-500")}></span>
                     </span>
                   </div>
 
                   <span className={cn(
                     "text-[11px] font-black uppercase tracking-widest px-3 py-1 rounded-full mb-2",
-                    isSimple
-                      ? "text-amber-800 bg-amber-100/80 border border-amber-300/50"
-                      : "text-amber-950 bg-amber-500/15 backdrop-blur-md border border-amber-400/40 shadow-2xs"
+                    isMeeting
+                      ? "text-blue-900 bg-blue-500/15 border border-blue-400/40"
+                      : isSimple
+                        ? "text-amber-800 bg-amber-100/80 border border-amber-300/50"
+                        : "text-amber-950 bg-amber-500/15 backdrop-blur-md border border-amber-400/40 shadow-2xs"
                   )}>
-                    Currently On Break • {breakType}
+                    {isAutoBreak
+                      ? 'Auto Break Triggered'
+                      : isMeeting
+                        ? 'Currently In Meeting • Counts as Working Hours'
+                        : `Currently On Break • ${breakType}`}
                   </span>
 
+                  <div
+                    className={cn(
+                      "w-full rounded-xl px-3.5 py-2 mb-3 border text-xs font-bold",
+                      isMeeting
+                        ? "bg-blue-50/90 border-blue-200 text-blue-950"
+                        : "bg-amber-50/95 border-amber-300/80 text-amber-950"
+                    )}
+                  >
+                    <span className="block text-[10px] font-black uppercase tracking-wider opacity-70 mb-0.5">
+                      Break Reason
+                    </span>
+                    <span>{breakReasonDisplay}</span>
+                  </div>
+
                   <h2 className="text-2xl font-black text-gray-950 tracking-tight">
-                    Work Timer Paused
+                    {isAutoBreak
+                      ? 'Select Break Type'
+                      : isMeeting
+                        ? 'Meeting In Progress'
+                        : 'Work Timer Paused'}
                   </h2>
 
                   <p className="text-xs sm:text-sm text-gray-600 mt-1.5 max-w-sm">
-                    You are currently on {breakType.toLowerCase()}. Work portal access and task updating are locked while on break. Click below to resume your work.
+                    {isAutoBreak
+                      ? 'Select the break type below to record this break and resume your work timer.'
+                      : isMeeting
+                        ? 'Meeting duration counts toward your working hours. Enter Minutes of Meeting (MOM) below to notify your Reporting Manager on Outlook.'
+                        : `You are currently on ${breakType.toLowerCase()}. Work portal access and task updating are locked while on break. Click below to resume your work.`}
                   </p>
                 </div>
 
-                {/* Live Break Elapsed Timer Card */}
+                {/* Live Break / Meeting Elapsed Timer Card */}
                 <div className={cn(
-                  "my-5 p-4 rounded-2xl transition-all",
-                  isSimple
-                    ? "bg-[#FAF7F0] border border-[#E8E5DF]"
-                    : "bg-white/40 backdrop-blur-xl border border-white/70 shadow-[inset_0_1px_3px_rgba(255,255,255,0.8),0_10px_25px_rgba(76,63,184,0.06)]"
+                  "my-4 p-3.5 rounded-2xl transition-all",
+                  isMeeting
+                    ? "bg-blue-50/70 border border-blue-200/80"
+                    : isSimple
+                      ? "bg-[#FAF7F0] border border-[#E8E5DF]"
+                      : "bg-white/40 backdrop-blur-xl border border-white/70 shadow-[inset_0_1px_3px_rgba(255,255,255,0.8),0_10px_25px_rgba(76,63,184,0.06)]"
                 )}>
                   <div className={cn(
-                    "inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider mb-2",
-                    isSimple
-                      ? "bg-amber-100 text-amber-800 border border-amber-300"
-                      : "bg-amber-500/15 text-amber-950 border border-amber-400/40 backdrop-blur-md"
+                    "inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider mb-1.5",
+                    isMeeting
+                      ? "bg-blue-100 text-blue-900 border border-blue-300"
+                      : isSimple
+                        ? "bg-amber-100 text-amber-800 border border-amber-300"
+                        : "bg-amber-500/15 text-amber-950 border border-amber-400/40 backdrop-blur-md"
                   )}>
-                    <Clock className="h-3.5 w-3.5 text-amber-600" />
-                    <span>Break Duration Elapsed</span>
+                    <Clock className={cn("h-3.5 w-3.5", isMeeting ? "text-blue-600" : "text-amber-600")} />
+                    <span>{isMeeting ? 'Meeting Duration (Added to Working Hrs)' : 'Break Duration Elapsed'}</span>
                   </div>
 
-                  <div className="text-3xl sm:text-4xl font-mono font-black text-amber-950 tracking-tight">
+                  <div className={cn("text-3xl sm:text-4xl font-mono font-black tracking-tight", isMeeting ? "text-blue-950" : "text-amber-950")}>
                     {formatTime(breakSeconds)}
                   </div>
                 </div>
 
+                {/* Break Type Selector Grid (shown when returning from Screen-Off Auto Break) */}
+                {isAutoBreak && (
+                  <div className="mb-4 text-left">
+                    <label className="block text-xs font-black uppercase tracking-wider text-gray-700 mb-2">
+                      Select Break Type <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {BREAK_OPTIONS.map((opt) => {
+                        const Icon = opt.icon;
+                        const active = selectedBreakOption === opt.label;
+                        const optIsMeeting = opt.label === 'Meeting';
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedBreakOption(opt.label);
+                              setBreakModalError(null);
+                            }}
+                            className={cn(
+                              "flex items-center gap-2.5 p-3 rounded-2xl border text-left transition-all cursor-pointer",
+                              active
+                                ? optIsMeeting
+                                  ? "bg-blue-600 text-white border-blue-700 shadow-md ring-2 ring-blue-300"
+                                  : "bg-amber-500 text-white border-amber-600 shadow-md ring-2 ring-amber-300"
+                                : "bg-white/80 hover:bg-amber-50 text-gray-900 border-gray-200 hover:border-amber-300"
+                            )}
+                          >
+                            <div className={cn(
+                              "w-8 h-8 rounded-xl flex items-center justify-center shrink-0",
+                              active ? "bg-white/20 text-white" : optIsMeeting ? "bg-blue-100 text-blue-700" : "bg-amber-100 text-amber-700"
+                            )}>
+                              <Icon className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-xs font-extrabold truncate">{opt.label}</div>
+                              <div className={cn("text-[10px] font-semibold", active ? "text-white/90" : optIsMeeting ? "text-blue-600" : "text-gray-500")}>
+                                {opt.hint}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* MOM (Minutes of Meeting) Field when Meeting is selected or active */}
+                {isMeeting && (
+                  <div className="mb-4 text-left p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200">
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label className="text-xs font-black uppercase tracking-wider text-blue-950">
+                        Meeting MOM (Minutes of Meeting) <span className="text-rose-600">*</span>
+                      </label>
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-700 bg-white px-2 py-0.5 rounded-full border border-blue-200">
+                        <Mail className="h-3 w-3" />
+                        Emailed to Manager
+                      </span>
+                    </div>
+                    <textarea
+                      value={meetingMom}
+                      onChange={(e) => {
+                        setMeetingMom(e.target.value);
+                        if (breakModalError) setBreakModalError(null);
+                      }}
+                      rows={3}
+                      placeholder="Write key points discussed, decisions made, and next action items..."
+                      className="w-full rounded-xl border border-blue-200 bg-white px-3 py-2 text-xs sm:text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    <p className="text-[11px] font-semibold text-blue-800/85 mt-1.5">
+                      Meeting time is added to your Working Hours, and MOM will be sent via Outlook to your Reporting Manager.
+                    </p>
+                  </div>
+                )}
+
+                {/* Validation / Submission Error */}
+                {breakModalError && (
+                  <div className="mb-4 flex items-center gap-2 text-left rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{breakModalError}</span>
+                  </div>
+                )}
+
                 {/* User Info Pill */}
                 {userName && (
                   <div className={cn(
-                    "flex items-center justify-center gap-3 py-2 px-3.5 rounded-2xl mb-5 transition-all",
+                    "flex items-center justify-center gap-3 py-2 px-3.5 rounded-2xl mb-4 transition-all",
                     isSimple
                       ? "bg-white border border-[#E8E5DF]"
                       : "bg-white/40 backdrop-blur-md border border-white/60 shadow-2xs"
@@ -1504,20 +2117,28 @@ export function AttendanceTrackerWidget({
                   disabled={isResuming}
                   className={cn(
                     "w-full flex items-center justify-center gap-2.5 py-3.5 px-6 rounded-2xl text-white font-black text-sm transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed",
-                    isSimple
-                      ? "bg-emerald-600 hover:bg-emerald-700 shadow-md"
-                      : "bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-700 hover:to-teal-800 shadow-[0_10px_30px_rgba(16,185,129,0.35)] border border-emerald-400/40"
+                    isMeeting
+                      ? "bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:to-indigo-800 shadow-[0_10px_30px_rgba(37,99,235,0.35)] border border-blue-400/40"
+                      : isSimple
+                        ? "bg-emerald-600 hover:bg-emerald-700 shadow-md"
+                        : "bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-700 hover:to-teal-800 shadow-[0_10px_30px_rgba(16,185,129,0.35)] border border-emerald-400/40"
                   )}
                 >
                   {isResuming ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin text-white" />
-                      <span>Resuming your work...</span>
+                      <span>{isMeeting ? 'Submitting MOM & Resuming...' : 'Resuming your work...'}</span>
                     </>
                   ) : (
                     <>
                       <Play className="h-4 w-4 fill-current" />
-                      <span>Resume Working</span>
+                      <span>
+                        {isMeeting
+                          ? 'Submit MOM & Resume Working'
+                          : isAutoBreak && selectedBreakOption
+                            ? `Confirm ${selectedBreakOption} & Resume`
+                            : 'Resume Working'}
+                      </span>
                     </>
                   )}
                 </button>
@@ -1578,6 +2199,33 @@ export function AttendanceTrackerWidget({
   return (
     <>
       {renderContent()}
+      {mounted && meetingMailBanner && typeof document !== 'undefined' && createPortal(
+        <div className="fixed bottom-5 right-5 z-[10000] max-w-md animate-in slide-in-from-bottom-4 duration-300">
+          <div
+            className={cn(
+              "flex items-start gap-2.5 rounded-2xl px-4 py-3 shadow-xl border text-xs font-semibold",
+              meetingMailBanner.type === 'success'
+                ? "bg-emerald-50 border-emerald-200 text-emerald-950"
+                : "bg-amber-50 border-amber-300 text-amber-950"
+            )}
+          >
+            {meetingMailBanner.type === 'success' ? (
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+            ) : (
+              <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+            )}
+            <span className="flex-1 leading-relaxed">{meetingMailBanner.text}</span>
+            <button
+              type="button"
+              onClick={() => setMeetingMailBanner(null)}
+              className="text-gray-500 hover:text-gray-800 font-bold px-1 cursor-pointer"
+            >
+              ×
+            </button>
+          </div>
+        </div>,
+        document.body
+      )}
       {showCelebration && (
         <MangoCheckInCelebration
           userName={userName || 'Team Member'}

@@ -61,7 +61,15 @@ import {
   SelectValue
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
-import { getIstDateString, getIstAutoCheckoutMs, formatIstTime, formatIstLongDate, sanitizeBreaksForDate } from '@/lib/date/ist';
+import {
+  getIstDateString,
+  getIstAutoCheckoutMs,
+  formatIstTime,
+  formatIstLongDate,
+  sanitizeBreaksForDate,
+  sumNonWorkingBreakSeconds,
+  isMeetingBreakType,
+} from '@/lib/date/ist';
 import { buildGoogleMapsUrl, formatShortLocation, getBrowserLocation } from '@/lib/location';
 import { useTheme } from '@/lib/theme';
 
@@ -566,7 +574,7 @@ export default function AttendanceClient({
       Array.isArray(record.breaks) ? record.breaks : [],
       record.date || todayStr
     );
-    const totalPastBreaksSec = pastBreaks.reduce((acc, b) => acc + (b.durationSeconds || 0), 0);
+    const totalPastBreaksSec = sumNonWorkingBreakSeconds(pastBreaks);
 
     // 1. Explicit check-out was recorded
     if (coTime) {
@@ -606,13 +614,16 @@ export default function AttendanceClient({
 
     // 3. Currently on break today (before 7:10 PM)
     if (cbStart && record.currentBreakType) {
-      const elapsedAtBreakStart = Math.max(0, Math.floor((cbStart - cTime) / 1000) - totalPastBreaksSec);
-      const currentBreakElapsed = Math.max(0, Math.floor((((isToday && isMounted) ? nowTick : cbStart) - cbStart) / 1000));
+      const liveNow = (isToday && isMounted) ? nowTick : cbStart;
+      const isLiveMeeting = isMeetingBreakType(record.currentBreakType);
+      const effectiveBreakRef = isLiveMeeting ? liveNow : cbStart;
+      const elapsedAtBreakStart = Math.max(0, Math.floor((effectiveBreakRef - cTime) / 1000) - totalPastBreaksSec);
+      const currentBreakElapsed = Math.max(0, Math.floor((liveNow - cbStart) / 1000));
       return {
         text: formatSecondsToHMS(elapsedAtBreakStart),
         breakElapsedText: formatSecondsToHMS(currentBreakElapsed),
         breakType: record.currentBreakType,
-        isWorking: false,
+        isWorking: isLiveMeeting,
         isBreak: true,
         isCheckedOut: false,
         isAutoCheckedOut: false
@@ -2315,7 +2326,7 @@ export default function AttendanceClient({
                       if (outTimeObj) {
                         const outMs = outTimeObj.getTime();
                         const bList = Array.isArray(record.breaks) ? record.breaks : [];
-                        const bSec = bList.reduce((acc: number, b: any) => acc + (Number(b.durationSeconds) || 0), 0);
+                        const bSec = sumNonWorkingBreakSeconds(bList);
                         const workSec = Math.max(0, Math.floor((outMs - inMs) / 1000) - bSec);
                         computedStatus = workSec >= 6.5 * 3600 ? 'PRESENT' : 'HALF_DAY';
                       } else {
@@ -2507,26 +2518,47 @@ export default function AttendanceClient({
                           {hasBreaks || record?.currentBreakStart ? (
                             <div className="flex flex-col gap-1 items-center w-full">
                               {breaksList.map((b: any, bIdx: number) => {
-                                const titleDetails = `Break: ${b.type}\nStart: ${formatTimeOnly(b.startTime, true)}\nEnd: ${b.endTime ? formatTimeOnly(b.endTime, true) : 'Ongoing'}\nDuration: ${formatDurationMinutes(b.durationSeconds)}`;
+                                const isMeeting = isMeetingBreakType(b.type, b.countsAsWorkingTime);
+                                const titleDetails = `${isMeeting ? 'Meeting' : 'Break'}: ${b.type}\nStart: ${formatTimeOnly(b.startTime, true)}\nEnd: ${b.endTime ? formatTimeOnly(b.endTime, true) : 'Ongoing'}\nDuration: ${formatDurationMinutes(b.durationSeconds)}${isMeeting ? ' (Counted in Working Hours)' : ''}${b.mom ? `\nMOM: ${b.mom}` : ''}`;
                                 return (
                                   <div
                                     key={bIdx}
                                     title={titleDetails}
-                                    className="inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-900 border border-amber-300/60 shadow-2xs hover:bg-amber-500/20 transition-colors whitespace-nowrap"
+                                    className={cn(
+                                      'inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-md border shadow-2xs transition-colors whitespace-nowrap',
+                                      isMeeting
+                                        ? 'bg-blue-500/10 text-blue-900 border-blue-300/70 hover:bg-blue-500/20'
+                                        : 'bg-amber-500/10 text-amber-900 border-amber-300/60 hover:bg-amber-500/20'
+                                    )}
                                   >
-                                    <span className="shrink-0">{b.type?.toLowerCase().includes('lunch') ? '🍱' : b.type?.toLowerCase().includes('tea') ? '☕' : '⏱️'}</span>
+                                    <span className="shrink-0">
+                                      {isMeeting
+                                        ? '🤝'
+                                        : b.type?.toLowerCase().includes('lunch')
+                                          ? '🍱'
+                                          : b.type?.toLowerCase().includes('tea')
+                                            ? '☕'
+                                            : '⏱️'}
+                                    </span>
                                     <span className="font-bold whitespace-nowrap">{b.type}:</span>
                                     <span className="text-gray-700 font-mono text-[10px] whitespace-nowrap">{formatBreakTimeRange(b.startTime, b.endTime)}</span>
-                                    <span className="text-amber-800 font-extrabold whitespace-nowrap">({formatDurationMinutes(b.durationSeconds)})</span>
+                                    <span className={cn('font-extrabold whitespace-nowrap', isMeeting ? 'text-blue-700' : 'text-amber-800')}>
+                                      ({formatDurationMinutes(b.durationSeconds)}{isMeeting ? ' · Working' : ''})
+                                    </span>
                                   </div>
                                 );
                               })}
                               {record?.currentBreakStart && (
                                 <div
-                                  title={`Started live break at ${formatTimeOnly(record.currentBreakStart, true)}`}
-                                  className="inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-950 border border-amber-400 animate-pulse whitespace-nowrap"
+                                  title={`Started live ${isMeetingBreakType(record.currentBreakType) ? 'meeting' : 'break'} at ${formatTimeOnly(record.currentBreakStart, true)}`}
+                                  className={cn(
+                                    'inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-0.5 rounded-md border animate-pulse whitespace-nowrap',
+                                    isMeetingBreakType(record.currentBreakType)
+                                      ? 'bg-blue-500/20 text-blue-950 border-blue-400'
+                                      : 'bg-amber-500/20 text-amber-950 border-amber-400'
+                                  )}
                                 >
-                                  <span className="shrink-0">☕</span>
+                                  <span className="shrink-0">{isMeetingBreakType(record.currentBreakType) ? '🤝' : '☕'}</span>
                                   <span className="whitespace-nowrap">{record.currentBreakType || 'Break'}:</span>
                                   <span className="whitespace-nowrap font-mono text-[10px]">Started {formatTimeOnly(record.currentBreakStart, true)}</span>
                                   <span className="text-rose-700 font-black whitespace-nowrap">(Live)</span>

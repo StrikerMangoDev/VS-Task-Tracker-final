@@ -11,6 +11,7 @@ import { KpiCard } from '@/components/dashboard/KpiCard';
 import { format, startOfMonth, endOfMonth, addDays, subDays } from 'date-fns';
 import { Eye, Pencil, Calendar, LayoutDashboard, FileText, CheckCircle2, AlertCircle, PlusCircle, Target, Users, Play, CheckCircle, Pause, Trash2, Clock, Filter, History, ChevronDown, Check, Search, X, AlertTriangle, ClipboardList, Download, RotateCcw } from 'lucide-react';
 import { cn, adjustDueDateTime } from '@/lib/utils';
+import { sumNonWorkingBreakSeconds } from '@/lib/date/ist';
 import { useTheme } from '@/lib/theme';
 import { TaskHistoryDialog } from '@/components/TaskHistoryDialog';
 import { TaskBlockersSection, parseBlockersFromDesc } from '@/components/TaskBlockersSection';
@@ -2372,7 +2373,7 @@ export default function TeamReportDashboard({
         coTime = performanceNow;
       }
       const brs = Array.isArray(attRec.breaks) ? attRec.breaks : [];
-      const totalBreaksSec = brs.reduce((acc: number, b: any) => acc + (Number(b.durationSeconds) || 0), 0);
+      const totalBreaksSec = sumNonWorkingBreakSeconds(brs);
       const attWorkingSec = Math.max(0, Math.floor((coTime - cTime) / 1000) - totalBreaksSec);
       if (workingTimeSeconds === 0) {
         workingTimeSeconds = attWorkingSec;

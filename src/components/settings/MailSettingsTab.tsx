@@ -67,6 +67,11 @@ const SAMPLE_VARIABLES: Record<string, string> = {
   '{{Deduction Date}}': '10 Dec 2026',
   '{{Approved By}}': 'System Admin',
   '{{Recorded By}}': 'Sales Manager',
+  '{{Manager Name}}': 'Anurag Singh',
+  '{{Meeting Date}}': '12 Dec 2026',
+  '{{Meeting Time}}': '11:15 AM – 11:45 AM IST',
+  '{{Meeting Duration}}': '30m 00s',
+  '{{MOM}}': 'Discussed Q4 campaign creatives, finalized deliverables, and assigned owners.',
 };
 
 export default function MailSettingsTab({ teamUsers = [] }: { teamUsers?: TeamEmailOption[] }) {
@@ -636,7 +641,11 @@ export default function MailSettingsTab({ teamUsers = [] }: { teamUsers?: TeamEm
                         ? draft.fromEmail
                         : draft.fromMode === 'APPLICANT'
                           ? `${SAMPLE_VARIABLES['{{User Email}}']} (Employee Outlook)`
-                          : 'Approver Outlook Email'}
+                          : draft.fromMode === 'ASSIGNER'
+                            ? 'Assigner Outlook Email'
+                            : draft.fromMode === 'REPORTER'
+                              ? 'Reporter Outlook Email'
+                              : 'Approver Outlook Email'}
                     </span>
                   </div>
                   <div>

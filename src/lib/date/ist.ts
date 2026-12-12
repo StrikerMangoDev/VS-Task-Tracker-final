@@ -106,3 +106,38 @@ export function sanitizeBreaksForDate<T extends { startTime?: number | string | 
     return getIstDateString(startDate) === dateStr;
   });
 }
+
+export interface BreakLikeEntry {
+  type?: string | null;
+  startTime?: number | string | Date | null;
+  endTime?: number | string | Date | null;
+  durationSeconds?: number | null;
+  mom?: string | null;
+  countsAsWorkingTime?: boolean | null;
+}
+
+export function isMeetingBreakType(type: string | null | undefined, countsAsWorkingTime?: boolean | null): boolean {
+  if (countsAsWorkingTime === true) return true;
+  if (!type) return false;
+  return type.trim().toLowerCase() === 'meeting';
+}
+
+/**
+ * Sums break seconds that deduct from working hours (excludes Meeting breaks,
+ * which count toward active working hours).
+ */
+export function sumNonWorkingBreakSeconds(breaks: BreakLikeEntry[] | null | undefined): number {
+  if (!Array.isArray(breaks) || breaks.length === 0) return 0;
+  return breaks.reduce((acc, b) => {
+    if (isMeetingBreakType(b?.type, b?.countsAsWorkingTime)) return acc;
+    return acc + Math.max(0, Number(b?.durationSeconds) || 0);
+  }, 0);
+}
+
+export function sumMeetingBreakSeconds(breaks: BreakLikeEntry[] | null | undefined): number {
+  if (!Array.isArray(breaks) || breaks.length === 0) return 0;
+  return breaks.reduce((acc, b) => {
+    if (!isMeetingBreakType(b?.type, b?.countsAsWorkingTime)) return acc;
+    return acc + Math.max(0, Number(b?.durationSeconds) || 0);
+  }, 0);
+}

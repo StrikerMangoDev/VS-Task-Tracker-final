@@ -40,7 +40,7 @@ async function requireMailAdmin() {
 const emailSchema = z.string().trim().email('Invalid email format');
 
 const updateTemplateSchema = z.object({
-  key: z.enum(['LEAVE_APPLICATION', 'LEAVE_DECISION', 'CHECKIN_REMINDER', 'OVERDUE_TASK', 'TASK_ASSIGNED', 'TASK_BLOCKER', 'POINT_DEDUCTION']),
+  key: z.enum(['LEAVE_APPLICATION', 'LEAVE_DECISION', 'CHECKIN_REMINDER', 'OVERDUE_TASK', 'TASK_ASSIGNED', 'TASK_BLOCKER', 'POINT_DEDUCTION', 'MEETING_MOM']),
   isEnabled: z.boolean(),
   fromMode: z.enum(['FIXED', 'APPLICANT', 'APPROVER', 'ASSIGNER', 'REPORTER']),
   fromEmail: z.string().trim().email('Valid From email is required'),

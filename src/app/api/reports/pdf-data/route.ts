@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { parseChecklistFromDesc } from '@/lib/task-checklist';
+import { sumNonWorkingBreakSeconds, type BreakLikeEntry } from '@/lib/date/ist';
 import type {
   PdfCategoryCard,
   PdfKeyTaskRow,
@@ -475,11 +476,8 @@ export async function GET(request: Request) {
             : d < todayStr
               ? new Date(`${d}T19:10:00+05:30`).getTime()
               : Date.now();
-          const bList = Array.isArray(rec.breaks) ? rec.breaks : [];
-          const breakSec = bList.reduce((acc: number, b: unknown) => {
-            const dur = (b as { durationSeconds?: number })?.durationSeconds;
-            return acc + (Number(dur) || 0);
-          }, 0);
+          const bList = Array.isArray(rec.breaks) ? (rec.breaks as BreakLikeEntry[]) : [];
+          const breakSec = sumNonWorkingBreakSeconds(bList);
           workSec = Math.max(0, Math.floor((outMs - inMs) / 1000) - breakSec);
           if (rec.checkOutTime || d < todayStr) {
             effectiveStatus = workSec >= 6.5 * 3600 ? 'PRESENT' : 'HALF_DAY';

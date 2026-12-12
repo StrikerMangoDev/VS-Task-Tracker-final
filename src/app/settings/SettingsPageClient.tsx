@@ -28,6 +28,7 @@ import NoticeBoardSettings from '@/components/settings/NoticeBoardSettings';
 import RecurringTasksTab from '@/components/settings/RecurringTasksTab';
 import MailSettingsTab from '@/components/settings/MailSettingsTab';
 import TaskTypesSettingsTab from '@/components/settings/TaskTypesSettingsTab';
+import MeetingMomsTab from '@/components/settings/MeetingMomsTab';
 import { useTheme } from '@/lib/theme';
 
 export default function SettingsPageClient({ user, modules, initialDepartments, availableManagers, initialUsers, roles, hasGlobalAccess, initialTaskTypeConfigs = [] }: any) {
@@ -228,6 +229,7 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
     baseTabs.push('Task Type');
   }
   baseTabs.push('History');
+  baseTabs.push('Meeting MOM');
   const socialMediaTabs = ['Social Channel', 'Ad Creative', 'Brand', 'Podcast'];
 
   const availableTabs = [...baseTabs];
@@ -245,25 +247,33 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
   }
 
   return (
-    <div className="space-y-6 max-w-[1400px] mx-auto pb-12">
-      {/* Tabs */}
-      <div className="flex bg-white/40 backdrop-blur-xl border border-white/60 rounded-xl p-1.5 w-fit mb-6 overflow-x-auto shadow-sm">
-        {availableTabs.map(tab => (
-          <button 
-            key={tab}
-            onClick={() => setActiveTab(tab)}
-            className={`px-5 py-2 text-sm rounded-lg transition-all whitespace-nowrap cursor-pointer ${
-              activeTab === tab 
-                ? 'bg-white text-black shadow-md font-black' 
-                : 'text-black hover:text-black font-bold hover:bg-white/60'
-            }`}
-          >
-            {tab}
-          </button>
-        ))}
-      </div>
+    <div className="w-full pb-12 lg:-ml-2">
+      <div className="flex flex-col lg:flex-row items-start gap-4">
+        {/* Vertical Settings Navigation */}
+        <aside className="w-full lg:w-48 shrink-0 bg-white/45 backdrop-blur-xl border border-white/60 rounded-2xl p-1.5 shadow-sm lg:sticky lg:top-2">
+          <div className="flex flex-col gap-0.5">
+            {availableTabs.map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setActiveTab(tab)}
+                className={`w-full flex items-center justify-between px-3 py-2 text-[13px] rounded-xl transition-all text-left cursor-pointer ${
+                  activeTab === tab
+                    ? 'bg-white text-black shadow-md font-black'
+                    : 'text-black/85 hover:text-black font-bold hover:bg-white/60'
+                }`}
+              >
+                <span className="truncate">{tab}</span>
+                {activeTab === tab && (
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#A47148]" />
+                )}
+              </button>
+            ))}
+          </div>
+        </aside>
 
-      <div className="grid grid-cols-12 gap-6">
+        {/* Active Settings Content */}
+        <div className="flex-1 min-w-0 w-full grid grid-cols-12 gap-5">
         {/* Profile Tab Content */}
         {activeTab === 'Profile' && (
           <>
@@ -711,6 +721,13 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
           </div>
         )}
 
+        {/* Render Meeting MOM Tab Content */}
+        {activeTab === 'Meeting MOM' && (
+          <div className="col-span-12">
+            <MeetingMomsTab />
+          </div>
+        )}
+
         {/* Render Daily Quotes Tab Content */}
         {activeTab === 'Daily Quotes' && (
           <div className="col-span-12">
@@ -734,6 +751,7 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
           </div>
         )}
 
+        </div>
       </div>
 
       {/* Change Password Modal Dialog */}

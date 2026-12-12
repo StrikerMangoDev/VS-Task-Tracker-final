@@ -7,7 +7,8 @@ export type OutlookMailTemplateKey =
   | 'OVERDUE_TASK'
   | 'TASK_ASSIGNED'
   | 'TASK_BLOCKER'
-  | 'POINT_DEDUCTION';
+  | 'POINT_DEDUCTION'
+  | 'MEETING_MOM';
 
 export type OutlookFromMode = 'FIXED' | 'APPLICANT' | 'APPROVER' | 'ASSIGNER' | 'REPORTER';
 
@@ -331,6 +332,55 @@ export const DEFAULT_OUTLOOK_MAIL_TEMPLATES: Record<OutlookMailTemplateKey, Defa
       'Mango Tree Technology LLP',
     ].join('\n'),
   },
+  MEETING_MOM: {
+    key: 'MEETING_MOM',
+    title: 'Meeting MOM Submission Email',
+    description: 'Sent via Outlook to the employee\'s Reporting Manager when a Meeting break finishes and MOM is submitted.',
+    dynamicToLabel: 'Reporting Manager Email',
+    availableFromModes: [
+      { value: 'APPLICANT', label: "Employee's Own Outlook Email (Recommended)" },
+      { value: 'FIXED', label: 'Fixed Sender Email (configured below)' },
+    ],
+    placeholders: [
+      '{{User Name}}',
+      '{{User Email}}',
+      '{{Department}}',
+      '{{Manager Name}}',
+      '{{Meeting Date}}',
+      '{{Meeting Time}}',
+      '{{Meeting Duration}}',
+      '{{MOM}}',
+      '{{Portal Link}}',
+    ],
+    isEnabled: true,
+    fromMode: 'APPLICANT',
+    fromEmail: 'hr@mangotreetechnology.com',
+    includeManager: true,
+    supportsIncludeManager: false,
+    toEmails: [],
+    ccEmails: [],
+    subject: 'Meeting MOM — {{User Name}} ({{Meeting Date}})',
+    bodyTemplate: [
+      'Dear {{Manager Name}},',
+      '',
+      '{{User Name}} has completed a meeting session and submitted the Minutes of Meeting (MOM) on the Daily Work Portal.',
+      '',
+      'Meeting Details:',
+      'Team Member: {{User Name}} ({{Department}})',
+      'Date: {{Meeting Date}}',
+      'Time: {{Meeting Time}}',
+      'Duration: {{Meeting Duration}} (Counted in Working Hours)',
+      '',
+      'Minutes of Meeting (MOM):',
+      '{{MOM}}',
+      '',
+      'Portal: {{Portal Link}}',
+      '',
+      'Regards,',
+      '{{User Name}}',
+      'Mango Tree Technology LLP',
+    ].join('\n'),
+  },
 };
 
 export const ALL_OUTLOOK_MAIL_KEYS: OutlookMailTemplateKey[] = [
@@ -341,6 +391,7 @@ export const ALL_OUTLOOK_MAIL_KEYS: OutlookMailTemplateKey[] = [
   'TASK_ASSIGNED',
   'TASK_BLOCKER',
   'POINT_DEDUCTION',
+  'MEETING_MOM',
 ];
 
 export function renderMailTemplateString(

@@ -3,7 +3,18 @@ import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { syncPendingCheckInMailForToday } from '@/lib/attendance-alerts';
-import { getIstDateString, getCalendarDayDiff, getIstAutoCheckoutMs, sanitizeBreaksForDate } from '@/lib/date/ist';
+import {
+  getIstDateString,
+  getCalendarDayDiff,
+  getIstAutoCheckoutMs,
+  sanitizeBreaksForDate,
+  sumNonWorkingBreakSeconds,
+  isMeetingBreakType,
+  formatIstTime,
+  formatIstLongDate,
+} from '@/lib/date/ist';
+import { sendMeetingMomOutlookEmail, isDeliverableWorkEmail, type GraphMailResult } from '@/lib/microsoft-graph';
+import { getOutlookMailTemplate, renderMailTemplateString } from '@/lib/outlook-mail-templates';
 import { isValidCoordinatePair } from '@/lib/location';
 import { reverseGeocodeLocation } from '@/lib/server-location';
 
@@ -66,6 +77,16 @@ async function withDbRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T>
     }
   }
   throw lastErr;
+}
+
+function formatMeetingDurationLabel(durationSeconds: number): string {
+  const safeSec = Math.max(0, Math.floor(durationSeconds));
+  const hrs = Math.floor(safeSec / 3600);
+  const mins = Math.floor((safeSec % 3600) / 60);
+  const secs = safeSec % 60;
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  if (mins > 0) return `${mins}m ${secs}s`;
+  return `${secs}s`;
 }
 
 export async function GET(request: Request) {
@@ -169,6 +190,7 @@ export async function POST(request: Request) {
       isAutoCheckout,
       currentBreakType, 
       currentBreakStart, 
+      mom,
       breaks,
       action 
     } = body;
@@ -252,6 +274,13 @@ export async function POST(request: Request) {
       }
     ];
 
+    let completedMeetingInfo: {
+      startMs: number;
+      endMs: number;
+      durationSeconds: number;
+      mom: string;
+    } | null = null;
+
     if (action === 'CHECK_OUT') {
       const serverNow = new Date();
       if (isAutoCheckout && !existing?.checkInTime) {
@@ -309,8 +338,8 @@ export async function POST(request: Request) {
       updateData.currentBreakStart = null;
 
       // Authoritative break calculation: start from existing DB breaks and close any open break using coTime
-      const rawBreaks: Array<{ type: string; startTime: number; endTime?: number; durationSeconds: number }> = Array.isArray(existing?.breaks)
-        ? [...(existing.breaks as Array<{ type: string; startTime: number; endTime?: number; durationSeconds: number }>)]
+      const rawBreaks: Array<{ type: string; startTime: number; endTime?: number; durationSeconds: number; mom?: string; countsAsWorkingTime?: boolean }> = Array.isArray(existing?.breaks)
+        ? [...(existing.breaks as Array<{ type: string; startTime: number; endTime?: number; durationSeconds: number; mom?: string; countsAsWorkingTime?: boolean }>)]
         : (isAutoCheckout && Array.isArray(breaks) ? [...breaks] : []);
       const allBreaks = sanitizeBreaksForDate(rawBreaks, date);
 
@@ -319,11 +348,13 @@ export async function POST(request: Request) {
         if (getIstDateString(new Date(openStartMs)) === date) {
           const cappedEndMs = Math.max(openStartMs, coTime.getTime());
           const durSec = Math.max(0, Math.floor((cappedEndMs - openStartMs) / 1000));
+          const openType = existing.currentBreakType || 'Break';
           allBreaks.push({
-            type: existing.currentBreakType || 'Break',
+            type: openType,
             startTime: openStartMs,
             endTime: cappedEndMs,
             durationSeconds: durSec,
+            ...(isMeetingBreakType(openType) ? { countsAsWorkingTime: true } : {}),
           });
         }
       }
@@ -331,8 +362,8 @@ export async function POST(request: Request) {
       createData.breaks = allBreaks;
       updateData.breaks = allBreaks;
 
-      // Calculate working time: (checkOut - checkIn) minus all completed breaks
-      const totalBreaksSec = allBreaks.reduce((acc, b) => acc + (Number(b.durationSeconds) || 0), 0);
+      // Calculate working time: (checkOut - checkIn) minus non-working breaks (Meeting counts as working time)
+      const totalBreaksSec = sumNonWorkingBreakSeconds(allBreaks);
       const workingSec = Math.max(0, Math.floor((coTime.getTime() - cTime.getTime()) / 1000) - totalBreaksSec);
 
       // 6.5 hours = 6.5 * 3600 = 23400 seconds
@@ -401,12 +432,26 @@ export async function POST(request: Request) {
         createData.checkInTime = serverNow;
         updateData.checkInTime = serverNow;
       }
+      let parsedRequestedBreakStart: Date | null = null;
+      if (currentBreakStart) {
+        const candidate = new Date(currentBreakStart);
+        if (
+          !Number.isNaN(candidate.getTime()) &&
+          getIstDateString(candidate) === date &&
+          candidate.getTime() <= serverNow.getTime()
+        ) {
+          const refCheckIn = existing?.checkInTime ? new Date(existing.checkInTime).getTime() : 0;
+          if (!refCheckIn || candidate.getTime() >= refCheckIn) {
+            parsedRequestedBreakStart = candidate;
+          }
+        }
+      }
       const nextBreakType = existing?.currentBreakStart
         ? (existing.currentBreakType || currentBreakType || 'Break')
         : (currentBreakType || 'Break');
       const nextBreakStart = existing?.currentBreakStart
         ? new Date(existing.currentBreakStart)
-        : serverNow;
+        : (parsedRequestedBreakStart || serverNow);
       createData.currentBreakType = nextBreakType;
       updateData.currentBreakType = nextBreakType;
       createData.currentBreakStart = nextBreakStart;
@@ -420,8 +465,30 @@ export async function POST(request: Request) {
         updateData.checkInTime = serverNow;
       }
 
-      const rawPrevBreaks: Array<{ type: string; startTime: number; endTime?: number; durationSeconds: number }> = Array.isArray(existing?.breaks)
-        ? [...(existing.breaks as Array<{ type: string; startTime: number; endTime?: number; durationSeconds: number }>)]
+      const existingBreakType = typeof existing?.currentBreakType === 'string' ? existing.currentBreakType.trim() : '';
+      const requestedBreakType = typeof currentBreakType === 'string' ? currentBreakType.trim() : '';
+      const resolvedBreakType =
+        requestedBreakType && requestedBreakType.toLowerCase() !== 'auto break'
+          ? requestedBreakType
+          : (existingBreakType || 'Break');
+      const trimmedMom = typeof mom === 'string' ? mom.trim() : '';
+      const isMeeting = isMeetingBreakType(resolvedBreakType);
+      if (isMeeting && !trimmedMom) {
+        return NextResponse.json(
+          { error: 'Minutes of Meeting (MOM) is required for a Meeting break.' },
+          { status: 400 }
+        );
+      }
+
+      const rawPrevBreaks: Array<{
+        type: string;
+        startTime: number;
+        endTime?: number;
+        durationSeconds: number;
+        mom?: string;
+        countsAsWorkingTime?: boolean;
+      }> = Array.isArray(existing?.breaks)
+        ? [...(existing.breaks as Array<{ type: string; startTime: number; endTime?: number; durationSeconds: number; mom?: string; countsAsWorkingTime?: boolean }>)]
         : [];
       const nextBreaks = sanitizeBreaksForDate(rawPrevBreaks, date);
 
@@ -434,13 +501,22 @@ export async function POST(request: Request) {
         const endMs = Math.max(startMs, serverNow.getTime());
         const durationSeconds = Math.max(0, Math.floor((endMs - startMs) / 1000));
         const newBreak = {
-          type: existing?.currentBreakType || currentBreakType || 'Break',
+          type: resolvedBreakType,
           startTime: startMs,
           endTime: endMs,
           durationSeconds,
+          ...(isMeeting ? { mom: trimmedMom, countsAsWorkingTime: true } : {}),
         };
         if (sanitizeBreaksForDate([newBreak], date).length > 0) {
           nextBreaks.push(newBreak);
+        }
+        if (isMeeting) {
+          completedMeetingInfo = {
+            startMs,
+            endMs,
+            durationSeconds,
+            mom: trimmedMom,
+          };
         }
       }
 
@@ -647,6 +723,85 @@ export async function POST(request: Request) {
       })
     );
 
+    let meetingMailResult: GraphMailResult | null = null;
+    if (completedMeetingInfo) {
+      try {
+        const [employee, mailConfig] = await Promise.all([
+          prisma.user.findUnique({
+            where: { id: userId },
+            select: {
+              name: true,
+              email: true,
+              department: { select: { name: true } },
+              manager: { select: { name: true, email: true } },
+            },
+          }),
+          getOutlookMailTemplate('MEETING_MOM'),
+        ]);
+
+        const managerEmail = employee?.manager?.email || '';
+        const hasValidManagerEmail = isDeliverableWorkEmail(managerEmail);
+        const primaryTo = hasValidManagerEmail ? managerEmail : (mailConfig.toEmails[0] || '');
+
+        if (mailConfig.isEnabled && employee && primaryTo) {
+          const meetingDateLabel = formatIstLongDate(new Date(completedMeetingInfo.startMs));
+          const meetingTimeRange = `${formatIstTime(new Date(completedMeetingInfo.startMs))} – ${formatIstTime(new Date(completedMeetingInfo.endMs))} IST`;
+          const meetingDurationLabel = formatMeetingDurationLabel(completedMeetingInfo.durationSeconds);
+          const origin =
+            request.headers.get('origin') ||
+            process.env.NEXT_PUBLIC_APP_URL ||
+            'https://dailyworkportal.mangotreetechnology.com';
+          const portalUrl = `${origin.replace(/\/$/, '')}/attendance`;
+          const managerName = employee.manager?.name || 'Reporting Manager';
+          const deptName = employee.department?.name || 'General';
+
+          const vars: Record<string, string> = {
+            '{{User Name}}': employee.name || 'Team Member',
+            '{{User Email}}': employee.email || '',
+            '{{Department}}': deptName,
+            '{{Manager Name}}': managerName,
+            '{{Meeting Date}}': meetingDateLabel,
+            '{{Meeting Time}}': meetingTimeRange,
+            '{{Meeting Duration}}': meetingDurationLabel,
+            '{{MOM}}': completedMeetingInfo.mom,
+            '{{Portal Link}}': portalUrl,
+          };
+
+          const senderEmail =
+            mailConfig.fromMode === 'APPLICANT' && isDeliverableWorkEmail(employee.email)
+              ? employee.email
+              : mailConfig.fromEmail;
+
+          meetingMailResult = await sendMeetingMomOutlookEmail({
+            senderEmail,
+            fallbackSenderEmail: mailConfig.fromEmail,
+            employeeName: employee.name || 'Team Member',
+            employeeEmail: employee.email || '',
+            departmentName: deptName,
+            managerEmail: primaryTo,
+            managerName,
+            extraToEmails: hasValidManagerEmail ? mailConfig.toEmails : mailConfig.toEmails.slice(1),
+            ccEmails: mailConfig.ccEmails,
+            meetingDate: meetingDateLabel,
+            meetingTimeRange,
+            meetingDurationLabel,
+            mom: completedMeetingInfo.mom,
+            portalUrl,
+            subjectOverride: renderMailTemplateString(mailConfig.subject, vars),
+            bodyTextOverride: renderMailTemplateString(mailConfig.bodyTemplate, vars),
+          });
+        } else if (mailConfig.isEnabled && employee && !primaryTo) {
+          meetingMailResult = {
+            sent: false,
+            configured: true,
+            error: 'No Reporting Manager email configured for this user.',
+          };
+        }
+      } catch (mailErr) {
+        console.error('Error sending Meeting MOM Outlook email:', mailErr);
+      }
+    }
+
     revalidatePath('/attendance');
     revalidatePath('/admin/departments');
     revalidatePath('/departments/my');
@@ -655,6 +810,7 @@ export async function POST(request: Request) {
       success: true, 
       attendance,
       updatedTasks,
+      meetingMailResult,
       message: 'Attendance recorded successfully' 
     });
   } catch (error: any) {

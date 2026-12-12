@@ -114,6 +114,25 @@ export interface PointDeductionOutlookEmailPayload {
   bodyTextOverride?: string;
 }
 
+export interface MeetingMomOutlookEmailPayload {
+  senderEmail: string;
+  fallbackSenderEmail?: string;
+  employeeName: string;
+  employeeEmail: string;
+  departmentName?: string;
+  managerEmail: string;
+  managerName: string;
+  extraToEmails?: string[];
+  ccEmails?: string[];
+  meetingDate: string;
+  meetingTimeRange: string;
+  meetingDurationLabel: string;
+  mom: string;
+  portalUrl: string;
+  subjectOverride?: string;
+  bodyTextOverride?: string;
+}
+
 const PLACEHOLDER_EMAIL_DOMAINS = new Set([
   'company.com',
   'example.com',
@@ -1258,6 +1277,148 @@ export async function sendPointDeductionOutlookEmail(
       sent: false,
       configured: true,
       error: err instanceof Error ? err.message : 'Failed to send point deduction email',
+    };
+  }
+}
+
+function buildMeetingMomEmailHtml(payload: MeetingMomOutlookEmailPayload): string {
+  const safeManager = escapeHtml(payload.managerName || 'Reporting Manager');
+  const safeEmployee = escapeHtml(payload.employeeName || 'Team Member');
+  const safeDept = escapeHtml(payload.departmentName || 'General');
+  const safeDate = escapeHtml(payload.meetingDate || '');
+  const safeTime = escapeHtml(payload.meetingTimeRange || '');
+  const safeDuration = escapeHtml(payload.meetingDurationLabel || '');
+  const safeMomHtml = escapeHtml(payload.mom || '').replace(/\r?\n/g, '<br />');
+  const safePortalUrl = escapeHtml(payload.portalUrl);
+
+  const customBodyHtml = payload.bodyTextOverride?.trim()
+    ? `<div style="margin-bottom: 16px;">${renderParagraphsFromText(payload.bodyTextOverride)}</div>`
+    : `
+        <p style="margin: 0 0 14px;">Dear ${safeManager},</p>
+        <p style="margin: 0 0 16px;">
+          <strong>${safeEmployee}</strong> has completed a meeting session and submitted the Minutes of Meeting (MOM) on the Daily Work Portal.
+        </p>
+
+        <div style="background: #f3f7ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 14px 18px; margin-bottom: 16px; font-size: 13.5px;">
+          <p style="margin: 0 0 8px; font-weight: 800; color: #1e3a8a;">Meeting Summary:</p>
+          <p style="margin: 0 0 6px;"><strong>Team Member:</strong> ${safeEmployee} (${safeDept})</p>
+          <p style="margin: 0 0 6px;"><strong>Date:</strong> ${safeDate}</p>
+          <p style="margin: 0 0 6px;"><strong>Time:</strong> ${safeTime}</p>
+          <p style="margin: 0;"><strong>Duration:</strong> ${safeDuration} <span style="color: #059669; font-weight: 700;">(Counted in Working Hours)</span></p>
+        </div>
+
+        <div style="background: #fff9ef; border: 1px solid #f5deb3; border-radius: 10px; padding: 14px 18px; margin-bottom: 18px; font-size: 13.5px;">
+          <p style="margin: 0 0 8px; font-weight: 800; color: #7c2d12;">Minutes of Meeting (MOM):</p>
+          <p style="margin: 0; color: #1f2421; line-height: 1.6;">${safeMomHtml}</p>
+        </div>
+
+        <p style="margin: 0;">
+          Regards,<br />
+          <strong>${safeEmployee}</strong><br />
+          Mango Tree Technology LLP
+        </p>`;
+
+  return `
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #fffdf8; border: 1px solid #e6d5b8; border-radius: 14px; overflow: hidden;">
+      <div style="background: linear-gradient(135deg, #1e3a8a, #2563eb); padding: 18px 24px; color: #ffffff;">
+        <p style="margin: 0; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; opacity: 0.9;">Mango Tree Daily Work Portal</p>
+        <h2 style="margin: 6px 0 0; font-size: 19px;">${escapeHtml(payload.subjectOverride?.trim() || `Meeting MOM — ${payload.employeeName} (${payload.meetingDate})`)}</h2>
+      </div>
+      <div style="padding: 24px; color: #1f2421; font-size: 14px; line-height: 1.65;">
+        ${customBodyHtml}
+        <div style="margin: 18px 0 0;">
+          <a href="${safePortalUrl}" style="display: inline-block; padding: 10px 18px; border-radius: 10px; background: #2563eb; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 13.5px;">
+            Open Attendance Tracker
+          </a>
+        </div>
+      </div>
+      <div style="background: #f5efe4; padding: 12px 24px; font-size: 11px; color: #7a6852;">
+        Submitted by ${safeEmployee} (${escapeHtml(payload.employeeEmail)}) via Mango Tree Daily Work Portal
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Sends an Outlook email to the employee's Reporting Manager containing the submitted
+ * Minutes of Meeting (MOM) when ending a Meeting break.
+ */
+export async function sendMeetingMomOutlookEmail(
+  payload: MeetingMomOutlookEmailPayload
+): Promise<GraphMailResult> {
+  if (!isMicrosoftGraphConfigured()) {
+    return {
+      sent: false,
+      configured: false,
+      error: 'Microsoft Graph is not configured.',
+    };
+  }
+
+  const primarySender = payload.senderEmail.trim();
+  const fallbackSender = payload.fallbackSenderEmail?.trim();
+  const toSet = new Map<string, string>();
+  for (const addr of [payload.managerEmail, ...(payload.extraToEmails || [])]) {
+    const cleaned = addr.trim();
+    if (cleaned && !toSet.has(cleaned.toLowerCase())) {
+      toSet.set(cleaned.toLowerCase(), cleaned);
+    }
+  }
+  const toRecipients = Array.from(toSet.values());
+  if (!primarySender || toRecipients.length === 0) {
+    return {
+      sent: false,
+      configured: true,
+      error: 'Missing sender or reporting manager email address.',
+    };
+  }
+
+  const ccSet = new Map<string, string>();
+  for (const cc of payload.ccEmails || []) {
+    const cleaned = cc.trim();
+    const key = cleaned.toLowerCase();
+    if (cleaned && !toSet.has(key) && !ccSet.has(key)) {
+      ccSet.set(key, cleaned);
+    }
+  }
+  const ccRecipients = Array.from(ccSet.values());
+  const replyToAddr = (payload.employeeEmail || primarySender).trim();
+
+  const messageBody = {
+    message: {
+      subject:
+        payload.subjectOverride?.trim() ||
+        `Meeting MOM — ${payload.employeeName} (${payload.meetingDate})`,
+      body: {
+        contentType: 'HTML',
+        content: buildMeetingMomEmailHtml(payload),
+      },
+      toRecipients: toRecipients.map((address) => ({ emailAddress: { address } })),
+      ...(ccRecipients.length > 0
+        ? { ccRecipients: ccRecipients.map((address) => ({ emailAddress: { address } })) }
+        : {}),
+      ...(replyToAddr
+        ? { replyTo: [{ emailAddress: { address: replyToAddr, name: payload.employeeName } }] }
+        : {}),
+    },
+    saveToSentItems: true,
+  };
+
+  try {
+    const accessToken = await getGraphAccessToken();
+    let res = await postGraphSendMail(accessToken, primarySender, messageBody);
+    if (!res.ok && fallbackSender && fallbackSender.toLowerCase() !== primarySender.toLowerCase()) {
+      res = await postGraphSendMail(accessToken, fallbackSender, messageBody);
+    }
+
+    if (!res.ok) {
+      return { sent: false, configured: true, error: res.error };
+    }
+    return { sent: true, configured: true };
+  } catch (err: unknown) {
+    return {
+      sent: false,
+      configured: true,
+      error: err instanceof Error ? err.message : 'Failed to send meeting MOM email',
     };
   }
 }
