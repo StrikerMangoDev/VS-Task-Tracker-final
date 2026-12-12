@@ -609,6 +609,9 @@ export function AttendanceTrackerWidget({
   useEffect(() => {
     if (!mounted) return;
 
+    lastLoopTickMsRef.current = Date.now();
+    lastPerfTickMsRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+
     const interval = setInterval(() => {
       const now = Date.now();
       const perfNow = typeof performance !== 'undefined' ? performance.now() : now;
@@ -621,13 +624,14 @@ export function AttendanceTrackerWidget({
       const perfDelta = perfNow - prevPerf;
       const sleepDrift = wallDelta - perfDelta;
       const isHidden = typeof document !== 'undefined' && document.hidden;
+      const hasFocus = typeof document !== 'undefined' && typeof document.hasFocus === 'function' ? document.hasFocus() : false;
 
-      // Trigger auto-break ONLY on genuine OS sleep / screen suspend (never on normal Chrome background tab throttling):
-      // 1. Visible foreground tab slept/paused >= 30s
-      // 2. Monotonic clock froze vs wall clock >= 30s (OS system sleep in foreground or background)
+      // Trigger auto-break ONLY on genuine OS hardware sleep / focused freeze (NEVER on macOS App Nap or background window occlusion throttling):
+      // 1. Monotonic clock froze vs wall clock >= 30s (hardware OS sleep in foreground or background)
+      // 2. Visible AND actively focused foreground window paused >= 30s
       const detectedSystemSleep =
         wallDelta >= AUTO_BREAK_DELAY_MS &&
-        (!isHidden || sleepDrift >= AUTO_BREAK_DELAY_MS);
+        (sleepDrift >= AUTO_BREAK_DELAY_MS || (!isHidden && hasFocus));
 
       if (
         sessionRef.current.status === 'WORKING' &&
@@ -637,16 +641,17 @@ export function AttendanceTrackerWidget({
       ) {
         triggerAutoBreakRef.current(
           prevTick,
-          isHidden
+          sleepDrift >= AUTO_BREAK_DELAY_MS
             ? 'Device went to sleep or system suspended for 30+ seconds.'
             : 'Screen or browser session suspended for 30+ seconds.'
         );
       }
 
-      // Foreground mouse/keyboard inactivity fallback when browser is visible & OS IdleDetector isn't active.
-      // (When browser is minimized/background without IdleDetector, OS IdleDetector handles mouse tracking safely.)
+      // Foreground mouse/keyboard inactivity fallback ONLY when Chrome is visible AND focused & OS IdleDetector isn't active.
+      // (When working in Excel or other apps, hasFocus is false so OS IdleDetector tracks mouse across all apps safely.)
       if (
         !isHidden &&
+        hasFocus &&
         !idleDetectorActiveRef.current &&
         sessionRef.current.status === 'WORKING' &&
         sessionRef.current.checkInTime &&
@@ -1138,12 +1143,14 @@ export function AttendanceTrackerWidget({
       window.addEventListener(ev, recordActivity, { passive: true });
     }
     document.addEventListener('visibilitychange', handleVisibilityReset);
+    window.addEventListener('focus', handleVisibilityReset);
 
     return () => {
       for (const ev of activityEvents) {
         window.removeEventListener(ev, recordActivity);
       }
       document.removeEventListener('visibilitychange', handleVisibilityReset);
+      window.removeEventListener('focus', handleVisibilityReset);
       if (autoBreakTimerRef.current) {
         clearTimeout(autoBreakTimerRef.current);
         autoBreakTimerRef.current = null;
