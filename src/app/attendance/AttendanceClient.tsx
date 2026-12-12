@@ -2551,42 +2551,38 @@ export default function AttendanceClient({
                             for (const b of breaksList) {
                               const dur = Math.max(0, Number(b.durationSeconds) || 0);
                               const cat = classifyBreak(b.type, b.countsAsWorkingTime);
+                              overallBreakSec += dur;
+                              overallBreakCount += 1;
                               if (cat === 'meeting') {
                                 meetingSec += dur;
                                 meetingCount += 1;
-                              } else {
-                                overallBreakSec += dur;
-                                overallBreakCount += 1;
-                                if (cat === 'lunch') {
-                                  lunchSec += dur;
-                                  lunchCount += 1;
-                                } else if (cat === 'short') {
-                                  shortSec += dur;
-                                  shortCount += 1;
-                                } else if (cat === 'tea') {
-                                  teaSec += dur;
-                                  teaCount += 1;
-                                }
+                              } else if (cat === 'lunch') {
+                                lunchSec += dur;
+                                lunchCount += 1;
+                              } else if (cat === 'short') {
+                                shortSec += dur;
+                                shortCount += 1;
+                              } else if (cat === 'tea') {
+                                teaSec += dur;
+                                teaCount += 1;
                               }
                             }
 
                             if (hasLiveBreak) {
+                              overallBreakSec += liveElapsedSec;
+                              overallBreakCount += 1;
                               if (liveCat === 'meeting') {
                                 meetingSec += liveElapsedSec;
                                 meetingCount += 1;
-                              } else {
-                                overallBreakSec += liveElapsedSec;
-                                overallBreakCount += 1;
-                                if (liveCat === 'lunch') {
-                                  lunchSec += liveElapsedSec;
-                                  lunchCount += 1;
-                                } else if (liveCat === 'short') {
-                                  shortSec += liveElapsedSec;
-                                  shortCount += 1;
-                                } else if (liveCat === 'tea') {
-                                  teaSec += liveElapsedSec;
-                                  teaCount += 1;
-                                }
+                              } else if (liveCat === 'lunch') {
+                                lunchSec += liveElapsedSec;
+                                lunchCount += 1;
+                              } else if (liveCat === 'short') {
+                                shortSec += liveElapsedSec;
+                                shortCount += 1;
+                              } else if (liveCat === 'tea') {
+                                teaSec += liveElapsedSec;
+                                teaCount += 1;
                               }
                             }
 
@@ -2636,7 +2632,7 @@ export default function AttendanceClient({
                                     const isActive = activeCat === btn.key;
                                     const isLiveThis =
                                       hasLiveBreak &&
-                                      (btn.key === liveCat || (btn.key === 'overall' && liveCat !== 'meeting'));
+                                      (btn.key === liveCat || btn.key === 'overall');
                                     const hasData =
                                       btn.count > 0 ||
                                       btn.seconds > 0 ||
