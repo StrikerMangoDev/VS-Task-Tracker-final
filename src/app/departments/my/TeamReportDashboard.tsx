@@ -9,14 +9,15 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '@/components/ui/dialog';
 import { KpiCard } from '@/components/dashboard/KpiCard';
 import { format, startOfMonth, endOfMonth, addDays, subDays } from 'date-fns';
-import { Eye, Pencil, Calendar, LayoutDashboard, FileText, CheckCircle2, AlertCircle, PlusCircle, Target, Users, Play, CheckCircle, Pause, Trash2, Clock, Filter, History, ChevronDown, Check, Search, X, AlertTriangle, ClipboardList, Download, RotateCcw } from 'lucide-react';
+import { Eye, Pencil, Calendar, LayoutDashboard, FileText, CheckCircle2, AlertCircle, PlusCircle, Target, Users, Play, CheckCircle, Pause, Trash2, Clock, Filter, History, ChevronDown, Check, Search, X, AlertTriangle, ClipboardList, Download, RotateCcw, Copy } from 'lucide-react';
 import { cn, adjustDueDateTime } from '@/lib/utils';
-import { sumNonWorkingBreakSeconds } from '@/lib/date/ist';
+import { sumNonWorkingBreakSeconds, getIstDateString } from '@/lib/date/ist';
 import { useTheme } from '@/lib/theme';
 import { TaskHistoryDialog } from '@/components/TaskHistoryDialog';
 import { TaskBlockersSection, parseBlockersFromDesc } from '@/components/TaskBlockersSection';
 import { TaskKeyPointsEditor, TaskChecklistInteractiveView, parseChecklistFromDesc, encodeChecklistIntoDesc, TaskChecklistItem } from '@/components/TaskChecklistSection';
 import { downloadDepartmentReportPdf, PdfReportData, ReportPeriodType } from '@/lib/monthly-report-pdf';
+import { buildTodayShortReportText } from '@/lib/today-report-text';
 
 function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, currentUserId, isSales = false, isSEO = false, departmentName = '', onEditTask, onDeleteTask, onHistoryTask, onNotify }: any) {
   // Only the assigned user can start/pause/complete or fill achievements/remarks
@@ -1545,6 +1546,8 @@ export default function TeamReportDashboard({
   const [reportCustomFrom, setReportCustomFrom] = useState<string>(() => format(startOfMonth(new Date()), 'yyyy-MM-dd'));
   const [reportCustomTo, setReportCustomTo] = useState<string>(() => format(new Date(), 'yyyy-MM-dd'));
   const [isDownloadingReport, setIsDownloadingReport] = useState(false);
+  const [isCopyingTodayReport, setIsCopyingTodayReport] = useState(false);
+  const [todayReportCopied, setTodayReportCopied] = useState(false);
 
   const getSelectedReportRange = () => {
     const today = new Date();
@@ -1602,6 +1605,50 @@ export default function TeamReportDashboard({
       showPopupMessage(msg, { type: 'error', title: 'Report Download Failed' });
     } finally {
       setIsDownloadingReport(false);
+    }
+  };
+
+  const handleCopyTodayReport = async () => {
+    if (!isDataAnalyst || isCopyingTodayReport) return;
+    setIsCopyingTodayReport(true);
+    setTodayReportCopied(false);
+    try {
+      const todayIst = getIstDateString();
+      const deptId = modules?.[0]?.departmentId || '';
+      const params = new URLSearchParams({
+        period: 'custom',
+        from: todayIst,
+        to: todayIst,
+      });
+      if (deptId) params.set('departmentId', deptId);
+
+      const res = await fetch(`/api/reports/pdf-data?${params.toString()}`, { cache: 'no-store' });
+      const json = (await res.json()) as PdfReportData & { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error || "Failed to generate today's report");
+      }
+
+      const formatted = buildTodayShortReportText(json);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(formatted);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = formatted;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+
+      setTodayReportCopied(true);
+      setTimeout(() => setTodayReportCopied(false), 3000);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to copy today's report";
+      showPopupMessage(msg, { type: 'error', title: 'Copy Failed' });
+    } finally {
+      setIsCopyingTodayReport(false);
     }
   };
 
@@ -5539,23 +5586,49 @@ export default function TeamReportDashboard({
               })()}
             </div>
 
-            <DialogFooter className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+            <DialogFooter className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-gray-100">
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setDownloadReportOpen(false)}
-                className="rounded-xl text-xs font-semibold"
+                disabled={isCopyingTodayReport}
+                onClick={handleCopyTodayReport}
+                className={cn(
+                  'rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition-colors',
+                  todayReportCopied
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100'
+                    : 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                )}
               >
-                Cancel
+                {todayReportCopied ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Copied Today&apos;s Report!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>{isCopyingTodayReport ? 'Copying...' : "Copy Today's Report"}</span>
+                  </>
+                )}
               </Button>
-              <Button
-                type="button"
-                disabled={isDownloadingReport}
-                onClick={handleDownloadReportPdf}
-                className="bg-[#CC9630] hover:bg-[#B3832A] text-[#2A2B2E] font-bold rounded-xl text-xs px-4"
-              >
-                {isDownloadingReport ? 'Generating PDF...' : 'Download 2-Page PDF'}
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setDownloadReportOpen(false)}
+                  className="rounded-xl text-xs font-semibold"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  disabled={isDownloadingReport}
+                  onClick={handleDownloadReportPdf}
+                  className="bg-[#CC9630] hover:bg-[#B3832A] text-[#2A2B2E] font-bold rounded-xl text-xs px-4"
+                >
+                  {isDownloadingReport ? 'Generating PDF...' : 'Download 2-Page PDF'}
+                </Button>
+              </div>
             </DialogFooter>
           </DialogContent>
         </Dialog>

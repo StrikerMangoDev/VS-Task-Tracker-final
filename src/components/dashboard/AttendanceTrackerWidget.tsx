@@ -78,7 +78,7 @@ interface AttendanceTrackerWidgetProps {
 
 const getStorageKey = (uid?: string) => uid ? `vastu_attendance_live_session_${uid}` : 'vastu_attendance_live_session';
 const getBreakReasonStorageKey = (uid?: string) => uid ? `vastu_autobreak_reason_${uid}` : 'vastu_autobreak_reason';
-const AUTO_BREAK_DELAY_MS = 30_000;
+const AUTO_BREAK_DELAY_MS = 180_000; // 3 minutes (screen lock / system sleep)
 const MOUSE_IDLE_DELAY_MS = 300_000; // 5 minutes (300 seconds)
 
 interface BrowserIdleDetectorInstance extends EventTarget {
@@ -156,6 +156,7 @@ export function AttendanceTrackerWidget({
   const lastForegroundMouseMoveRef = useRef<number>(Date.now());
   const lastWorkingResumeAtRef = useRef<number>(0);
   const prevIdleUserStateRef = useRef<string | null>(null);
+  const wasBackgroundedSinceLastTickRef = useRef<boolean>(false);
 
   useEffect(() => {
     sessionRef.current = session;
@@ -611,6 +612,9 @@ export function AttendanceTrackerWidget({
 
     lastLoopTickMsRef.current = Date.now();
     lastPerfTickMsRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    wasBackgroundedSinceLastTickRef.current =
+      typeof document !== 'undefined' &&
+      (document.hidden || (typeof document.hasFocus === 'function' ? !document.hasFocus() : false));
 
     const interval = setInterval(() => {
       const now = Date.now();
@@ -625,13 +629,15 @@ export function AttendanceTrackerWidget({
       const sleepDrift = wallDelta - perfDelta;
       const isHidden = typeof document !== 'undefined' && document.hidden;
       const hasFocus = typeof document !== 'undefined' && typeof document.hasFocus === 'function' ? document.hasFocus() : false;
+      const wasBackgrounded = wasBackgroundedSinceLastTickRef.current;
+      wasBackgroundedSinceLastTickRef.current = isHidden || !hasFocus;
 
-      // Trigger auto-break ONLY on genuine OS hardware sleep / focused freeze (NEVER on macOS App Nap or background window occlusion throttling):
-      // 1. Monotonic clock froze vs wall clock >= 30s (hardware OS sleep in foreground or background)
-      // 2. Visible AND actively focused foreground window paused >= 30s
+      // Trigger auto-break ONLY on genuine OS hardware sleep or continuous focused window suspend (>= 3 min):
+      // 1. Monotonic clock froze vs wall clock >= 3 min (hardware OS sleep in foreground or background)
+      // 2. Portal stayed visibly open & focused the entire gap (not minimized/blurred in between) and froze >= 3 min
       const detectedSystemSleep =
         wallDelta >= AUTO_BREAK_DELAY_MS &&
-        (sleepDrift >= AUTO_BREAK_DELAY_MS || (!isHidden && hasFocus));
+        (sleepDrift >= AUTO_BREAK_DELAY_MS || (!wasBackgrounded && !isHidden && hasFocus));
 
       if (
         sessionRef.current.status === 'WORKING' &&
@@ -642,8 +648,8 @@ export function AttendanceTrackerWidget({
         triggerAutoBreakRef.current(
           prevTick,
           sleepDrift >= AUTO_BREAK_DELAY_MS
-            ? 'Device went to sleep or system suspended for 30+ seconds.'
-            : 'Screen or browser session suspended for 30+ seconds.'
+            ? 'Device went to sleep or system suspended for 3+ minutes.'
+            : 'Screen or browser session suspended for 3+ minutes.'
         );
       }
 
@@ -863,7 +869,7 @@ export function AttendanceTrackerWidget({
       const detector = new IdleDetectorCtor();
       prevIdleUserStateRef.current = null;
       detector.addEventListener('change', () => {
-        // 1. OS Screen Lock detection (30s)
+        // 1. OS Screen Lock detection (3 min)
         if (detector.screenState === 'locked') {
           if (
             sessionRef.current.status !== 'WORKING' ||
@@ -881,7 +887,7 @@ export function AttendanceTrackerWidget({
             if (detector.screenState === 'locked' && sessionRef.current.status === 'WORKING') {
               triggerAutoBreakRef.current(
                 lockedStart,
-                'Your screen was locked for more than 30 seconds.'
+                'Your screen was locked for more than 3 minutes.'
               );
             }
           }, AUTO_BREAK_DELAY_MS);
@@ -899,7 +905,7 @@ export function AttendanceTrackerWidget({
           ) {
             triggerAutoBreakRef.current(
               lockedStart,
-              'Your screen was locked for more than 30 seconds.'
+              'Your screen was locked for more than 3 minutes.'
             );
           }
         }
@@ -1121,7 +1127,7 @@ export function AttendanceTrackerWidget({
     triggerAutoBreakRef.current = triggerAutoBreak;
   });
 
-  // Start OS Screen Lock & OS-wide 5-min Mouse Idle listener; background tab switching alone does not trigger if OS mouse is active.
+  // Start OS Screen Lock (3 min) & OS-wide 5-min Mouse Idle listener; minimizing or working in Excel never triggers a break if OS mouse is active.
   useEffect(() => {
     if (!mounted || !userId) return;
     void startScreenLockDetector(false);
@@ -1133,9 +1139,17 @@ export function AttendanceTrackerWidget({
     };
 
     const handleVisibilityReset = () => {
-      if (typeof document !== 'undefined' && !document.hidden) {
-        lastForegroundMouseMoveRef.current = Date.now();
+      if (typeof document !== 'undefined') {
+        if (document.hidden) {
+          wasBackgroundedSinceLastTickRef.current = true;
+        } else {
+          lastForegroundMouseMoveRef.current = Date.now();
+        }
       }
+    };
+
+    const handleWindowBlur = () => {
+      wasBackgroundedSinceLastTickRef.current = true;
     };
 
     const activityEvents = ['mousemove', 'mousedown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll'] as const;
@@ -1144,6 +1158,7 @@ export function AttendanceTrackerWidget({
     }
     document.addEventListener('visibilitychange', handleVisibilityReset);
     window.addEventListener('focus', handleVisibilityReset);
+    window.addEventListener('blur', handleWindowBlur);
 
     return () => {
       for (const ev of activityEvents) {
@@ -1151,6 +1166,7 @@ export function AttendanceTrackerWidget({
       }
       document.removeEventListener('visibilitychange', handleVisibilityReset);
       window.removeEventListener('focus', handleVisibilityReset);
+      window.removeEventListener('blur', handleWindowBlur);
       if (autoBreakTimerRef.current) {
         clearTimeout(autoBreakTimerRef.current);
         autoBreakTimerRef.current = null;
@@ -1698,7 +1714,7 @@ export function AttendanceTrackerWidget({
               title={
                 idleSensorStatus === 'denied'
                   ? "Activity sensor blocked in browser site settings. Allow 'Your device use' for background mouse & screen lock detection."
-                  : 'Allow OS mouse-idle (5m) & screen-lock (30s) detection even when portal is minimized'
+                  : 'Allow OS mouse-idle (5m) & screen-lock (3m) detection even when portal is minimized'
               }
             >
               <Sparkles className="h-3 w-3 shrink-0" />
@@ -1851,7 +1867,7 @@ export function AttendanceTrackerWidget({
       const breakReasonDisplay =
         session.currentBreak?.reason ||
         (isAutoBreak
-          ? 'Screen was locked, device went to sleep (30s+), or no mouse activity was detected for 5+ minutes.'
+          ? 'Screen was locked, device went to sleep (3+ minutes), or no mouse activity was detected for 5+ minutes.'
           : `Manually started ${breakType} from the portal Break menu.`);
 
       return (
@@ -2292,7 +2308,7 @@ export function AttendanceTrackerWidget({
 
               <p className="text-xs sm:text-sm text-gray-600 mt-2 max-w-sm leading-relaxed">
                 {idleSensorStatus === 'unsupported'
-                  ? 'Activity Sensor (30s screen-lock & 5-min mouse idle tracking) requires Google Chrome or Microsoft Edge over HTTPS.'
+                  ? 'Activity Sensor (3-min screen-lock & 5-min mouse idle tracking) requires Google Chrome or Microsoft Edge over HTTPS.'
                   : 'Activity Sensor must be enabled before using the Daily Work Portal. You cannot continue working until this permission is allowed.'}
               </p>
             </div>
