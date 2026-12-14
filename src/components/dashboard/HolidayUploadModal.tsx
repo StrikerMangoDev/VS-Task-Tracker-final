@@ -33,17 +33,30 @@ interface HolidayUploadModalProps {
   onHolidaysUpdated: (newHolidays: HolidayRecord[]) => void;
 }
 
-// Client helper to normalize any date into YYYY-MM-DD
+// Format canonical YYYY-MM-DD into DD-MM-YYYY for display
+function formatDisplayDdMmYyyy(val: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((val || '').trim());
+  if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+  return val;
+}
+
+// Client helper to normalize any date into YYYY-MM-DD (prioritizes DD-MM-YYYY / DD/MM/YYYY)
 function normalizeDateInput(val: string): string | null {
   if (!val) return null;
   const str = val.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
 
   // DD-MM-YYYY or DD/MM/YYYY
   const dmy = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
   if (dmy) {
-    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    const dayNum = Number(dmy[1]);
+    const monthNum = Number(dmy[2]);
+    if (monthNum >= 1 && monthNum <= 12 && dayNum >= 1 && dayNum <= 31) {
+      return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    }
+    return null;
   }
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
 
   // YYYY/MM/DD
   const ymd = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
@@ -123,7 +136,7 @@ export function HolidayUploadModal({
   if (!isOpen) return null;
 
   const handleDownloadSample = () => {
-    const sample = `Date,Holiday,Type,Description\n2026-01-26,Republic Day,Holiday,National Gazetted Holiday\n2026-03-25,Holi,Holiday,Festival of Colors\n2026-08-15,Independence Day,Holiday,National Holiday\n2026-10-02,Gandhi Jayanti,Holiday,National Holiday\n2026-11-08,Diwali,Holiday,Festival of Lights\n2026-11-25,Guru Nanak Jayanti,Optional Holiday,Optional / Restricted Holiday\n2026-12-25,Christmas,Holiday,Gazetted Holiday\n`;
+    const sample = `Date,Holiday,Type,Description\n26-01-2026,Republic Day,Holiday,National Gazetted Holiday\n25-03-2026,Holi,Holiday,Festival of Colors\n15-08-2026,Independence Day,Holiday,National Holiday\n02-10-2026,Gandhi Jayanti,Holiday,National Holiday\n08-11-2026,Diwali,Holiday,Festival of Lights\n25-11-2026,Guru Nanak Jayanti,Optional Holiday,Optional / Restricted Holiday\n25-12-2026,Christmas,Holiday,Gazetted Holiday\n`;
     const blob = new Blob([sample], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -349,7 +362,7 @@ export function HolidayUploadModal({
                     <span>Download Standard CSV/Excel Format</span>
                   </h4>
                   <p className="text-gray-600 font-semibold mt-0.5">
-                    Required columns: <strong>Date (YYYY-MM-DD)</strong>, <strong>Holiday</strong>, <strong>Type</strong> (Holiday or Optional Holiday).
+                    Required columns: <strong>Date (DD-MM-YYYY)</strong>, <strong>Holiday</strong>, <strong>Type</strong> (Holiday or Optional Holiday).
                   </p>
                 </div>
                 <button
@@ -413,7 +426,7 @@ export function HolidayUploadModal({
                       <tbody className="divide-y divide-gray-100 font-semibold text-gray-900">
                         {parsedPreview.map((item, idx) => (
                           <tr key={idx} className="hover:bg-purple-50/30">
-                            <td className="py-2 px-3 font-bold whitespace-nowrap">{item.date}</td>
+                            <td className="py-2 px-3 font-bold whitespace-nowrap">{formatDisplayDdMmYyyy(item.date)}</td>
                             <td className="py-2 px-3 font-extrabold text-gray-950">{item.name}</td>
                             <td className="py-2 px-3">
                               <span className={cn(
@@ -577,7 +590,7 @@ export function HolidayUploadModal({
                     <tbody className="divide-y divide-gray-100 font-semibold text-gray-900">
                       {holidays.map((h) => (
                         <tr key={h.id} className="hover:bg-purple-50/30 transition-colors">
-                          <td className="py-2.5 px-3 font-bold whitespace-nowrap text-gray-950">{h.date}</td>
+                          <td className="py-2.5 px-3 font-bold whitespace-nowrap text-gray-950">{formatDisplayDdMmYyyy(h.date)}</td>
                           <td className="py-2.5 px-3 font-black text-gray-950">{h.name}</td>
                           <td className="py-2.5 px-3 whitespace-nowrap">
                             <span className={cn(
