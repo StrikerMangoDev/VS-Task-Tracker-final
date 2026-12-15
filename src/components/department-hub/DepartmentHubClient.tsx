@@ -44,6 +44,7 @@ import {
   HUB_CATEGORY_LABELS,
   formatFileSize,
   getEmbeddableVideoUrl,
+  parseHubCategories,
   type HubCategory,
   type HubResourceType,
 } from '@/lib/department-hub';
@@ -96,6 +97,25 @@ const CATEGORY_BADGE_STYLES: Record<string, string> = {
   OTHER: 'bg-stone-100 text-stone-800 border-stone-300',
 };
 
+function renderCategoryBadges(rawCategory: string, compact = false) {
+  const categories = parseHubCategories(rawCategory);
+  const list = categories.length > 0 ? categories : ['OTHER'];
+  return list.map((cat) => {
+    const label = HUB_CATEGORY_LABELS[cat] || cat;
+    const style = CATEGORY_BADGE_STYLES[cat] || 'bg-stone-100 text-stone-800 border-stone-300';
+    return (
+      <span
+        key={cat}
+        className={`inline-flex items-center rounded-full font-bold border ${
+          compact ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-0.5 text-[11px]'
+        } ${style}`}
+      >
+        {label}
+      </span>
+    );
+  });
+}
+
 function formatDeptName(dept: HubResourceItem['department']): string {
   return dept.parent ? `${dept.parent.name} › ${dept.name}` : dept.name;
 }
@@ -136,7 +156,8 @@ export default function DepartmentHubClient({
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<HubResourceItem | null>(null);
   const [formType, setFormType] = useState<HubResourceType>('DOCUMENT');
-  const [formCategory, setFormCategory] = useState<HubCategory>('KPI_KRA');
+  const [formCategories, setFormCategories] = useState<HubCategory[]>(['KPI_KRA']);
+  const [catPickerOpen, setCatPickerOpen] = useState(false);
   const [formDepartmentId, setFormDepartmentId] = useState<string>('');
   const [formDepartmentIds, setFormDepartmentIds] = useState<string[]>([]);
   const [deptPickerOpen, setDeptPickerOpen] = useState(false);
@@ -172,7 +193,10 @@ export default function DepartmentHubClient({
   const filteredResources = useMemo(() => {
     const q = search.trim().toLowerCase();
     return resources.filter((item) => {
-      if (selectedCategory !== 'ALL' && item.category !== selectedCategory) return false;
+      if (selectedCategory !== 'ALL') {
+        const itemCats = parseHubCategories(item.category);
+        if (!itemCats.includes(selectedCategory)) return false;
+      }
       if (selectedResourceType !== 'ALL' && item.resourceType !== selectedResourceType) return false;
       if (selectedDepartmentId !== 'ALL') {
         const matchesDirect = item.departmentId === selectedDepartmentId;
@@ -190,7 +214,8 @@ export default function DepartmentHubClient({
   const openCreateModal = () => {
     setEditingItem(null);
     setFormType('DOCUMENT');
-    setFormCategory('KPI_KRA');
+    setFormCategories(['KPI_KRA']);
+    setCatPickerOpen(false);
     const initialDept =
       selectedDepartmentId !== 'ALL' ? selectedDepartmentId : departmentOptions[0]?.id || '';
     setFormDepartmentId(initialDept);
@@ -207,7 +232,11 @@ export default function DepartmentHubClient({
   const openEditModal = (item: HubResourceItem) => {
     setEditingItem(item);
     setFormType(item.resourceType === 'VIDEO_LINK' ? 'VIDEO_LINK' : 'DOCUMENT');
-    setFormCategory((item.category as HubCategory) || 'OTHER');
+    const parsedCats = parseHubCategories(item.category).filter(
+      (c): c is HubCategory => c in HUB_CATEGORY_LABELS
+    );
+    setFormCategories(parsedCats.length > 0 ? parsedCats : ['OTHER']);
+    setCatPickerOpen(false);
     setFormDepartmentId(item.departmentId);
     setFormDepartmentIds(item.departmentId ? [item.departmentId] : []);
     setDeptPickerOpen(false);
@@ -271,10 +300,20 @@ export default function DepartmentHubClient({
     );
   };
 
+  const toggleFormCategory = (cat: HubCategory) => {
+    setFormCategories((prev) =>
+      prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
+    );
+  };
+
   const handleSave = async () => {
     setFormError(null);
     if (!formTitle.trim()) {
       setFormError('Title is required.');
+      return;
+    }
+    if (formCategories.length === 0) {
+      setFormError('Please select at least one Document Type.');
       return;
     }
     if (editingItem && !formDepartmentId) {
@@ -303,7 +342,7 @@ export default function DepartmentHubClient({
           body: JSON.stringify({
             title: formTitle.trim(),
             description: formDescription.trim() || null,
-            category: formCategory,
+            categories: formCategories,
             departmentId: formDepartmentId,
             ...(editingItem.resourceType === 'VIDEO_LINK'
               ? { videoUrl: formVideoUrl.trim() }
@@ -321,7 +360,7 @@ export default function DepartmentHubClient({
             title: formTitle.trim(),
             description: formDescription.trim() || null,
             resourceType: formType,
-            category: formCategory,
+            categories: formCategories,
             departmentIds: formDepartmentIds,
             ...(formType === 'DOCUMENT' && uploadedFile
               ? {
@@ -645,9 +684,6 @@ export default function DepartmentHubClient({
           return (
             <div className="space-y-2.5">
               {filteredResources.map((item) => {
-                const catLabel = HUB_CATEGORY_LABELS[item.category] || item.category;
-                const catClass =
-                  CATEGORY_BADGE_STYLES[item.category] || 'bg-stone-100 text-stone-800 border-stone-300';
                 const fileBadge = getFileTypeLabel(item);
 
                 return (
@@ -665,11 +701,7 @@ export default function DepartmentHubClient({
                             <h3 className="text-sm font-extrabold text-[#1F2421] truncate max-w-full">
                               {item.title}
                             </h3>
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${catClass}`}
-                            >
-                              {catLabel}
-                            </span>
+                            {renderCategoryBadges(item.category, true)}
                             <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-black/5 text-gray-800 border border-black/10">
                               {fileBadge}
                             </span>
@@ -721,9 +753,6 @@ export default function DepartmentHubClient({
                   </thead>
                   <tbody className="divide-y divide-black/5">
                     {filteredResources.map((item) => {
-                      const catLabel = HUB_CATEGORY_LABELS[item.category] || item.category;
-                      const catClass =
-                        CATEGORY_BADGE_STYLES[item.category] || 'bg-stone-100 text-stone-800 border-stone-300';
                       const fileBadge = getFileTypeLabel(item);
 
                       return (
@@ -743,12 +772,10 @@ export default function DepartmentHubClient({
                               </div>
                             </div>
                           </td>
-                          <td className="py-3 px-3 whitespace-nowrap">
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${catClass}`}
-                            >
-                              {catLabel}
-                            </span>
+                          <td className="py-3 px-3">
+                            <div className="flex flex-wrap gap-1">
+                              {renderCategoryBadges(item.category, true)}
+                            </div>
                           </td>
                           <td className="py-3 px-3 whitespace-nowrap font-bold text-[#8E5C1B]">
                             {formatDeptName(item.department)}
@@ -783,9 +810,6 @@ export default function DepartmentHubClient({
         return (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {filteredResources.map((item) => {
-              const catLabel = HUB_CATEGORY_LABELS[item.category] || item.category;
-              const catClass =
-                CATEGORY_BADGE_STYLES[item.category] || 'bg-stone-100 text-stone-800 border-stone-300';
               const fileBadge = getFileTypeLabel(item);
 
               return (
@@ -797,11 +821,7 @@ export default function DepartmentHubClient({
                     {/* Top Badges Row */}
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${catClass}`}
-                        >
-                          {catLabel}
-                        </span>
+                        {renderCategoryBadges(item.category)}
                         <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-black/5 text-gray-800 border border-black/10">
                           {fileBadge}
                         </span>
@@ -906,8 +926,11 @@ export default function DepartmentHubClient({
                       type="button"
                       onClick={() => {
                         setFormType('VIDEO_LINK');
-                        if (formCategory === 'KPI_KRA' || formCategory === 'TRAINING_DOC') {
-                          setFormCategory('TRAINING_VIDEO');
+                        if (
+                          formCategories.length === 1 &&
+                          (formCategories[0] === 'KPI_KRA' || formCategories[0] === 'TRAINING_DOC')
+                        ) {
+                          setFormCategories(['TRAINING_VIDEO']);
                         }
                         setFormError(null);
                       }}
@@ -1035,23 +1058,81 @@ export default function DepartmentHubClient({
 
                 <div className="space-y-1 w-full min-w-0">
                   <label className="text-xs font-bold text-gray-800 block">Document Type *</label>
-                  <Select
-                    value={formCategory}
-                    onValueChange={(val) => setFormCategory(val as HubCategory)}
-                  >
-                    <SelectTrigger className="w-full h-9 bg-white border border-black/20 text-xs font-semibold">
-                      <SelectValue placeholder="Select Document Type *">
-                        {HUB_CATEGORY_LABELS[formCategory] || 'Select Document Type'}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent className="bg-[#FFFDF7] border border-[#D4AF37]/40 shadow-xl z-[120]">
-                      {HUB_CATEGORIES.map((cat) => (
-                        <SelectItem key={cat.value} value={cat.value} className="text-xs font-semibold">
-                          {cat.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <Popover open={catPickerOpen} onOpenChange={setCatPickerOpen}>
+                    <PopoverTrigger
+                      type="button"
+                      className="w-full h-9 px-3 rounded-md bg-white border border-black/20 text-xs font-semibold text-gray-800 flex items-center justify-between gap-2 hover:bg-amber-50/40 transition-colors cursor-pointer"
+                    >
+                      <span
+                        className="truncate"
+                        title={formCategories.map((c) => HUB_CATEGORY_LABELS[c] || c).join(', ')}
+                      >
+                        {formCategories.length === 0
+                          ? 'Select Document Type(s) *'
+                          : formCategories.length === HUB_CATEGORIES.length
+                            ? `All Document Types (${formCategories.length})`
+                            : formCategories.map((c) => HUB_CATEGORY_LABELS[c] || c).join(', ')}
+                      </span>
+                      <ChevronDown className="h-3.5 w-3.5 text-gray-500 shrink-0" />
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="start"
+                      className="w-72 max-w-[90vw] p-2 bg-[#FFFDF7] border border-[#D4AF37]/40 shadow-xl z-[130] rounded-xl"
+                    >
+                      <div className="flex items-center justify-between px-2 py-1.5 border-b border-amber-100 mb-1.5 text-[11px] font-bold">
+                        <span className="text-gray-600">{formCategories.length} selected</span>
+                        <div className="flex items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setFormCategories(HUB_CATEGORIES.map((c) => c.value))}
+                            className="text-[#A47148] hover:underline cursor-pointer"
+                          >
+                            Select All
+                          </button>
+                          {formCategories.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setFormCategories([])}
+                              className="text-gray-500 hover:underline cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="max-h-56 overflow-y-auto space-y-0.5 pr-1">
+                        {HUB_CATEGORIES.map((cat) => {
+                          const checked = formCategories.includes(cat.value);
+                          return (
+                            <button
+                              key={cat.value}
+                              type="button"
+                              onClick={() => toggleFormCategory(cat.value)}
+                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs font-semibold transition-colors cursor-pointer ${
+                                checked
+                                  ? 'bg-amber-100/80 text-amber-950 font-bold'
+                                  : 'hover:bg-amber-50 text-gray-800'
+                              }`}
+                            >
+                              <span className="truncate">{cat.label}</span>
+                              <span
+                                className={`h-4 w-4 rounded border flex items-center justify-center shrink-0 ${
+                                  checked
+                                    ? 'bg-[#A47148] border-[#A47148] text-white'
+                                    : 'border-gray-300 bg-white'
+                                }`}
+                              >
+                                {checked && <Check className="h-3 w-3" />}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+                  <p className="text-[10px] text-gray-500 leading-tight">
+                    Select 1 or more document types for this resource.
+                  </p>
                 </div>
               </div>
 
@@ -1192,7 +1273,9 @@ export default function DepartmentHubClient({
               {videoPreviewItem && (
                 <p className="text-[11px] text-amber-200/80 truncate">
                   {formatDeptName(videoPreviewItem.department)} •{' '}
-                  {HUB_CATEGORY_LABELS[videoPreviewItem.category] || videoPreviewItem.category}
+                  {parseHubCategories(videoPreviewItem.category)
+                    .map((c) => HUB_CATEGORY_LABELS[c] || c)
+                    .join(', ')}
                 </p>
               )}
             </div>

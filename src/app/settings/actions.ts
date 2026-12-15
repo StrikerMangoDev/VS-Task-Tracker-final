@@ -27,7 +27,7 @@ export async function createUser(data: {
   birthdayAvatarUrl?: string | null;
   password?: string; 
   roleId: string; 
-  departmentId?: string;
+  departmentId?: string | null;
   departmentIds?: string[];
   managerId?: string | null;
 }) {
@@ -61,18 +61,21 @@ export async function createUser(data: {
     const cleanDeptIds = Array.from(
       new Set(
         (Array.isArray(data.departmentIds) ? data.departmentIds : [])
-          .filter((id) => Boolean(id) && id !== 'unassigned')
+          .filter((id) => Boolean(id) && id !== 'unassigned' && id !== 'all')
       )
     );
-    if (cleanDeptIds.length === 0 && data.departmentId && data.departmentId !== 'unassigned') {
+    if (cleanDeptIds.length === 0 && data.departmentId && data.departmentId !== 'unassigned' && data.departmentId !== 'all') {
       cleanDeptIds.push(data.departmentId);
     }
 
+    const isAllDeptExplicit = data.departmentId === null || data.departmentId === 'all';
     const targetDeptId = isSuperManagerTarget
       ? (cleanDeptIds[0] || null)
-      : (session.role === 'DEPARTMENT_MANAGER' && (!data.departmentId || data.departmentId === 'unassigned'))
-        ? session.departmentId
-        : (data.departmentId || session.departmentId || null);
+      : isGlobalRole
+        ? (isAllDeptExplicit || !data.departmentId || data.departmentId === 'unassigned' ? null : data.departmentId)
+        : (session.role === 'DEPARTMENT_MANAGER' && (!data.departmentId || data.departmentId === 'unassigned'))
+          ? session.departmentId
+          : (data.departmentId || session.departmentId || null);
 
     if (isSuperManagerTarget && cleanDeptIds.length === 0) {
       return { success: false, error: 'Please select at least 1 department for Super Manager.' };
@@ -173,7 +176,7 @@ export async function updateUser(userId: string, data: {
   dateOfBirth?: string | null;
   birthdayAvatarUrl?: string | null;
   roleId: string;
-  departmentId?: string;
+  departmentId?: string | null;
   departmentIds?: string[];
   password?: string;
   managerId?: string | null;
@@ -201,13 +204,14 @@ export async function updateUser(userId: string, data: {
     }
 
     const isSuperManagerTarget = targetRole?.name === 'SUPER_MANAGER';
+    const isGlobalTarget = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(targetRole?.name || '');
     const cleanDeptIds = Array.from(
       new Set(
         (Array.isArray(data.departmentIds) ? data.departmentIds : [])
-          .filter((id) => Boolean(id) && id !== 'unassigned')
+          .filter((id) => Boolean(id) && id !== 'unassigned' && id !== 'all')
       )
     );
-    if (cleanDeptIds.length === 0 && data.departmentId && data.departmentId !== 'unassigned') {
+    if (cleanDeptIds.length === 0 && data.departmentId && data.departmentId !== 'unassigned' && data.departmentId !== 'all') {
       cleanDeptIds.push(data.departmentId);
     }
 
@@ -215,11 +219,18 @@ export async function updateUser(userId: string, data: {
       return { success: false, error: 'Please select at least 1 department for Super Manager.' };
     }
 
+    const isAllDeptExplicit = data.departmentId === null || data.departmentId === 'all';
     const targetDeptId = isSuperManagerTarget
       ? (cleanDeptIds[0] || null)
-      : (data.departmentId && data.departmentId !== 'unassigned') 
-        ? data.departmentId 
-        : (existingUser.departmentId || null);
+      : isGlobalTarget && isAllDeptExplicit
+        ? null
+        : (data.departmentId && data.departmentId !== 'unassigned' && data.departmentId !== 'all')
+          ? data.departmentId
+          : (existingUser.departmentId || null);
+
+    if (!isGlobalTarget && !targetDeptId) {
+      return { success: false, error: 'Department is required for this role.' };
+    }
 
     const updateData: any = {
       name: data.name,

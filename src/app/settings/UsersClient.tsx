@@ -161,6 +161,7 @@ export default function UsersClient({
     const rId = user.roleId || user.role?.id || '';
     setEditRoleId(rId);
     const userRole = roles.find(r => r.id === rId);
+    const isUserGlobalRole = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(userRole?.name || '');
     const isUserSuperManager = userRole?.name === 'SUPER_MANAGER';
     const isUserDeptManager = userRole?.name === 'DEPARTMENT_MANAGER' || userRole?.name === 'MANAGER' || isUserSuperManager;
 
@@ -194,6 +195,9 @@ export default function UsersClient({
 
     if (isUserDeptManager) {
       setEditDepartmentId(user.department?.parentId || user.departmentId || 'unassigned');
+      setEditSubDepartmentId('unassigned');
+    } else if (isUserGlobalRole && !user.departmentId) {
+      setEditDepartmentId('all');
       setEditSubDepartmentId('unassigned');
     } else if (user.department?.parentId) {
       setEditDepartmentId(user.department.parentId);
@@ -235,6 +239,10 @@ export default function UsersClient({
       alert("Please select at least 1 department for Super Manager.");
       return;
     }
+    if (!isEditGlobalRole && !isEditSuperManagerRole && (!editDepartmentId || editDepartmentId === 'unassigned' || editDepartmentId === 'all')) {
+      alert("Please select a department.");
+      return;
+    }
     const normalizedEmail = editEmail.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       alert("Please enter a valid Email ID.");
@@ -247,9 +255,11 @@ export default function UsersClient({
     setEditLoading(true);
     const finalDeptId = isEditSuperManagerRole
       ? editDepartmentIds[0]
-      : (showEditSubDept && editSubDepartmentId !== 'unassigned')
-        ? editSubDepartmentId
-        : (editDepartmentId === 'unassigned' ? undefined : editDepartmentId);
+      : (isEditGlobalRole && (editDepartmentId === 'all' || editDepartmentId === 'unassigned'))
+        ? null
+        : (showEditSubDept && editSubDepartmentId !== 'unassigned')
+          ? editSubDepartmentId
+          : (editDepartmentId === 'unassigned' ? undefined : editDepartmentId);
 
     const res = await updateUser(editingUserId, {
       name: editName.trim(),
@@ -356,7 +366,7 @@ export default function UsersClient({
   const isDeptManagerRole = selectedRole?.name === 'DEPARTMENT_MANAGER' || selectedRole?.name === 'MANAGER' || isSuperManagerRole;
   const showSubDept = !isGlobalRole && !isDeptManagerRole && availableSubDepts.length > 0;
   
-  const isDeptValid = isGlobalRole || (isSuperManagerRole ? departmentIds.length > 0 : Boolean(departmentId && departmentId !== 'unassigned'));
+  const isDeptValid = isGlobalRole || (isSuperManagerRole ? departmentIds.length > 0 : Boolean(departmentId && departmentId !== 'unassigned' && departmentId !== 'all'));
   const isSubDeptValid = isGlobalRole || isDeptManagerRole || availableSubDepts.length === 0 || Boolean(subDepartmentId && subDepartmentId !== 'unassigned');
   const isFormDisabled = loading || !name.trim() || !email.trim() || !password || !roleId || !isDeptValid || !isSubDeptValid;
 
@@ -372,9 +382,11 @@ export default function UsersClient({
     
     const finalDeptId = isSuperManagerRole
       ? departmentIds[0]
-      : (showSubDept && subDepartmentId !== 'unassigned') 
-        ? subDepartmentId 
-        : (departmentId === 'unassigned' ? undefined : departmentId);
+      : (isGlobalRole && (departmentId === 'all' || departmentId === 'unassigned'))
+        ? null
+        : (showSubDept && subDepartmentId !== 'unassigned') 
+          ? subDepartmentId 
+          : (departmentId === 'unassigned' ? undefined : departmentId);
 
     const res = await createUser({
       name, 
@@ -721,13 +733,24 @@ export default function UsersClient({
                   onValueChange={(val) => {
                     setRoleId(val || '');
                     const newRole = roles.find(r => r.id === val);
+                    const isNewGlobal = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(newRole?.name || '');
                     if (newRole?.name === 'SUPER_MANAGER') {
                       setSubDepartmentId('unassigned');
-                      if (departmentId && departmentId !== 'unassigned' && departmentIds.length === 0) {
+                      if (departmentId && departmentId !== 'unassigned' && departmentId !== 'all' && departmentIds.length === 0) {
                         setDepartmentIds([departmentId]);
                       }
-                    } else if (newRole?.name === 'DEPARTMENT_MANAGER' || newRole?.name === 'MANAGER') {
+                    } else if (isNewGlobal) {
                       setSubDepartmentId('unassigned');
+                      if (!departmentId || departmentId === 'unassigned') {
+                        setDepartmentId('all');
+                      }
+                    } else {
+                      if (departmentId === 'all') {
+                        setDepartmentId('unassigned');
+                      }
+                      if (newRole?.name === 'DEPARTMENT_MANAGER' || newRole?.name === 'MANAGER') {
+                        setSubDepartmentId('unassigned');
+                      }
                     }
                   }}
                 >
@@ -808,10 +831,17 @@ export default function UsersClient({
                   >
                     <SelectTrigger className="bg-[#FBF5EA]/30 backdrop-blur-md border border-[#FBF5EA]/40">
                       <SelectValue placeholder="Select Dept *">
-                        {departmentId && departmentId !== 'unassigned' ? allowedDepartments.find((d: any) => d.id === departmentId)?.name : 'Select Dept *'}
+                        {departmentId === 'all'
+                          ? 'All Departments'
+                          : (departmentId && departmentId !== 'unassigned' ? allowedDepartments.find((d: any) => d.id === departmentId)?.name : 'Select Dept *')}
                       </SelectValue>
                     </SelectTrigger>
                     <SelectContent className="bg-[#FBF5EA]/90 backdrop-blur-md border border-[#FBF5EA]/40 border shadow-lg z-[100] max-h-60">
+                      {isGlobalRole && (
+                        <SelectItem value="all" className="hover:bg-[#FBF5EA]/40 font-semibold text-brand-primary">
+                          All Departments
+                        </SelectItem>
+                      )}
                       {allowedDepartments.map((d: any) => (
                         <SelectItem key={d.id} value={d.id} className="hover:bg-[#FBF5EA]/40 font-medium">{d.name}</SelectItem>
                       ))}
@@ -1049,13 +1079,24 @@ export default function UsersClient({
                   onValueChange={(val) => {
                     setEditRoleId(val || '');
                     const newRole = roles.find(r => r.id === val);
+                    const isNewGlobal = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(newRole?.name || '');
                     if (newRole?.name === 'SUPER_MANAGER') {
                       setEditSubDepartmentId('unassigned');
-                      if (editDepartmentId && editDepartmentId !== 'unassigned' && editDepartmentIds.length === 0) {
+                      if (editDepartmentId && editDepartmentId !== 'unassigned' && editDepartmentId !== 'all' && editDepartmentIds.length === 0) {
                         setEditDepartmentIds([editDepartmentId]);
                       }
-                    } else if (newRole?.name === 'DEPARTMENT_MANAGER' || newRole?.name === 'MANAGER') {
+                    } else if (isNewGlobal) {
                       setEditSubDepartmentId('unassigned');
+                      if (!editDepartmentId || editDepartmentId === 'unassigned') {
+                        setEditDepartmentId('all');
+                      }
+                    } else {
+                      if (editDepartmentId === 'all') {
+                        setEditDepartmentId('unassigned');
+                      }
+                      if (newRole?.name === 'DEPARTMENT_MANAGER' || newRole?.name === 'MANAGER') {
+                        setEditSubDepartmentId('unassigned');
+                      }
                     }
                   }}
                 >
@@ -1136,10 +1177,17 @@ export default function UsersClient({
                   >
                     <SelectTrigger className="bg-[#FBF5EA]/30 backdrop-blur-md border border-[#FBF5EA]/40">
                       <SelectValue placeholder="Select Dept *">
-                        {editDepartmentId && editDepartmentId !== 'unassigned' ? allowedDepartments.find((d: any) => d.id === editDepartmentId)?.name : 'Select Dept *'}
+                        {editDepartmentId === 'all'
+                          ? 'All Departments'
+                          : (editDepartmentId && editDepartmentId !== 'unassigned' ? allowedDepartments.find((d: any) => d.id === editDepartmentId)?.name : 'Select Dept *')}
                       </SelectValue>
                     </SelectTrigger>
                     <SelectContent className="bg-[#FBF5EA]/90 backdrop-blur-md border border-[#FBF5EA]/40 border shadow-lg z-[100] max-h-60">
+                      {isEditGlobalRole && (
+                        <SelectItem value="all" className="hover:bg-[#FBF5EA]/40 font-semibold text-brand-primary">
+                          All Departments
+                        </SelectItem>
+                      )}
                       {allowedDepartments.map((d: any) => (
                         <SelectItem key={d.id} value={d.id} className="hover:bg-[#FBF5EA]/40 font-medium">{d.name}</SelectItem>
                       ))}

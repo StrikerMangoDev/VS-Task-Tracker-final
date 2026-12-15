@@ -1708,75 +1708,10 @@ export default function AttendanceClient({
           )}
         </div>
 
-        {/* Right side controls: Department Filter (for Admin/CEO) + Member Selector (in Calendar view) */}
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          {/* Department Filter for Admin, CEO, Data Analyst, or Managers with multiple sub-departments */}
-          {(isGlobalAdmin || (isManagerOrAdmin && availableDepartments.length > 1)) && (
-            <div className={cn(
-              "flex items-center gap-1 px-1.5 py-1 rounded-xl transition-all h-9",
-              isSimple
-                ? "bg-white border border-[#E8E5DF] shadow-xs"
-                : isSunrise
-                  ? "bg-white/85 backdrop-blur-xl border border-white/95 shadow-[0_4px_16px_rgba(170,110,45,0.06)]"
-                  : "bg-white/30 backdrop-blur-xl border border-white/50 shadow-xs"
-            )}>
-              <Select value={selectedDepartment} onValueChange={(val) => { if (val) setSelectedDepartment(val); }}>
-                <SelectTrigger
-                  size="sm"
-                  className="h-7 w-auto max-w-[220px] px-1.5 py-0 font-bold text-xs text-gray-900 border-none bg-transparent shadow-none focus:ring-0 focus-visible:ring-0 cursor-pointer"
-                >
-                  <span className="text-[11px] font-bold text-gray-500 flex items-center gap-1 shrink-0">
-                    <Building2 className="h-3.5 w-3.5 text-[#CC9630]" /> Dept:
-                  </span>
-                  <SelectValue placeholder="Department" className="truncate">
-                    {selectedDepartment === 'all'
-                      ? `All (${teamMembers.length})`
-                      : selectedDepartment}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent className={cn(
-                  "max-h-72 rounded-2xl border shadow-2xl z-50 text-gray-900",
-                  isSimple
-                    ? "bg-white border-[#E8E5DF]"
-                    : "!bg-white/30 backdrop-blur-2xl border-white/50 shadow-[0_20px_50px_rgba(0,0,0,0.15)]"
-                )}>
-                  <SelectItem value="all" className={cn(
-                    "font-bold text-[#CC9630] cursor-pointer rounded-xl transition-colors",
-                    isSimple ? "hover:bg-amber-50" : "hover:bg-white/50 focus:bg-white/60 focus:text-[#CC9630]"
-                  )}>
-                    🏢 All Departments ({teamMembers.length})
-                  </SelectItem>
-                  {departmentPages.map((dept, idx) => (
-                    <SelectItem
-                      key={dept.name}
-                      value={dept.name}
-                      className={cn(
-                        "text-xs font-medium cursor-pointer rounded-xl transition-colors",
-                        isSimple ? "hover:bg-amber-50" : "hover:bg-white/50 focus:bg-white/60 focus:text-gray-900"
-                      )}
-                    >
-                      Page {idx + 1}: {dept.name} ({dept.count})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {selectedDepartment !== 'all' && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setSelectedDepartment('all')}
-                  className="h-6 px-1.5 text-[10px] font-bold text-amber-700 hover:text-amber-900 hover:bg-amber-100/60 rounded-md cursor-pointer shrink-0"
-                  title="View all departments"
-                >
-                  All
-                </Button>
-              )}
-            </div>
-          )}
-
-          {/* Member Selector (when in Monthly Calendar view) */}
-          {activeTab === 'calendar' && isManagerOrAdmin && (
+        {/* Right side controls: Member Selector (in Calendar view) */}
+        {activeTab === 'calendar' && isManagerOrAdmin && (
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            {/* Member Selector (when in Monthly Calendar view) */}
             <div className={cn(
               "flex items-center gap-1 px-1.5 py-1 rounded-xl transition-all h-9",
               isSimple
@@ -1826,8 +1761,8 @@ export default function AttendanceClient({
                 </SelectContent>
               </Select>
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* ===================== LEAVE STATUS & OUTLOOK APPROVAL BANNER ===================== */}
@@ -2150,56 +2085,6 @@ export default function AttendanceClient({
                     </button>
                   )}
                 </div>
-
-                {/* Inline Department Dropdown (Synchronized with Department Pages) */}
-                {(isGlobalAdmin || (isManagerOrAdmin && availableDepartments.length > 1)) && (
-                  <div className="flex items-center gap-1.5">
-                    <Select value={selectedDepartment} onValueChange={(val) => { if (val) setSelectedDepartment(val); }}>
-                      <SelectTrigger className={cn(
-                        "h-8 min-w-[170px] font-bold text-xs text-gray-800 rounded-xl",
-                        isSimple
-                          ? "border-gray-200 bg-white"
-                          : isSunrise
-                            ? "border-amber-200/70 bg-white text-gray-800"
-                            : "bg-white/30 backdrop-blur-md border-white/50 text-gray-800"
-                      )}>
-                        <div className="flex items-center gap-1.5">
-                          <Building2 className={cn("h-3.5 w-3.5", isSunrise ? "text-[#EA7B12]" : "text-[#CC9630]")} />
-                          <SelectValue placeholder="Select Department Page">
-                            {selectedDepartment === 'all' ? 'All Departments' : `Pg ${currentDeptPageIndex + 1}: ${selectedDepartment}`}
-                          </SelectValue>
-                        </div>
-                      </SelectTrigger>
-                      <SelectContent className={cn(
-                        "max-h-72 rounded-2xl border shadow-2xl z-50 text-gray-900",
-                        isSimple
-                          ? "bg-white border-[#E8E5DF]"
-                          : isSunrise
-                            ? "!bg-white/95 backdrop-blur-2xl border-amber-100"
-                            : "!bg-white/30 backdrop-blur-2xl border-white/50 shadow-[0_20px_50px_rgba(0,0,0,0.15)]"
-                      )}>
-                        <SelectItem value="all" className={cn(
-                          "font-bold text-[#CC9630] cursor-pointer rounded-xl transition-colors",
-                          isSimple ? "hover:bg-amber-50" : "hover:bg-white/50 focus:bg-white/60 focus:text-[#CC9630]"
-                        )}>
-                          🏢 All Departments ({teamMembers.length})
-                        </SelectItem>
-                        {departmentPages.map((dept, idx) => (
-                          <SelectItem
-                            key={dept.name}
-                            value={dept.name}
-                            className={cn(
-                              "text-xs font-medium cursor-pointer rounded-xl transition-colors",
-                              isSimple ? "hover:bg-amber-50" : "hover:bg-white/50 focus:bg-white/60 focus:text-gray-900"
-                            )}
-                          >
-                            Page {idx + 1}: {dept.name} ({dept.count})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                )}
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
@@ -2594,12 +2479,12 @@ export default function AttendanceClient({
                               seconds: number;
                               tone: 'overall' | 'break' | 'meeting';
                             }> = [
-                              { key: 'overall', emoji: '📋', label: 'Overall', count: overallBreakCount, seconds: overallBreakSec, tone: 'overall' },
-                              { key: 'lunch', emoji: '🍱', label: 'Lunch Break', count: lunchCount, seconds: lunchSec, tone: 'break' },
-                              { key: 'short', emoji: '⏱️', label: 'Short Break', count: shortCount, seconds: shortSec, tone: 'break' },
-                              { key: 'tea', emoji: '☕', label: 'Tea Break', count: teaCount, seconds: teaSec, tone: 'break' },
-                              { key: 'meeting', emoji: '🤝', label: 'Meeting Working', count: meetingCount, seconds: meetingSec, tone: 'meeting' },
-                            ];
+                                { key: 'overall', emoji: '📋', label: 'Overall', count: overallBreakCount, seconds: overallBreakSec, tone: 'overall' },
+                                { key: 'lunch', emoji: '🍱', label: 'Lunch Break', count: lunchCount, seconds: lunchSec, tone: 'break' },
+                                { key: 'short', emoji: '⏱️', label: 'Short Break', count: shortCount, seconds: shortSec, tone: 'break' },
+                                { key: 'tea', emoji: '☕', label: 'Tea Break', count: teaCount, seconds: teaSec, tone: 'break' },
+                                { key: 'meeting', emoji: '🤝', label: 'Meeting Working', count: meetingCount, seconds: meetingSec, tone: 'meeting' },
+                              ];
 
                             const activeCat =
                               expandedBreakSummary?.userId === member.id
@@ -2612,10 +2497,10 @@ export default function AttendanceClient({
 
                             const filteredBreaks = activeCat
                               ? breaksList.filter((b: any) =>
-                                  activeCat === 'overall'
-                                    ? true
-                                    : classifyBreak(b.type, b.countsAsWorkingTime) === activeCat
-                                )
+                                activeCat === 'overall'
+                                  ? true
+                                  : classifyBreak(b.type, b.countsAsWorkingTime) === activeCat
+                              )
                               : [];
 
                             const showLiveInExpanded = Boolean(

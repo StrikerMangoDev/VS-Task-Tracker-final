@@ -18,6 +18,34 @@ export const HUB_CATEGORY_LABELS: Record<string, string> = Object.fromEntries(
   HUB_CATEGORIES.map((c) => [c.value, c.label])
 );
 
+const VALID_CATEGORY_SET = new Set<string>(HUB_CATEGORIES.map((c) => c.value));
+
+/**
+ * Parses a single or comma-separated `category` column value into distinct category codes.
+ */
+export function parseHubCategories(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  const tokens = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const unique = Array.from(new Set(tokens));
+  const ordered = HUB_CATEGORIES.map((c) => c.value as string).filter((v) => unique.includes(v));
+  const extras = unique.filter((v) => !VALID_CATEGORY_SET.has(v));
+  return [...ordered, ...extras];
+}
+
+/**
+ * Serializes selected category codes into a canonical comma-separated string.
+ */
+export function serializeHubCategories(categories: string[]): string {
+  const unique = Array.from(
+    new Set(categories.map((c) => c.trim()).filter((c) => VALID_CATEGORY_SET.has(c)))
+  );
+  const ordered = HUB_CATEGORIES.map((c) => c.value as string).filter((v) => unique.includes(v));
+  return ordered.join(',');
+}
+
 export function isHubAdminRole(role?: string | null): boolean {
   if (!role) return false;
   return (HUB_ADMIN_ROLES as readonly string[]).includes(role.toUpperCase());

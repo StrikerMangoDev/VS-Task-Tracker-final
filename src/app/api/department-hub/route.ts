@@ -8,6 +8,7 @@ import {
   HUB_RESOURCE_TYPES,
   isHubAdminRole,
   resolveAllowedHubDepartmentIds,
+  serializeHubCategories,
 } from '@/lib/department-hub';
 
 export const dynamic = 'force-dynamic';
@@ -19,7 +20,8 @@ const createResourceSchema = z
     title: z.string().trim().min(1, 'Title is required').max(180),
     description: z.string().trim().max(1000).nullable().optional(),
     resourceType: z.enum(HUB_RESOURCE_TYPES),
-    category: z.enum(categoryValues),
+    category: z.enum(categoryValues).optional(),
+    categories: z.array(z.enum(categoryValues)).max(20).optional(),
     departmentId: z.string().trim().min(1).optional(),
     departmentIds: z.array(z.string().trim().min(1)).max(100).optional(),
     fileUrl: z.string().trim().max(15_000_000).nullable().optional(),
@@ -35,6 +37,17 @@ const createResourceSchema = z
       .optional(),
   })
   .superRefine((val, ctx) => {
+    const selectedCategories = [
+      ...(val.categories || []),
+      ...(val.category ? [val.category] : []),
+    ].filter(Boolean);
+    if (selectedCategories.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Please select at least one Document Type',
+        path: ['categories'],
+      });
+    }
     const deptIds = [
       ...(val.departmentIds || []),
       ...(val.departmentId ? [val.departmentId] : []),
@@ -133,7 +146,7 @@ export async function GET(request: Request) {
     }
 
     if (filterCategory && filterCategory !== 'ALL') {
-      where.category = filterCategory;
+      where.category = { contains: filterCategory };
     }
 
     if (filterType && filterType !== 'ALL') {
@@ -214,6 +227,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'One or more selected departments do not exist' }, { status: 404 });
     }
 
+    const serializedCategory = serializeHubCategories([
+      ...(parsed.data.categories || []),
+      ...(parsed.data.category ? [parsed.data.category] : []),
+    ]);
+    if (!serializedCategory) {
+      return NextResponse.json({ error: 'Please select at least one Document Type' }, { status: 400 });
+    }
+
     const resources = await prisma.$transaction(
       uniqueDeptIds.map((deptId) =>
         prisma.departmentHubResource.create({
@@ -221,7 +242,7 @@ export async function POST(request: Request) {
             title: parsed.data.title,
             description: parsed.data.description || null,
             resourceType: parsed.data.resourceType,
-            category: parsed.data.category,
+            category: serializedCategory,
             departmentId: deptId,
             fileUrl: parsed.data.resourceType === 'DOCUMENT' ? parsed.data.fileUrl || null : null,
             fileName: parsed.data.resourceType === 'DOCUMENT' ? parsed.data.fileName || null : null,

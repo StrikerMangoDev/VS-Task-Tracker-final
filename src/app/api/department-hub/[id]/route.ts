@@ -4,7 +4,11 @@ import { z } from 'zod';
 import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { deleteStoredUpload } from '@/lib/uploads';
-import { HUB_CATEGORIES, isHubAdminRole } from '@/lib/department-hub';
+import {
+  HUB_CATEGORIES,
+  isHubAdminRole,
+  serializeHubCategories,
+} from '@/lib/department-hub';
 
 const categoryValues = HUB_CATEGORIES.map((c) => c.value) as [string, ...string[]];
 
@@ -12,6 +16,7 @@ const updateResourceSchema = z.object({
   title: z.string().trim().min(1, 'Title is required').max(180).optional(),
   description: z.string().trim().max(1000).nullable().optional(),
   category: z.enum(categoryValues).optional(),
+  categories: z.array(z.enum(categoryValues)).min(1, 'Select at least one Document Type').max(20).optional(),
   departmentId: z.string().trim().min(1).optional(),
   videoUrl: z
     .string()
@@ -60,12 +65,23 @@ export async function PATCH(
       }
     }
 
+    let nextCategory: string | undefined;
+    if (parsed.data.categories !== undefined || parsed.data.category !== undefined) {
+      nextCategory = serializeHubCategories([
+        ...(parsed.data.categories || []),
+        ...(parsed.data.category ? [parsed.data.category] : []),
+      ]);
+      if (!nextCategory) {
+        return NextResponse.json({ error: 'Please select at least one Document Type' }, { status: 400 });
+      }
+    }
+
     const updated = await prisma.departmentHubResource.update({
       where: { id },
       data: {
         ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}),
         ...(parsed.data.description !== undefined ? { description: parsed.data.description } : {}),
-        ...(parsed.data.category !== undefined ? { category: parsed.data.category } : {}),
+        ...(nextCategory !== undefined ? { category: nextCategory } : {}),
         ...(parsed.data.departmentId !== undefined ? { departmentId: parsed.data.departmentId } : {}),
         ...(parsed.data.videoUrl !== undefined && existing.resourceType === 'VIDEO_LINK'
           ? { videoUrl: parsed.data.videoUrl }
