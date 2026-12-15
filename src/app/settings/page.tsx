@@ -114,6 +114,12 @@ export default async function SettingsPage() {
     create: { name: 'SUPER_MANAGER' }
   });
 
+  await prisma.role.upsert({
+    where: { name: 'DATA_ANALYST' },
+    update: {},
+    create: { name: 'DATA_ANALYST' }
+  });
+
   const roles = await prisma.role.findMany({
     orderBy: { name: 'asc' }
   });

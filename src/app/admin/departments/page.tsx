@@ -146,7 +146,8 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
           id: currentUser?.id || '',
           name: currentUser?.name || 'System Admin',
           role: currentUser?.role?.name || 'ADMIN',
-          departmentId: currentUser?.departmentId || ''
+          departmentId: currentUser?.departmentId || '',
+          departmentName: currentUser?.department?.name || ''
         }} 
       />
     </Suspense>

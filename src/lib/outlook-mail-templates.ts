@@ -28,9 +28,12 @@ export interface OutlookMailTemplateConfig {
   ccEmails: string[];
   subject: string;
   bodyTemplate: string;
+  isDeleted?: boolean;
   updatedByName?: string | null;
   updatedAt?: string | null;
 }
+
+const DELETED_TEMPLATE_MARKER = '__DELETED__';
 
 type DefaultTemplateSpec = Omit<OutlookMailTemplateConfig, 'updatedByName' | 'updatedAt'>;
 
@@ -460,7 +463,18 @@ function mergeRowWithDefault(
 ): OutlookMailTemplateConfig {
   const def = DEFAULT_OUTLOOK_MAIL_TEMPLATES[key];
   if (!row) {
-    return { ...def, updatedByName: null, updatedAt: null };
+    return { ...def, isDeleted: false, updatedByName: null, updatedAt: null };
+  }
+  if (row.subject === DELETED_TEMPLATE_MARKER) {
+    return {
+      ...def,
+      isEnabled: false,
+      isDeleted: true,
+      toEmails: [],
+      ccEmails: [],
+      updatedByName: row.updatedByName,
+      updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
+    };
   }
   const validModes = new Set(def.availableFromModes.map((m) => m.value));
   const mode = validModes.has(row.fromMode as OutlookFromMode)
@@ -469,6 +483,7 @@ function mergeRowWithDefault(
   return {
     ...def,
     isEnabled: row.isEnabled,
+    isDeleted: false,
     fromMode: mode,
     fromEmail: row.fromEmail?.trim() || def.fromEmail,
     includeManager: def.supportsIncludeManager ? row.includeManager : false,
@@ -575,6 +590,69 @@ export async function upsertOutlookMailTemplate(params: {
   } catch {
     await ensureMailTemplateTableExists();
     saved = await execUpsert();
+  }
+  return mergeRowWithDefault(params.key, saved);
+}
+
+export async function toggleOutlookMailTemplateStatus(params: {
+  key: OutlookMailTemplateKey;
+  isEnabled: boolean;
+  updatedById?: string | null;
+  updatedByName?: string | null;
+}): Promise<OutlookMailTemplateConfig> {
+  const current = await getOutlookMailTemplate(params.key);
+  return upsertOutlookMailTemplate({
+    key: params.key,
+    isEnabled: params.isEnabled,
+    fromMode: current.fromMode,
+    fromEmail: current.fromEmail,
+    includeManager: current.includeManager,
+    toEmails: current.toEmails,
+    ccEmails: current.ccEmails,
+    subject: current.subject,
+    bodyTemplate: current.bodyTemplate,
+    updatedById: params.updatedById,
+    updatedByName: params.updatedByName,
+  });
+}
+
+export async function deleteOutlookMailTemplate(params: {
+  key: OutlookMailTemplateKey;
+  updatedById?: string | null;
+  updatedByName?: string | null;
+}): Promise<OutlookMailTemplateConfig> {
+  const def = DEFAULT_OUTLOOK_MAIL_TEMPLATES[params.key];
+  const execSoftDelete = () =>
+    prisma.outlookMailTemplate.upsert({
+      where: { key: params.key },
+      create: {
+        key: params.key,
+        isEnabled: false,
+        fromMode: def.fromMode,
+        fromEmail: def.fromEmail,
+        includeManager: false,
+        toEmails: [],
+        ccEmails: [],
+        subject: DELETED_TEMPLATE_MARKER,
+        bodyTemplate: DELETED_TEMPLATE_MARKER,
+        updatedById: params.updatedById || null,
+        updatedByName: params.updatedByName || null,
+      },
+      update: {
+        isEnabled: false,
+        subject: DELETED_TEMPLATE_MARKER,
+        bodyTemplate: DELETED_TEMPLATE_MARKER,
+        updatedById: params.updatedById || null,
+        updatedByName: params.updatedByName || null,
+      },
+    });
+
+  let saved;
+  try {
+    saved = await withDbRetry(execSoftDelete);
+  } catch {
+    await ensureMailTemplateTableExists();
+    saved = await execSoftDelete();
   }
   return mergeRowWithDefault(params.key, saved);
 }

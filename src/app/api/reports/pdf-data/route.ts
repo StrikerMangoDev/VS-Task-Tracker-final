@@ -3,6 +3,7 @@ import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { parseChecklistFromDesc } from '@/lib/task-checklist';
 import { sumNonWorkingBreakSeconds, getIstDateString, type BreakLikeEntry } from '@/lib/date/ist';
+import { hasDataAnalystAccess } from '@/lib/auth/data-analyst';
 import type {
   PdfCategoryCard,
   PdfKeyTaskRow,
@@ -326,7 +327,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    if (currentUser.role.name !== 'DATA_ANALYST') {
+    if (!hasDataAnalystAccess(currentUser.role.name, currentUser.department?.name)) {
       return NextResponse.json(
         { error: 'Forbidden: Only Data Analyst can download reports.' },
         { status: 403 }

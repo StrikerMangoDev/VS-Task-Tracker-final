@@ -12,6 +12,7 @@ import { format, startOfMonth, endOfMonth, addDays, subDays } from 'date-fns';
 import { Eye, Pencil, Calendar, LayoutDashboard, FileText, CheckCircle2, AlertCircle, PlusCircle, Target, Users, Play, CheckCircle, Pause, Trash2, Clock, Filter, History, ChevronDown, Check, Search, X, AlertTriangle, ClipboardList, Download, RotateCcw, Copy } from 'lucide-react';
 import { cn, adjustDueDateTime } from '@/lib/utils';
 import { sumNonWorkingBreakSeconds, getIstDateString } from '@/lib/date/ist';
+import { hasDataAnalystAccess } from '@/lib/auth/data-analyst';
 import { useTheme } from '@/lib/theme';
 import { TaskHistoryDialog } from '@/components/TaskHistoryDialog';
 import { TaskBlockersSection, parseBlockersFromDesc } from '@/components/TaskBlockersSection';
@@ -1308,6 +1309,7 @@ export default function TeamReportDashboard({
   departmentTaskTypes,
   isDepartmentTaskTypesCustomized = false,
   currentUserRole,
+  currentUserDepartmentName = '',
   currentUserId,
   assignableMembers,
   departmentViewProp,
@@ -1441,7 +1443,7 @@ export default function TeamReportDashboard({
 
   const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO'].includes(currentUserRole || '');
   const isManager = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'MANAGER', 'ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'].includes(currentUserRole || '');
-  const isDataAnalyst = currentUserRole === 'DATA_ANALYST';
+  const isDataAnalyst = hasDataAnalystAccess(currentUserRole, currentUserDepartmentName);
 
   const isStoppedTask = (task: { description?: string | null }) => {
     const todayIst = getIstDateString();

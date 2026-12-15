@@ -15,6 +15,9 @@ import {
   Users,
   UserCheck,
   Sparkles,
+  Trash2,
+  Power,
+  PowerOff,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -76,11 +79,15 @@ const SAMPLE_VARIABLES: Record<string, string> = {
 
 export default function MailSettingsTab({ teamUsers = [] }: { teamUsers?: TeamEmailOption[] }) {
   const [templates, setTemplates] = useState<OutlookMailTemplateConfig[]>([]);
+  const [deletedTemplates, setDeletedTemplates] = useState<OutlookMailTemplateConfig[]>([]);
   const [selectedKey, setSelectedKey] = useState<OutlookMailTemplateKey>('LEAVE_APPLICATION');
   const [draft, setDraft] = useState<OutlookMailTemplateConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [togglingStatus, setTogglingStatus] = useState(false);
+  const [deletingTemplate, setDeletingTemplate] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [showDeletedSection, setShowDeletedSection] = useState(false);
   const [newToEmail, setNewToEmail] = useState('');
   const [newCcEmail, setNewCcEmail] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -109,11 +116,16 @@ export default function MailSettingsTab({ teamUsers = [] }: { teamUsers?: TeamEm
       .then((res) => res.json())
       .then((data) => {
         if (!active) return;
-        if (Array.isArray(data?.templates) && data.templates.length > 0) {
+        if (Array.isArray(data?.templates)) {
           setTemplates(data.templates);
-          const first = data.templates.find((t: OutlookMailTemplateConfig) => t.key === 'LEAVE_APPLICATION') || data.templates[0];
-          setSelectedKey(first.key);
-          setDraft(first);
+          setDeletedTemplates(Array.isArray(data?.deletedTemplates) ? data.deletedTemplates : []);
+          if (data.templates.length > 0) {
+            const first = data.templates.find((t: OutlookMailTemplateConfig) => t.key === 'LEAVE_APPLICATION') || data.templates[0];
+            setSelectedKey(first.key);
+            setDraft(first);
+          } else {
+            setDraft(null);
+          }
         }
       })
       .catch(() => {
@@ -210,12 +222,106 @@ export default function MailSettingsTab({ teamUsers = [] }: { teamUsers?: TeamEm
     }
   };
 
+  const handleToggleActive = async () => {
+    if (!draft || togglingStatus) return;
+    setFeedback(null);
+    setTogglingStatus(true);
+    const nextEnabled = !draft.isEnabled;
+    try {
+      const res = await fetch('/api/settings/mail-templates', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: draft.key, isEnabled: nextEnabled }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: json.error || 'Failed to update mail status.' });
+        return;
+      }
+      const updated: OutlookMailTemplateConfig = json.template;
+      setTemplates((prev) => prev.map((t) => (t.key === updated.key ? updated : t)));
+      setDraft((prev) => (prev ? { ...prev, isEnabled: updated.isEnabled } : updated));
+      setFeedback({
+        type: 'success',
+        text: updated.isEnabled
+          ? `"${updated.title}" has been activated. Automated Outlook emails are now ON.`
+          : `"${updated.title}" has been deactivated. Automated Outlook emails are now OFF.`,
+      });
+    } catch {
+      setFeedback({ type: 'error', text: 'Network error while updating status.' });
+    } finally {
+      setTogglingStatus(false);
+    }
+  };
+
+  const handleDeleteTemplate = async () => {
+    if (!draft || deletingTemplate) return;
+    const confirmed = window.confirm(
+      `Are you sure you want to delete "${draft.title}"? This will deactivate and remove it from Outlook Emails.`
+    );
+    if (!confirmed) return;
+
+    setFeedback(null);
+    setDeletingTemplate(true);
+    try {
+      const res = await fetch(`/api/settings/mail-templates?key=${encodeURIComponent(draft.key)}&mode=delete`, {
+        method: 'DELETE',
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: json.error || 'Failed to delete mail template.' });
+        return;
+      }
+      const deletedItem: OutlookMailTemplateConfig = json.template;
+      const remaining = templates.filter((t) => t.key !== draft.key);
+      setTemplates(remaining);
+      setDeletedTemplates((prev) => [...prev.filter((d) => d.key !== deletedItem.key), deletedItem]);
+      if (remaining.length > 0) {
+        const next = remaining[0];
+        setSelectedKey(next.key);
+        setDraft({ ...next, toEmails: [...next.toEmails], ccEmails: [...next.ccEmails] });
+      } else {
+        setDraft(null);
+      }
+      setFeedback({
+        type: 'success',
+        text: `"${deletedItem.title}" deleted and deactivated.`,
+      });
+    } catch {
+      setFeedback({ type: 'error', text: 'Failed to delete mail template.' });
+    } finally {
+      setDeletingTemplate(false);
+    }
+  };
+
+  const handleRestoreTemplate = async (key: OutlookMailTemplateKey) => {
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/settings/mail-templates?key=${encodeURIComponent(key)}&mode=reset`, {
+        method: 'DELETE',
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: json.error || 'Failed to restore mail template.' });
+        return;
+      }
+      const restored: OutlookMailTemplateConfig = json.template;
+      setDeletedTemplates((prev) => prev.filter((d) => d.key !== key));
+      setTemplates((prev) => [...prev.filter((t) => t.key !== key), restored]);
+      setSelectedKey(restored.key);
+      setDraft({ ...restored, toEmails: [...restored.toEmails], ccEmails: [...restored.ccEmails] });
+      setFeedback({ type: 'success', text: `Restored "${restored.title}" to Outlook Emails.` });
+    } catch {
+      setFeedback({ type: 'error', text: 'Failed to restore mail template.' });
+    }
+  };
+
   const handleReset = async () => {
     if (!draft) return;
     setFeedback(null);
     setResetting(true);
     try {
-      const res = await fetch(`/api/settings/mail-templates?key=${encodeURIComponent(draft.key)}`, {
+      const res = await fetch(`/api/settings/mail-templates?key=${encodeURIComponent(draft.key)}&mode=reset`, {
         method: 'DELETE',
       });
       const json = await res.json();
@@ -284,7 +390,7 @@ export default function MailSettingsTab({ teamUsers = [] }: { teamUsers?: TeamEm
                           : 'bg-gray-100 text-gray-600 border border-gray-200'
                       )}
                     >
-                      {item.isEnabled ? 'Active' : 'Paused'}
+                      {item.isEnabled ? 'Active' : 'Deactivated'}
                     </span>
                   </div>
                   <p className="text-[11px] text-gray-600 line-clamp-2">{item.description}</p>
@@ -308,12 +414,67 @@ export default function MailSettingsTab({ teamUsers = [] }: { teamUsers?: TeamEm
                 </button>
               );
             })}
+            {templates.length === 0 && (
+              <div className="p-5 text-center text-xs text-gray-500 font-medium">
+                All Outlook email templates are currently deleted.
+              </div>
+            )}
+            {deletedTemplates.length > 0 && (
+              <div className="pt-2 border-t border-amber-100/80">
+                <button
+                  type="button"
+                  onClick={() => setShowDeletedSection((v) => !v)}
+                  className="w-full text-left px-2 py-1.5 text-[11px] font-bold text-gray-600 hover:text-gray-900 flex items-center justify-between cursor-pointer"
+                >
+                  <span>Deleted Emails ({deletedTemplates.length})</span>
+                  <span>{showDeletedSection ? 'Hide' : 'Restore'}</span>
+                </button>
+                {showDeletedSection && (
+                  <div className="mt-1.5 space-y-1.5">
+                    {deletedTemplates.map((del) => (
+                      <div
+                        key={del.key}
+                        className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-gray-50 border border-gray-200 text-xs"
+                      >
+                        <span className="font-semibold text-gray-700 truncate">{del.title}</span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleRestoreTemplate(del.key)}
+                          className="h-7 px-2.5 text-[11px] font-bold border-amber-200 text-amber-900 hover:bg-amber-50 shrink-0 cursor-pointer"
+                        >
+                          Restore
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>
 
       {/* Right: Selected Mail Editor + Live Preview */}
       <div className="col-span-12 lg:col-span-8 space-y-5">
+        {!draft && feedback && (
+          <div
+            className={cn(
+              'p-3 rounded-xl border text-xs font-bold flex items-center gap-2',
+              feedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-rose-50 border-rose-200 text-rose-900'
+            )}
+          >
+            {feedback.type === 'success' ? (
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle className="h-4 w-4 text-rose-600 shrink-0" />
+            )}
+            <span>{feedback.text}</span>
+          </div>
+        )}
         {draft && (
           <Card className="glass-card-static border-0 rounded-2xl overflow-hidden">
             <CardHeader className="border-b border-amber-100/70 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -325,14 +486,53 @@ export default function MailSettingsTab({ teamUsers = [] }: { teamUsers?: TeamEm
                 <p className="text-xs text-gray-600 font-medium mt-0.5">{draft.description}</p>
               </div>
 
-              <div className="flex items-center gap-3 shrink-0 bg-amber-50/70 px-3 py-1.5 rounded-xl border border-amber-200/70">
-                <span className="text-xs font-bold text-gray-800">
-                  {draft.isEnabled ? 'Email Enabled' : 'Email Paused'}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <span
+                  className={cn(
+                    'px-2.5 py-1 rounded-lg text-[11px] font-black border',
+                    draft.isEnabled
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-gray-100 text-gray-600 border-gray-200'
+                  )}
+                >
+                  {draft.isEnabled ? 'Active' : 'Deactivated'}
                 </span>
-                <Switch
-                  checked={draft.isEnabled}
-                  onCheckedChange={(checked) => setDraft({ ...draft, isEnabled: Boolean(checked) })}
-                />
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleToggleActive}
+                  disabled={togglingStatus || deletingTemplate || saving || resetting}
+                  className={cn(
+                    'h-8 px-3 rounded-xl text-xs font-bold cursor-pointer',
+                    draft.isEnabled
+                      ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300'
+                      : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  )}
+                >
+                  {togglingStatus ? (
+                    <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                  ) : draft.isEnabled ? (
+                    <PowerOff className="h-3.5 w-3.5 mr-1.5" />
+                  ) : (
+                    <Power className="h-3.5 w-3.5 mr-1.5" />
+                  )}
+                  {draft.isEnabled ? 'Deactivate' : 'Activate'}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleDeleteTemplate}
+                  disabled={deletingTemplate || togglingStatus || saving || resetting}
+                  className="h-8 px-3 rounded-xl text-xs font-bold border-rose-200 text-rose-700 bg-rose-50/60 hover:bg-rose-100 cursor-pointer"
+                >
+                  {deletingTemplate ? (
+                    <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-3.5 w-3.5 mr-1.5" />
+                  )}
+                  Delete
+                </Button>
               </div>
             </CardHeader>
 

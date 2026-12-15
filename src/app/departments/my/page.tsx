@@ -203,6 +203,7 @@ export default async function TeamReportsPage() {
       departmentTaskTypes={deptTaskTypeConfig?.taskTypes}
       isDepartmentTaskTypesCustomized={deptTaskTypeConfig?.isCustomized}
       currentUserRole={user.role?.name || ''}
+      currentUserDepartmentName={user.department?.name || ''}
       currentUserId={user.id}
     />
   );

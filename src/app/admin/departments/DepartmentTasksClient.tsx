@@ -30,6 +30,7 @@ interface CurrentUserProp {
   name?: string;
   role?: string;
   departmentId?: string;
+  departmentName?: string;
 }
 
 export default function DepartmentTasksClient({ 
@@ -114,6 +115,7 @@ export default function DepartmentTasksClient({
             departmentTaskTypes={activeDept.taskTypes}
             isDepartmentTaskTypesCustomized={activeDept.isTaskTypesCustomized}
             currentUserRole={currentUser?.role || 'ADMIN'}
+            currentUserDepartmentName={currentUser?.departmentName || ''}
             currentUserId={currentUser?.id || ''}
             departmentViewProp={departmentView}
             onDepartmentViewChange={handleViewChange}
