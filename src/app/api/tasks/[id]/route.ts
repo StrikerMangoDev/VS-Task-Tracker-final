@@ -5,24 +5,10 @@ import { getSession } from '@/lib/auth/jwt';
 import { compareAndRecordTaskChanges, recordTaskHistory } from '@/lib/task-history';
 import { notifyUsersOfTaskAssignment } from '@/lib/task-notifications';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
+import { getIstDateString, shiftIstDateString } from '@/lib/date/ist';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
-
-function getIstDateString(date: Date = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
-}
-
-function shiftDateString(dateStr: string, deltaDays: number): string {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const utcDate = new Date(Date.UTC(y, m - 1, d + deltaDays));
-  return utcDate.toISOString().slice(0, 10);
-}
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
@@ -135,7 +121,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     }
 
     const todayIst = getIstDateString();
-    const yesterdayIst = shiftDateString(todayIst, -1);
+    const yesterdayIst = shiftIstDateString(todayIst, -1);
     const oldStoppedMatch = (oldTask.description || '').match(/STOPPED_FROM:(\d{4}-\d{2}-\d{2})/);
     const oldDueIst = oldTask.dueDate ? getIstDateString(new Date(oldTask.dueDate)) : null;
     const oldStartIst = oldTask.startDate
@@ -480,11 +466,15 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     }
 
     const { searchParams } = new URL(request.url);
+    const hasQueryStopFrom = Boolean(searchParams.get('stopFrom'));
+    const contentType = request.headers.get('content-type') || '';
     let body: any = null;
-    try {
-      body = await request.json();
-    } catch {
-      body = null;
+    if (!hasQueryStopFrom && contentType.includes('application/json')) {
+      try {
+        body = await request.json();
+      } catch {
+        body = null;
+      }
     }
 
     const currentUser = await withDbRetry(() =>
@@ -514,16 +504,16 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
 
       if (stopFrom === 'today') {
         stopEffectiveDateStr = todayIstStr;
-        lastActiveDateStr = shiftDateString(todayIstStr, -1);
+        lastActiveDateStr = shiftIstDateString(todayIstStr, -1);
       } else if (stopFrom === 'tomorrow') {
-        stopEffectiveDateStr = shiftDateString(todayIstStr, 1);
+        stopEffectiveDateStr = shiftIstDateString(todayIstStr, 1);
         lastActiveDateStr = todayIstStr;
       } else if (stopFrom === 'custom' && customDate && /^\d{4}-\d{2}-\d{2}$/.test(customDate)) {
         stopEffectiveDateStr = customDate;
-        lastActiveDateStr = shiftDateString(customDate, -1);
+        lastActiveDateStr = shiftIstDateString(customDate, -1);
       } else {
         stopEffectiveDateStr = todayIstStr;
-        lastActiveDateStr = shiftDateString(todayIstStr, -1);
+        lastActiveDateStr = shiftIstDateString(todayIstStr, -1);
       }
 
       // Store end-of-day in IST (+05:30) so both UTC server and IST client resolve the exact same calendar date
@@ -592,9 +582,13 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     } catch {}
 
     return NextResponse.json({ success: true, message: 'Task deleted successfully' });
-  } catch (error) {
+  } catch (error: unknown) {
     console.error('Error deleting task:', error);
-    return NextResponse.json({ error: 'Failed to delete task' }, { status: 500 });
+    const detail = error instanceof Error ? error.message.split('\n')[0].slice(0, 140) : '';
+    return NextResponse.json(
+      { error: detail ? `Failed to delete task: ${detail}` : 'Failed to delete task' },
+      { status: 500 }
+    );
   }
 }
 

@@ -3,12 +3,23 @@
  * Prevents browser or host OS timezone differences from misclassifying today's check-in as past or future.
  */
 export function getIstDateString(date: Date = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
+  const valid = Number.isNaN(date.getTime()) ? new Date() : date;
+  return new Date(valid.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+}
+
+/**
+ * Shifts a YYYY-MM-DD calendar date string by deltaDays without relying on host ICU locale formatting.
+ */
+export function shiftIstDateString(dateStr: string, deltaDays: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((dateStr || '').trim());
+  if (!match) {
+    return shiftIstDateString(getIstDateString(), deltaDays);
+  }
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const utcDate = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return utcDate.toISOString().slice(0, 10);
 }
 
 /**

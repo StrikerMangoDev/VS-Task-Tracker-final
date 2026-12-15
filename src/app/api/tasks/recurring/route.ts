@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { format } from 'date-fns';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
+import { getIstDateString } from '@/lib/date/ist';
 
 export async function GET(request: Request) {
   try {
@@ -78,12 +79,7 @@ export async function GET(request: Request) {
       orderBy: { createdAt: 'desc' }
     });
 
-    const todayStr = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Kolkata',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date());
+    const todayStr = getIstDateString();
 
     const recurringTasks = rawTasks.map((t: any) => {
       const desc = t.description || '';
@@ -115,12 +111,7 @@ export async function GET(request: Request) {
       let isStopped = Boolean(stoppedFrom);
       let effectiveStopDate = stoppedFrom;
       if (t.dueDate) {
-        const dueStr = new Intl.DateTimeFormat('en-CA', {
-          timeZone: 'Asia/Kolkata',
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-        }).format(new Date(t.dueDate));
+        const dueStr = getIstDateString(new Date(t.dueDate));
         if (dueStr < todayStr || isStopped) {
           isStopped = true;
           if (!effectiveStopDate) {

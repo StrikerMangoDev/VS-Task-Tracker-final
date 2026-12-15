@@ -76,7 +76,7 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [frequencyFilter, setFrequencyFilter] = useState<'ALL' | 'DAILY' | 'WEEKLY' | 'MONTHLY'>('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'STOPPED'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'STOPPED'>('ACTIVE');
   const [selectedDeptId, setSelectedDeptId] = useState<string>('ALL');
   const [showReplacedHistory, setShowReplacedHistory] = useState(false);
 
@@ -263,7 +263,7 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || 'Failed to delete task');
+        throw new Error(errData.error || `Failed to delete task (HTTP ${res.status})`);
       }
 
       setStoppingTask(null);

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { parseChecklistFromDesc } from '@/lib/task-checklist';
-import { sumNonWorkingBreakSeconds, type BreakLikeEntry } from '@/lib/date/ist';
+import { sumNonWorkingBreakSeconds, getIstDateString, type BreakLikeEntry } from '@/lib/date/ist';
 import type {
   PdfCategoryCard,
   PdfKeyTaskRow,
@@ -23,15 +23,6 @@ function formatWorkHours(seconds: number): string {
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   return `${h}h ${String(m).padStart(2, '0')}m`;
-}
-
-function getIstDateString(date: Date = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
 }
 
 function enumerateDateStrings(fromStr: string, toStr: string): string[] {

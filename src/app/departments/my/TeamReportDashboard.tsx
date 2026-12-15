@@ -1444,31 +1444,16 @@ export default function TeamReportDashboard({
   const isDataAnalyst = currentUserRole === 'DATA_ANALYST';
 
   const isStoppedTask = (task: { description?: string | null }) => {
-    const todayIst = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Kolkata',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date());
+    const todayIst = getIstDateString();
     const stoppedMatch = (task.description || '').match(/STOPPED_FROM:(\d{4}-\d{2}-\d{2})/);
     return Boolean(stoppedMatch && stoppedMatch[1] <= todayIst);
   };
 
   const isPastOrStoppedTask = (task: { dueDate?: string | Date | null; description?: string | null; frequency?: string }) => {
     if (isStoppedTask(task)) return true;
-    const todayIst = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Kolkata',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date());
+    const todayIst = getIstDateString();
     if (task.dueDate) {
-      const dueIst = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Kolkata',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(new Date(task.dueDate));
+      const dueIst = getIstDateString(new Date(task.dueDate));
       if (dueIst < todayIst) return true;
     }
     return false;
@@ -3386,7 +3371,7 @@ export default function TeamReportDashboard({
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to delete task');
+        throw new Error(err.error || `Failed to delete task (HTTP ${res.status})`);
       }
 
       setTaskToDelete(null);
