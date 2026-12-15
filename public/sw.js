@@ -47,7 +47,49 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/notifications';
+  const data = event.notification.data || {};
+  const targetUrl = data.url || '/notifications';
+
+  if (data.type === 'IDLE_CONFIRM') {
+    const decision =
+      event.action === 'working_yes'
+        ? 'yes'
+        : event.action === 'working_no'
+          ? 'no'
+          : null;
+
+    event.waitUntil(
+      (async () => {
+        try {
+          if (typeof BroadcastChannel !== 'undefined') {
+            const bc = new BroadcastChannel('mtt-idle-confirm');
+            bc.postMessage({ type: 'IDLE_CONFIRM_RESPONSE', decision });
+            bc.close();
+          }
+        } catch {}
+
+        const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const client of clientList) {
+          try {
+            client.postMessage({ type: 'IDLE_CONFIRM_RESPONSE', decision });
+          } catch {}
+        }
+
+        if (decision !== 'yes') {
+          for (const client of clientList) {
+            if ('focus' in client) {
+              return client.focus();
+            }
+          }
+          if (self.clients.openWindow) {
+            return self.clients.openWindow(targetUrl);
+          }
+        }
+        return undefined;
+      })()
+    );
+    return;
+  }
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {

@@ -23,7 +23,8 @@ import {
   CheckCircle2,
   Mail,
   ShieldCheck,
-  ShieldAlert
+  ShieldAlert,
+  Bell
 } from 'lucide-react';
 import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
@@ -79,7 +80,8 @@ interface AttendanceTrackerWidgetProps {
 const getStorageKey = (uid?: string) => uid ? `vastu_attendance_live_session_${uid}` : 'vastu_attendance_live_session';
 const getBreakReasonStorageKey = (uid?: string) => uid ? `vastu_autobreak_reason_${uid}` : 'vastu_autobreak_reason';
 const AUTO_BREAK_DELAY_MS = 180_000; // 3 minutes (screen lock / system sleep)
-const MOUSE_IDLE_DELAY_MS = 300_000; // 5 minutes (300 seconds)
+const IDLE_CONFIRM_PROMPT_DELAY_MS = 240_000; // 4 minutes (prompt "Are you working?")
+const IDLE_CONFIRM_GRACE_MS = 60_000; // 1 minute response window before Auto Break starts
 
 interface BrowserIdleDetectorInstance extends EventTarget {
   userState?: 'active' | 'idle' | null;
@@ -127,8 +129,15 @@ export function AttendanceTrackerWidget({
   const [breakModalError, setBreakModalError] = useState<string | null>(null);
   const [meetingMailBanner, setMeetingMailBanner] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
   const [idleSensorStatus, setIdleSensorStatus] = useState<'checking' | 'granted' | 'prompt' | 'denied' | 'unsupported'>('checking');
+  const [notificationStatus, setNotificationStatus] = useState<'checking' | 'granted' | 'prompt' | 'denied' | 'unsupported'>('checking');
   const [isEnablingSensor, setIsEnablingSensor] = useState(false);
   const [sensorError, setSensorError] = useState<string | null>(null);
+  const [idleConfirmPrompt, setIdleConfirmPrompt] = useState<{
+    triggeredAt: number;
+    deadlineAt: number;
+    backdatedIdleStart: number;
+  } | null>(null);
+  const [idleConfirmRemainingSec, setIdleConfirmRemainingSec] = useState<number>(Math.ceil(IDLE_CONFIRM_GRACE_MS / 1000));
 
   const handleCloseCelebration = useCallback(() => {
     setShowCelebration(false);
@@ -157,6 +166,15 @@ export function AttendanceTrackerWidget({
   const lastWorkingResumeAtRef = useRef<number>(0);
   const prevIdleUserStateRef = useRef<string | null>(null);
   const wasBackgroundedSinceLastTickRef = useRef<boolean>(false);
+  const idleConfirmPromptRef = useRef<{
+    triggeredAt: number;
+    deadlineAt: number;
+    backdatedIdleStart: number;
+  } | null>(null);
+  const idleConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeIdleNotificationRef = useRef<Notification | null>(null);
+  const clearIdleConfirmPromptRef = useRef<() => void>(() => {});
+  const openIdleConfirmPromptRef = useRef<(backdatedIdleStart: number) => void>(() => {});
 
   useEffect(() => {
     sessionRef.current = session;
@@ -654,24 +672,42 @@ export function AttendanceTrackerWidget({
       }
 
       // Foreground mouse/keyboard inactivity fallback ONLY when Chrome is visible AND focused & OS IdleDetector isn't active.
-      // (When working in Excel or other apps, hasFocus is false so OS IdleDetector tracks mouse across all apps safely.)
+      // (When working in Excel or other apps, hasFocus is false so OS IdleDetector tracks mouse/keyboard across all apps safely.)
       if (
         !isHidden &&
         hasFocus &&
         !idleDetectorActiveRef.current &&
+        !idleConfirmPromptRef.current &&
         sessionRef.current.status === 'WORKING' &&
         sessionRef.current.checkInTime &&
         now < getIstAutoCheckoutMs(sessionRef.current.date || getIstDateString())
       ) {
         const lastMove = lastForegroundMouseMoveRef.current;
         if (
-          now - lastMove >= MOUSE_IDLE_DELAY_MS &&
+          now - lastMove >= IDLE_CONFIRM_PROMPT_DELAY_MS &&
           lastMove >= lastWorkingResumeAtRef.current
         ) {
-          triggerAutoBreakRef.current(
-            lastMove,
-            'No mouse or keyboard activity detected for 5 minutes.'
+          openIdleConfirmPromptRef.current(
+            Math.max(lastMove, lastWorkingResumeAtRef.current || 0, sessionRef.current.checkInTime)
           );
+        }
+      }
+
+      if (idleConfirmPromptRef.current) {
+        const pendingPrompt = idleConfirmPromptRef.current;
+        if (sessionRef.current.status !== 'WORKING') {
+          clearIdleConfirmPromptRef.current();
+        } else {
+          const remaining = Math.max(0, Math.ceil((pendingPrompt.deadlineAt - now) / 1000));
+          setIdleConfirmRemainingSec(remaining);
+          if (now >= pendingPrompt.deadlineAt) {
+            const backdated = pendingPrompt.backdatedIdleStart;
+            clearIdleConfirmPromptRef.current();
+            triggerAutoBreakRef.current(
+              backdated,
+              'No mouse or keyboard movement was detected for 5 minutes (no response to 4-min check).'
+            );
+          }
         }
       }
 
@@ -865,6 +901,7 @@ export function AttendanceTrackerWidget({
       idleAbortRef.current?.abort();
       const controller = new AbortController();
       idleAbortRef.current = controller;
+      idleDetectorActiveRef.current = true;
 
       const detector = new IdleDetectorCtor();
       prevIdleUserStateRef.current = null;
@@ -910,8 +947,8 @@ export function AttendanceTrackerWidget({
           }
         }
 
-        // 2. System-wide mouse & keyboard idle detection (5 minutes), works even when browser is minimized / in background.
-        // Only triggers when user is actively WORKING (does nothing if already ON_BREAK / CHECKED_OUT / IDLE).
+        // 2. System-wide mouse & keyboard idle detection (4 minutes -> "Are you working?" prompt -> 1 min auto-break).
+        // Works even when browser is minimized / in background. Only triggers when user is actively WORKING.
         const nextUserState = detector.userState || null;
         const prevUserState = prevIdleUserStateRef.current;
         prevIdleUserStateRef.current = nextUserState;
@@ -922,29 +959,35 @@ export function AttendanceTrackerWidget({
           if (
             sessionRef.current.status === 'WORKING' &&
             sessionRef.current.checkInTime &&
+            !idleConfirmPromptRef.current &&
             !isBreakActionRef.current &&
             !autoCheckoutInFlightRef.current &&
-            detector.screenState !== 'locked'
+            detector.screenState !== 'locked' &&
+            Date.now() - (lastWorkingResumeAtRef.current || 0) >= IDLE_CONFIRM_PROMPT_DELAY_MS - 1_000
           ) {
             const nowMs = Date.now();
             const backdatedIdleStart = Math.max(
-              nowMs - MOUSE_IDLE_DELAY_MS,
+              nowMs - IDLE_CONFIRM_PROMPT_DELAY_MS,
               lastWorkingResumeAtRef.current || 0,
               sessionRef.current.checkInTime
             );
-            triggerAutoBreakRef.current(
-              backdatedIdleStart,
-              'No mouse or keyboard movement was detected for 5 minutes.'
-            );
+            openIdleConfirmPromptRef.current(backdatedIdleStart);
           }
         }
       });
 
-      await detector.start({ threshold: MOUSE_IDLE_DELAY_MS, signal: controller.signal });
-      idleDetectorActiveRef.current = true;
+      await detector.start({ threshold: IDLE_CONFIRM_PROMPT_DELAY_MS, signal: controller.signal });
+      if (controller.signal.aborted) {
+        idleDetectorActiveRef.current = false;
+        return;
+      }
       setIdleSensorStatus('granted');
       setSensorError(null);
     } catch (err) {
+      if (idleAbortRef.current?.signal.aborted) {
+        idleDetectorActiveRef.current = false;
+        return;
+      }
       idleDetectorActiveRef.current = false;
       if (requestPromptIfNeeded) {
         setSensorError(
@@ -1078,6 +1121,7 @@ export function AttendanceTrackerWidget({
       autoBreakTimerRef.current = null;
     }
     screenLockedAtRef.current = null;
+    clearIdleConfirmPromptRef.current();
 
     isBreakActionRef.current = true;
     try {
@@ -1127,7 +1171,328 @@ export function AttendanceTrackerWidget({
     triggerAutoBreakRef.current = triggerAutoBreak;
   });
 
-  // Start OS Screen Lock (3 min) & OS-wide 5-min Mouse Idle listener; minimizing or working in Excel never triggers a break if OS mouse is active.
+  const syncNotificationPermission = useCallback(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setNotificationStatus('unsupported');
+      return 'unsupported' as const;
+    }
+    const perm = Notification.permission;
+    const mapped: 'granted' | 'prompt' | 'denied' =
+      perm === 'granted' ? 'granted' : perm === 'denied' ? 'denied' : 'prompt';
+    setNotificationStatus(mapped);
+    return mapped;
+  }, []);
+
+  const requestDesktopNotificationPermission = useCallback(async (showError = true) => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setNotificationStatus('unsupported');
+      return false;
+    }
+    try {
+      const result = await Notification.requestPermission();
+      const mapped: 'granted' | 'prompt' | 'denied' =
+        result === 'granted' ? 'granted' : result === 'denied' ? 'denied' : 'prompt';
+      setNotificationStatus(mapped);
+      if (mapped === 'granted') {
+        if ('serviceWorker' in navigator) {
+          void navigator.serviceWorker.register('/sw.js').catch(() => {});
+        }
+        return true;
+      }
+      if (showError) {
+        setSensorError(
+          mapped === 'denied'
+            ? 'Desktop Notifications are blocked in browser site settings. Please allow "Notifications" from the address bar.'
+            : 'Desktop Notification permission was not granted. Please click Allow.'
+        );
+      }
+      return false;
+    } catch {
+      if (showError) {
+        setSensorError('Could not enable Desktop Notifications. Please allow Notifications in browser settings.');
+      }
+      return false;
+    }
+  }, []);
+
+  const handleEnableMandatoryPermissions = useCallback(async () => {
+    setSensorError(null);
+    if (idleSensorStatus !== 'granted') {
+      await startScreenLockDetector(true);
+    }
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission !== 'granted') {
+      await requestDesktopNotificationPermission(true);
+    }
+  }, [idleSensorStatus, startScreenLockDetector, requestDesktopNotificationPermission]);
+
+  const closeIdleConfirmDesktopNotification = useCallback(() => {
+    if (activeIdleNotificationRef.current) {
+      try {
+        activeIdleNotificationRef.current.close();
+      } catch {}
+      activeIdleNotificationRef.current = null;
+    }
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      const closeFromReg = async (reg?: ServiceWorkerRegistration) => {
+        if (!reg || typeof reg.getNotifications !== 'function') return;
+        const tagged = await reg.getNotifications({ tag: 'mtt-idle-confirm' }).catch(() => []);
+        tagged.forEach((n) => n.close());
+      };
+
+      navigator.serviceWorker.ready
+        .then((reg) => closeFromReg(reg))
+        .catch(() => {});
+
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => closeFromReg(r))))
+        .catch(() => {});
+    }
+  }, []);
+
+  const showIdleConfirmDesktopNotification = useCallback(async () => {
+    if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') {
+      return;
+    }
+
+    const idleMinutesLabel = Math.max(1, Math.round(IDLE_CONFIRM_PROMPT_DELAY_MS / 60_000));
+    const graceSecondsLabel = Math.max(1, Math.round(IDLE_CONFIRM_GRACE_MS / 1_000));
+    const graceText = graceSecondsLabel >= 60
+      ? `${Math.round(graceSecondsLabel / 60)} minute`
+      : `${graceSecondsLabel} seconds`;
+
+    const title = 'Are you still working?';
+    const options = {
+      body: `No mouse or keyboard activity for ${idleMinutesLabel} minute${idleMinutesLabel > 1 ? 's' : ''}. Confirm Yes within ${graceText} or Auto Break will start.`,
+      icon: '/mango-tree-v3.png',
+      badge: '/mango-tree-v3.png',
+      tag: 'mtt-idle-confirm',
+      requireInteraction: true,
+      data: {
+        type: 'IDLE_CONFIRM',
+        url: window.location.pathname || '/admin/departments',
+      },
+      actions: [
+        { action: 'working_yes', title: 'Yes, Working' },
+        { action: 'working_no', title: 'No, Take Break' },
+      ],
+    };
+
+    try {
+      if ('serviceWorker' in navigator) {
+        const reg =
+          (await navigator.serviceWorker.getRegistration('/')) ||
+          (await navigator.serviceWorker.register('/sw.js'));
+        if (reg && typeof reg.showNotification === 'function') {
+          await reg.showNotification(title, options as NotificationOptions);
+          return;
+        }
+      }
+    } catch {}
+
+    try {
+      const notif = new Notification(title, {
+        body: options.body,
+        icon: options.icon,
+        tag: options.tag,
+        requireInteraction: true,
+      });
+      notif.onclick = () => {
+        try {
+          window.focus();
+        } catch {}
+        notif.close();
+      };
+      activeIdleNotificationRef.current = notif;
+    } catch {}
+  }, []);
+
+  const clearIdleConfirmPrompt = useCallback(() => {
+    if (idleConfirmTimerRef.current) {
+      clearTimeout(idleConfirmTimerRef.current);
+      idleConfirmTimerRef.current = null;
+    }
+    idleConfirmPromptRef.current = null;
+    setIdleConfirmPrompt(null);
+    setIdleConfirmRemainingSec(Math.ceil(IDLE_CONFIRM_GRACE_MS / 1000));
+    closeIdleConfirmDesktopNotification();
+  }, [closeIdleConfirmDesktopNotification]);
+
+  useEffect(() => {
+    clearIdleConfirmPromptRef.current = clearIdleConfirmPrompt;
+  }, [clearIdleConfirmPrompt]);
+
+  const handleIdleConfirmYes = useCallback((skipBroadcast = false) => {
+    clearIdleConfirmPrompt();
+    const nowMs = Date.now();
+    lastForegroundMouseMoveRef.current = nowMs;
+    lastWorkingResumeAtRef.current = nowMs;
+
+    if (!skipBroadcast && typeof BroadcastChannel !== 'undefined') {
+      try {
+        const bc = new BroadcastChannel('mtt-idle-confirm');
+        bc.postMessage({ type: 'IDLE_CONFIRM_RESPONSE', decision: 'yes' });
+        bc.close();
+      } catch {}
+    }
+
+    if (prevIdleUserStateRef.current === 'idle') {
+      idleAbortRef.current?.abort();
+      idleAbortRef.current = null;
+      idleDetectorActiveRef.current = false;
+      prevIdleUserStateRef.current = null;
+      void startScreenLockDetector(false);
+    }
+  }, [clearIdleConfirmPrompt, startScreenLockDetector]);
+
+  const handleIdleConfirmNo = useCallback((skipBroadcast = false) => {
+    const backdated =
+      idleConfirmPromptRef.current?.backdatedIdleStart ||
+      Math.max(
+        Date.now() - IDLE_CONFIRM_PROMPT_DELAY_MS,
+        lastWorkingResumeAtRef.current || 0,
+        sessionRef.current.checkInTime || 0
+      );
+    clearIdleConfirmPrompt();
+
+    if (!skipBroadcast && typeof BroadcastChannel !== 'undefined') {
+      try {
+        const bc = new BroadcastChannel('mtt-idle-confirm');
+        bc.postMessage({ type: 'IDLE_CONFIRM_RESPONSE', decision: 'no' });
+        bc.close();
+      } catch {}
+    }
+
+    if (sessionRef.current.status === 'WORKING') {
+      triggerAutoBreakRef.current(
+        backdated,
+        'No mouse or keyboard movement was detected for 4+ minutes.'
+      );
+    }
+  }, [clearIdleConfirmPrompt]);
+
+  const openIdleConfirmPrompt = useCallback((backdatedIdleStart: number) => {
+    const cur = sessionRef.current;
+    if (
+      cur.status !== 'WORKING' ||
+      !cur.checkInTime ||
+      idleConfirmPromptRef.current ||
+      isBreakActionRef.current ||
+      autoCheckoutInFlightRef.current ||
+      isCheckingInRef.current
+    ) {
+      return;
+    }
+
+    const nowMs = Date.now();
+    const promptState = {
+      triggeredAt: nowMs,
+      deadlineAt: nowMs + IDLE_CONFIRM_GRACE_MS,
+      backdatedIdleStart,
+    };
+    idleConfirmPromptRef.current = promptState;
+    setIdleConfirmPrompt(promptState);
+    setIdleConfirmRemainingSec(Math.ceil(IDLE_CONFIRM_GRACE_MS / 1000));
+
+    if (idleConfirmTimerRef.current) clearTimeout(idleConfirmTimerRef.current);
+    idleConfirmTimerRef.current = setTimeout(() => {
+      const pending = idleConfirmPromptRef.current;
+      if (!pending || sessionRef.current.status !== 'WORKING') return;
+      const startMs = pending.backdatedIdleStart;
+      clearIdleConfirmPromptRef.current();
+      triggerAutoBreakRef.current(
+        startMs,
+        'No mouse or keyboard movement was detected for 5 minutes (no response to 4-min check).'
+      );
+    }, IDLE_CONFIRM_GRACE_MS);
+
+    void showIdleConfirmDesktopNotification();
+  }, [showIdleConfirmDesktopNotification]);
+
+  useEffect(() => {
+    openIdleConfirmPromptRef.current = openIdleConfirmPrompt;
+  }, [openIdleConfirmPrompt]);
+
+  const handleIdleConfirmYesRef = useRef(handleIdleConfirmYes);
+  const handleIdleConfirmNoRef = useRef(handleIdleConfirmNo);
+  useEffect(() => {
+    handleIdleConfirmYesRef.current = handleIdleConfirmYes;
+    handleIdleConfirmNoRef.current = handleIdleConfirmNo;
+  }, [handleIdleConfirmYes, handleIdleConfirmNo]);
+
+  // Listen to Desktop Notification action button responses (Yes / No) via Service Worker & BroadcastChannel
+  useEffect(() => {
+    if (!mounted) return;
+
+    const handleDecision = (decision?: 'yes' | 'no' | null) => {
+      if (decision === 'yes') {
+        handleIdleConfirmYesRef.current(true);
+      } else if (decision === 'no') {
+        handleIdleConfirmNoRef.current(true);
+      }
+    };
+
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'IDLE_CONFIRM_RESPONSE') {
+        handleDecision(event.data.decision);
+      }
+    };
+
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
+
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        bc = new BroadcastChannel('mtt-idle-confirm');
+        bc.onmessage = (event: MessageEvent) => {
+          if (event.data?.type === 'IDLE_CONFIRM_RESPONSE') {
+            handleDecision(event.data.decision);
+          }
+        };
+      } catch {}
+    }
+
+    return () => {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      }
+      try {
+        bc?.close();
+      } catch {}
+    };
+  }, [mounted]);
+
+  // Sync Desktop Notification permission & listen for browser address-bar changes
+  useEffect(() => {
+    if (!mounted) return;
+    void Promise.resolve().then(() => syncNotificationPermission());
+    let permObj: PermissionStatus | null = null;
+    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: 'notifications' as PermissionName })
+        .then((status) => {
+          permObj = status;
+          syncNotificationPermission();
+          status.onchange = () => {
+            const next = syncNotificationPermission();
+            if (next === 'granted') {
+              setSensorError(null);
+            }
+          };
+        })
+        .catch(() => {});
+    }
+    const onFocusSync = () => syncNotificationPermission();
+    window.addEventListener('focus', onFocusSync);
+    return () => {
+      if (permObj) permObj.onchange = null;
+      window.removeEventListener('focus', onFocusSync);
+    };
+  }, [mounted, syncNotificationPermission]);
+
+  // Start OS Screen Lock (3 min) & OS-wide 4-min Mouse/Keyboard Idle listener; minimizing or working in Excel never triggers a break if OS input is active.
   useEffect(() => {
     if (!mounted || !userId) return;
     void startScreenLockDetector(false);
@@ -1170,6 +1535,10 @@ export function AttendanceTrackerWidget({
       if (autoBreakTimerRef.current) {
         clearTimeout(autoBreakTimerRef.current);
         autoBreakTimerRef.current = null;
+      }
+      if (idleConfirmTimerRef.current) {
+        clearTimeout(idleConfirmTimerRef.current);
+        idleConfirmTimerRef.current = null;
       }
       idleAbortRef.current?.abort();
       idleAbortRef.current = null;
@@ -1714,7 +2083,7 @@ export function AttendanceTrackerWidget({
               title={
                 idleSensorStatus === 'denied'
                   ? "Activity sensor blocked in browser site settings. Allow 'Your device use' for background mouse & screen lock detection."
-                  : 'Allow OS mouse-idle (5m) & screen-lock (3m) detection even when portal is minimized'
+                  : 'Allow OS mouse/keyboard idle (4m check + 1m auto-break) & screen-lock (3m) detection even when portal is minimized'
               }
             >
               <Sparkles className="h-3 w-3 shrink-0" />
@@ -2252,17 +2621,85 @@ export function AttendanceTrackerWidget({
     return null;
   };
 
+  const needsIdleSensor = idleSensorStatus !== 'granted';
+  const needsDesktopNotification = notificationStatus !== 'granted' && notificationStatus !== 'unsupported';
+  const isAnyPermissionDenied = idleSensorStatus === 'denied' || notificationStatus === 'denied';
   const shouldShowMandatorySensorPopup =
     mounted &&
     initialCheckDone &&
     idleSensorStatus !== 'checking' &&
-    idleSensorStatus !== 'granted' &&
+    notificationStatus !== 'checking' &&
+    (needsIdleSensor || needsDesktopNotification) &&
     session.status !== 'ON_BREAK' &&
     session.status !== 'CHECKED_OUT';
 
   return (
     <>
       {renderContent()}
+      {mounted && idleConfirmPrompt && session.status === 'WORKING' && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[10002] overflow-y-auto bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-300">
+          <div
+            className={cn(
+              "relative w-full max-w-md overflow-hidden rounded-[2.5rem] p-6 sm:p-8 text-center transition-all animate-in zoom-in-95 duration-300 my-auto",
+              isSimple
+                ? "bg-[#FFFDF9] border border-[#E8E5DF] shadow-2xl text-gray-900"
+                : "bg-white/95 backdrop-blur-2xl border-2 border-white/80 shadow-[0_25px_60px_rgba(15,23,42,0.3),inset_0_1px_4px_rgba(255,255,255,0.95)] text-gray-900"
+            )}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="absolute -top-24 -left-24 w-48 h-48 bg-amber-400/25 rounded-full blur-3xl pointer-events-none" />
+            <div className="absolute -bottom-24 -right-24 w-48 h-48 bg-emerald-400/20 rounded-full blur-3xl pointer-events-none" />
+
+            <div className="flex flex-col items-center">
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-amber-500 to-orange-600 flex items-center justify-center mb-4 text-white shadow-lg shadow-amber-500/30 border border-white/60 ring-4 ring-white/50">
+                <Clock className="h-8 w-8 text-white stroke-[2.2]" />
+              </div>
+
+              <span className="text-[11px] font-black uppercase tracking-widest px-3 py-1 rounded-full mb-2 text-amber-900 bg-amber-100 border border-amber-300">
+                {Math.max(1, Math.round(IDLE_CONFIRM_PROMPT_DELAY_MS / 60_000))}-Minute Activity Check
+              </span>
+
+              <h2 className="text-2xl font-black text-gray-950 tracking-tight">
+                Are You Still Working?
+              </h2>
+
+              <p className="text-xs sm:text-sm text-gray-600 mt-2 max-w-sm leading-relaxed">
+                No mouse or keyboard activity was detected for <strong>{Math.max(1, Math.round(IDLE_CONFIRM_PROMPT_DELAY_MS / 60_000))} minute{Math.round(IDLE_CONFIRM_PROMPT_DELAY_MS / 60_000) > 1 ? 's' : ''}</strong>. Please confirm below, or an automatic break will start in:
+              </p>
+
+              <div className="mt-4 px-5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 font-mono text-2xl font-black text-amber-900">
+                00:{String(idleConfirmRemainingSec).padStart(2, '0')}
+              </div>
+            </div>
+
+            <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleIdleConfirmYes(false);
+                }}
+                className="flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-black text-sm shadow-lg shadow-emerald-600/25 transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+              >
+                <Check className="h-4 w-4 stroke-[2.5]" />
+                <span>Yes, Working</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleIdleConfirmNo(false);
+                }}
+                className="flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-black text-sm transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+              >
+                <Coffee className="h-4 w-4" />
+                <span>No, Start Break</span>
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
       {shouldShowMandatorySensorPopup && typeof document !== 'undefined' && createPortal(
         <div className="fixed inset-0 z-[10001] overflow-y-auto bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-300">
           <div
@@ -2280,11 +2717,11 @@ export function AttendanceTrackerWidget({
             <div className="flex flex-col items-center">
               <div className={cn(
                 "w-18 h-18 rounded-2xl flex items-center justify-center mb-4 text-white shadow-lg border border-white/60 ring-4 ring-white/50",
-                idleSensorStatus === 'denied' || idleSensorStatus === 'unsupported'
+                isAnyPermissionDenied || idleSensorStatus === 'unsupported'
                   ? "bg-gradient-to-tr from-rose-600 to-orange-500 shadow-rose-500/30"
                   : "bg-gradient-to-tr from-sky-600 to-indigo-600 shadow-sky-500/30"
               )}>
-                {idleSensorStatus === 'denied' || idleSensorStatus === 'unsupported' ? (
+                {isAnyPermissionDenied || idleSensorStatus === 'unsupported' ? (
                   <ShieldAlert className="h-9 w-9 text-white stroke-[2.2]" />
                 ) : (
                   <ShieldCheck className="h-9 w-9 text-white stroke-[2.2]" />
@@ -2293,33 +2730,74 @@ export function AttendanceTrackerWidget({
 
               <span className={cn(
                 "text-[11px] font-black uppercase tracking-widest px-3 py-1 rounded-full mb-2",
-                idleSensorStatus === 'denied' || idleSensorStatus === 'unsupported'
+                isAnyPermissionDenied || idleSensorStatus === 'unsupported'
                   ? "text-rose-900 bg-rose-100 border border-rose-300"
                   : "text-sky-900 bg-sky-100 border border-sky-300"
               )}>
-                Mandatory Security &amp; Activity Check
+                Mandatory Permissions Required
               </span>
 
               <h2 className="text-2xl font-black text-gray-950 tracking-tight">
                 {idleSensorStatus === 'unsupported'
                   ? 'Supported Browser Required'
-                  : 'Enable Activity Sensor'}
+                  : 'Enable Sensor & Notifications'}
               </h2>
 
               <p className="text-xs sm:text-sm text-gray-600 mt-2 max-w-sm leading-relaxed">
                 {idleSensorStatus === 'unsupported'
-                  ? 'Activity Sensor (3-min screen-lock & 5-min mouse idle tracking) requires Google Chrome or Microsoft Edge over HTTPS.'
-                  : 'Activity Sensor must be enabled before using the Daily Work Portal. You cannot continue working until this permission is allowed.'}
+                  ? 'Activity Sensor (3-min screen-lock & 4-min activity check) requires Google Chrome or Microsoft Edge over HTTPS.'
+                  : 'Both Activity Sensor and Desktop Notifications must be enabled so you receive the 4-min "Are you working?" alert even when the portal is minimized.'}
               </p>
             </div>
 
-            {idleSensorStatus === 'denied' && (
+            {idleSensorStatus !== 'unsupported' && (
+              <div className="my-4 space-y-2 text-left">
+                <div className={cn(
+                  "flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs font-bold",
+                  idleSensorStatus === 'granted'
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                    : idleSensorStatus === 'denied'
+                      ? "bg-rose-50 border-rose-200 text-rose-900"
+                      : "bg-amber-50/80 border-amber-200 text-amber-950"
+                )}>
+                  <span className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 shrink-0" />
+                    <span>1. Activity Sensor (Mouse &amp; Keyboard)</span>
+                  </span>
+                  <span>
+                    {idleSensorStatus === 'granted' ? 'Allowed' : idleSensorStatus === 'denied' ? 'Blocked' : 'Required'}
+                  </span>
+                </div>
+
+                <div className={cn(
+                  "flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs font-bold",
+                  notificationStatus === 'granted'
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                    : notificationStatus === 'denied'
+                      ? "bg-rose-50 border-rose-200 text-rose-900"
+                      : "bg-amber-50/80 border-amber-200 text-amber-950"
+                )}>
+                  <span className="flex items-center gap-2">
+                    <Bell className="h-4 w-4 shrink-0" />
+                    <span>2. Desktop Notifications</span>
+                  </span>
+                  <span>
+                    {notificationStatus === 'granted' ? 'Allowed' : notificationStatus === 'denied' ? 'Blocked' : 'Required'}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {isAnyPermissionDenied && (
               <div className="my-4 rounded-2xl bg-rose-50 border border-rose-200 p-4 text-left text-xs text-rose-950 space-y-1.5">
                 <div className="font-black text-rose-800 uppercase tracking-wider text-[10.5px]">
-                  How to Allow Permission in Chrome / Edge:
+                  How to Allow Permissions in Chrome / Edge:
                 </div>
                 <p className="font-semibold">1. Click the Tune / Lock icon on the left side of your browser address bar.</p>
-                <p className="font-semibold">2. Find <strong>Your device use</strong> (or open Site Settings) and switch it to <strong>Allow</strong>.</p>
+                <p className="font-semibold">
+                  2. Allow {idleSensorStatus === 'denied' ? <><strong>Your device use</strong>{notificationStatus === 'denied' ? ' and ' : ''}</> : null}
+                  {notificationStatus === 'denied' ? <strong>Notifications</strong> : null}.
+                </p>
                 <p className="font-semibold">3. Click <strong>Check Permission Again</strong> or reload the page.</p>
               </div>
             )}
@@ -2332,10 +2810,10 @@ export function AttendanceTrackerWidget({
             )}
 
             <div className="mt-5 flex flex-col gap-2.5">
-              {idleSensorStatus === 'prompt' && (
+              {idleSensorStatus !== 'unsupported' && !isAnyPermissionDenied && (needsIdleSensor || needsDesktopNotification) && (
                 <button
                   type="button"
-                  onClick={() => void startScreenLockDetector(true)}
+                  onClick={() => void handleEnableMandatoryPermissions()}
                   disabled={isEnablingSensor}
                   className="w-full flex items-center justify-center gap-2 py-3.5 px-6 rounded-2xl bg-gradient-to-r from-sky-600 via-indigo-600 to-blue-700 hover:from-sky-700 hover:to-indigo-800 text-white font-black text-sm shadow-lg shadow-sky-600/30 transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer disabled:opacity-75"
                 >
@@ -2346,18 +2824,27 @@ export function AttendanceTrackerWidget({
                     </>
                   ) : (
                     <>
-                      <Sparkles className="h-4 w-4" />
-                      <span>Enable Activity Sensor</span>
+                      {needsIdleSensor ? <Sparkles className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
+                      <span>
+                        {needsIdleSensor && needsDesktopNotification
+                          ? 'Enable Activity Sensor & Notifications'
+                          : needsIdleSensor
+                            ? 'Enable Activity Sensor'
+                            : 'Allow Desktop Notifications'}
+                      </span>
                     </>
                   )}
                 </button>
               )}
 
-              {(idleSensorStatus === 'denied' || idleSensorStatus === 'unsupported') && (
+              {(isAnyPermissionDenied || idleSensorStatus === 'unsupported') && (
                 <div className="flex flex-col sm:flex-row gap-2">
                   <button
                     type="button"
-                    onClick={() => void startScreenLockDetector(false)}
+                    onClick={() => {
+                      syncNotificationPermission();
+                      void startScreenLockDetector(false);
+                    }}
                     className="flex-1 flex items-center justify-center gap-1.5 py-3 px-4 rounded-2xl bg-sky-600 hover:bg-sky-700 text-white font-black text-xs sm:text-sm shadow-md transition-all cursor-pointer"
                   >
                     <ShieldCheck className="h-4 w-4" />
