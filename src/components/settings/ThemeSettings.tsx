@@ -4,11 +4,11 @@ import React from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useTheme } from '@/lib/theme';
-import { Check, Sparkles, Layout, Palette, CheckCircle2 } from 'lucide-react';
+import { Check, Sparkles, Layout, Palette, CheckCircle2, Sun } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export default function ThemeSettings() {
-  const { setTheme, isGlassy, isSimple, isLuxury } = useTheme();
+  const { setTheme, isGlassy, isSimple, isLuxury, isSunrise } = useTheme();
 
   return (
     <div className="space-y-6">
@@ -22,7 +22,84 @@ export default function ThemeSettings() {
           </p>
         </CardHeader>
         <CardContent className="p-6">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
+
+            {/* Sunrise Theme Card */}
+            <div 
+              onClick={() => setTheme('sunrise')}
+              className={cn(
+                "relative flex flex-col justify-between p-5 rounded-2xl border-2 transition-all cursor-pointer group overflow-hidden",
+                isSunrise 
+                  ? "border-[#EA7B12] ring-2 ring-[#EA7B12]/25 shadow-xl scale-[1.01] bg-white/95" 
+                  : "border-gray-200/80 hover:border-orange-300/80 bg-white/60 hover:bg-white/80 shadow-xs"
+              )}
+            >
+              {isSunrise && (
+                <div className="absolute top-4 right-4 bg-[#EA7B12] text-white p-1 rounded-full shadow-xs z-10">
+                  <Check className="h-4 w-4" />
+                </div>
+              )}
+
+              <div>
+                {/* Visual Preview Banner */}
+                <div 
+                  className="w-full h-32 rounded-xl mb-4 overflow-hidden relative p-3 flex flex-col justify-between border border-white/80 shadow-inner bg-cover bg-center"
+                  style={{
+                    backgroundImage: "url('/sunrise-bg.jpg')"
+                  }}
+                >
+                  <div className="flex justify-between items-center">
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-900/75 text-amber-100 backdrop-blur-xs shadow-2xs">
+                      Warm Horizon
+                    </span>
+                    <span className="h-2 w-2 rounded-full bg-[#F59E0B] animate-ping"></span>
+                  </div>
+
+                  <div className="flex gap-2 items-center bg-white/75 backdrop-blur-md p-2 rounded-lg border border-white/80 shadow-xs">
+                    <div className="h-6 w-16 rounded bg-gradient-to-r from-[#F59E0B] to-[#EA7B12] flex items-center justify-center text-[10px] text-white font-bold shadow-xs">
+                      Sunrise
+                    </div>
+                    <div className="h-4 w-20 rounded bg-white/85"></div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 mb-1.5">
+                  <Sun className="h-4 w-4 text-[#EA7B12]" />
+                  <h3 className="text-base font-bold text-gray-900">Sunrise Theme</h3>
+                </div>
+                <p className="text-xs text-gray-600 leading-relaxed mb-4">
+                  Warm mountain sunrise backdrop with dark contrast sidebar, crisp frosted white cards, and amber accents.
+                </p>
+
+                <div className="flex flex-wrap gap-1.5 text-[11px] text-gray-500 font-medium">
+                  <span className="px-2 py-0.5 rounded-md bg-orange-100/80 text-orange-900">Horizon Backdrop</span>
+                  <span className="px-2 py-0.5 rounded-md bg-orange-100/80 text-orange-900">Dark Sidebar</span>
+                  <span className="px-2 py-0.5 rounded-md bg-orange-100/80 text-orange-900">Amber Accents</span>
+                </div>
+              </div>
+
+              <div className="mt-6 pt-4 border-t border-gray-200/60">
+                <Button 
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setTheme('sunrise');
+                  }}
+                  className={cn(
+                    "w-full text-xs font-bold rounded-xl transition-all cursor-pointer",
+                    isSunrise 
+                      ? "bg-gradient-to-r from-[#F59E0B] to-[#EA7B12] hover:brightness-105 text-white shadow-sm" 
+                      : "bg-gray-100 hover:bg-orange-50 text-gray-700 hover:text-orange-800"
+                  )}
+                >
+                  {isSunrise ? (
+                    <span className="flex items-center gap-1.5">
+                      <CheckCircle2 className="h-4 w-4" /> Active (Sunrise)
+                    </span>
+                  ) : 'Select Sunrise'}
+                </Button>
+              </div>
+            </div>
 
             {/* Luxury Theme Card (New Executive Frosted Glass Theme) */}
             <div 

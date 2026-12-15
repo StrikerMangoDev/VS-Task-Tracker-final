@@ -116,9 +116,14 @@ export async function DELETE(
     await prisma.departmentHubResource.delete({ where: { id } });
 
     if (existing.fileUrl?.startsWith('/uploads/department-hub/')) {
-      const fileName = existing.fileUrl.replace('/uploads/department-hub/', '');
-      if (fileName && !fileName.includes('/')) {
-        await deleteStoredUpload('department-hub', fileName).catch(() => {});
+      const remainingRefs = await prisma.departmentHubResource.count({
+        where: { fileUrl: existing.fileUrl },
+      });
+      if (remainingRefs === 0) {
+        const fileName = existing.fileUrl.replace('/uploads/department-hub/', '');
+        if (fileName && !fileName.includes('/')) {
+          await deleteStoredUpload('department-hub', fileName).catch(() => {});
+        }
       }
     }
 

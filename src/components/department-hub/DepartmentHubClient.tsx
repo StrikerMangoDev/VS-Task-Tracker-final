@@ -4,6 +4,8 @@ import { useState, useMemo, useRef } from 'react';
 import {
   BookOpen,
   Building2,
+  Check,
+  ChevronDown,
   Download,
   Edit3,
   ExternalLink,
@@ -29,6 +31,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   Select,
   SelectContent,
@@ -135,6 +138,8 @@ export default function DepartmentHubClient({
   const [formType, setFormType] = useState<HubResourceType>('DOCUMENT');
   const [formCategory, setFormCategory] = useState<HubCategory>('KPI_KRA');
   const [formDepartmentId, setFormDepartmentId] = useState<string>('');
+  const [formDepartmentIds, setFormDepartmentIds] = useState<string[]>([]);
+  const [deptPickerOpen, setDeptPickerOpen] = useState(false);
   const [formTitle, setFormTitle] = useState('');
   const [formDescription, setFormDescription] = useState('');
   const [formVideoUrl, setFormVideoUrl] = useState('');
@@ -186,9 +191,11 @@ export default function DepartmentHubClient({
     setEditingItem(null);
     setFormType('DOCUMENT');
     setFormCategory('KPI_KRA');
-    setFormDepartmentId(
-      selectedDepartmentId !== 'ALL' ? selectedDepartmentId : departmentOptions[0]?.id || ''
-    );
+    const initialDept =
+      selectedDepartmentId !== 'ALL' ? selectedDepartmentId : departmentOptions[0]?.id || '';
+    setFormDepartmentId(initialDept);
+    setFormDepartmentIds(initialDept ? [initialDept] : []);
+    setDeptPickerOpen(false);
     setFormTitle('');
     setFormDescription('');
     setFormVideoUrl('');
@@ -202,6 +209,8 @@ export default function DepartmentHubClient({
     setFormType(item.resourceType === 'VIDEO_LINK' ? 'VIDEO_LINK' : 'DOCUMENT');
     setFormCategory((item.category as HubCategory) || 'OTHER');
     setFormDepartmentId(item.departmentId);
+    setFormDepartmentIds(item.departmentId ? [item.departmentId] : []);
+    setDeptPickerOpen(false);
     setFormTitle(item.title);
     setFormDescription(item.description || '');
     setFormVideoUrl(item.videoUrl || '');
@@ -256,14 +265,24 @@ export default function DepartmentHubClient({
     }
   };
 
+  const toggleFormDepartmentId = (deptId: string) => {
+    setFormDepartmentIds((prev) =>
+      prev.includes(deptId) ? prev.filter((id) => id !== deptId) : [...prev, deptId]
+    );
+  };
+
   const handleSave = async () => {
     setFormError(null);
     if (!formTitle.trim()) {
       setFormError('Title is required.');
       return;
     }
-    if (!formDepartmentId) {
+    if (editingItem && !formDepartmentId) {
       setFormError('Please select a Department or Sub-Department.');
+      return;
+    }
+    if (!editingItem && formDepartmentIds.length === 0) {
+      setFormError('Please select at least one Department or Sub-Department.');
       return;
     }
     if (!editingItem && formType === 'DOCUMENT' && !uploadedFile) {
@@ -303,7 +322,7 @@ export default function DepartmentHubClient({
             description: formDescription.trim() || null,
             resourceType: formType,
             category: formCategory,
-            departmentId: formDepartmentId,
+            departmentIds: formDepartmentIds,
             ...(formType === 'DOCUMENT' && uploadedFile
               ? {
                   fileUrl: uploadedFile.fileUrl,
@@ -316,7 +335,14 @@ export default function DepartmentHubClient({
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Failed to save resource');
-        setResources((prev) => [data.resource, ...prev]);
+        const createdList: HubResourceItem[] = Array.isArray(data.resources)
+          ? data.resources
+          : data.resource
+            ? [data.resource]
+            : [];
+        if (createdList.length > 0) {
+          setResources((prev) => [...createdList, ...prev]);
+        }
       }
 
       setModalOpen(false);
@@ -904,30 +930,106 @@ export default function DepartmentHubClient({
                   <label className="text-xs font-bold text-gray-800 block">
                     For Department / Sub-Department *
                   </label>
-                  <Select
-                    value={formDepartmentId}
-                    onValueChange={(val) => setFormDepartmentId(val || '')}
-                  >
-                    <SelectTrigger className="w-full h-9 bg-white border border-black/20 text-xs font-semibold">
-                      <SelectValue placeholder="Select Department *">
-                        {departmentOptions.find((d) => d.id === formDepartmentId)?.label ||
-                          'Select Department *'}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent className="bg-[#FFFDF7] border border-[#D4AF37]/40 shadow-xl z-[120] max-h-64">
-                      {departmentOptions.map((d) => (
-                        <SelectItem
-                          key={d.id}
-                          value={d.id}
-                          className={d.isSub ? 'pl-6 text-xs font-semibold text-amber-900' : 'text-xs font-bold'}
-                        >
-                          {d.isSub ? `↳ ${d.label}` : d.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  {editingItem ? (
+                    <Select
+                      value={formDepartmentId}
+                      onValueChange={(val) => setFormDepartmentId(val || '')}
+                    >
+                      <SelectTrigger className="w-full h-9 bg-white border border-black/20 text-xs font-semibold">
+                        <SelectValue placeholder="Select Department *">
+                          {departmentOptions.find((d) => d.id === formDepartmentId)?.label ||
+                            'Select Department *'}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent className="bg-[#FFFDF7] border border-[#D4AF37]/40 shadow-xl z-[120] max-h-64">
+                        {departmentOptions.map((d) => (
+                          <SelectItem
+                            key={d.id}
+                            value={d.id}
+                            className={d.isSub ? 'pl-6 text-xs font-semibold text-amber-900' : 'text-xs font-bold'}
+                          >
+                            {d.isSub ? `↳ ${d.label}` : d.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Popover open={deptPickerOpen} onOpenChange={setDeptPickerOpen}>
+                      <PopoverTrigger
+                        type="button"
+                        className="w-full h-9 px-3 rounded-md bg-white border border-black/20 text-xs font-semibold text-gray-800 flex items-center justify-between gap-2 hover:bg-amber-50/40 transition-colors cursor-pointer"
+                      >
+                        <span className="truncate">
+                          {formDepartmentIds.length === 0
+                            ? 'Select Department(s) *'
+                            : formDepartmentIds.length === 1
+                              ? (departmentOptions.find((d) => d.id === formDepartmentIds[0])?.label || '1 Department selected')
+                              : formDepartmentIds.length === departmentOptions.length
+                                ? `All Departments (${formDepartmentIds.length})`
+                                : `${formDepartmentIds.length} Departments selected`}
+                        </span>
+                        <ChevronDown className="h-3.5 w-3.5 text-gray-500 shrink-0" />
+                      </PopoverTrigger>
+                      <PopoverContent
+                        align="start"
+                        className="w-80 max-w-[90vw] p-2 bg-[#FFFDF7] border border-[#D4AF37]/40 shadow-xl z-[130] rounded-xl"
+                      >
+                        <div className="flex items-center justify-between px-2 py-1.5 border-b border-amber-100 mb-1.5 text-[11px] font-bold">
+                          <span className="text-gray-600">{formDepartmentIds.length} selected</span>
+                          <div className="flex items-center gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() => setFormDepartmentIds(departmentOptions.map((d) => d.id))}
+                              className="text-[#A47148] hover:underline cursor-pointer"
+                            >
+                              Select All
+                            </button>
+                            {formDepartmentIds.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setFormDepartmentIds([])}
+                                className="text-gray-500 hover:underline cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="max-h-56 overflow-y-auto space-y-0.5 pr-1">
+                          {departmentOptions.map((d) => {
+                            const checked = formDepartmentIds.includes(d.id);
+                            return (
+                              <button
+                                key={d.id}
+                                type="button"
+                                onClick={() => toggleFormDepartmentId(d.id)}
+                                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
+                                  checked
+                                    ? 'bg-amber-100/80 text-amber-950 font-bold'
+                                    : 'hover:bg-amber-50 text-gray-800'
+                                } ${d.isSub ? 'pl-6 text-[11px] font-semibold' : 'text-xs font-bold'}`}
+                              >
+                                <span className="truncate">{d.isSub ? `↳ ${d.label}` : d.label}</span>
+                                <span
+                                  className={`h-4 w-4 rounded border flex items-center justify-center shrink-0 ${
+                                    checked
+                                      ? 'bg-[#A47148] border-[#A47148] text-white'
+                                      : 'border-gray-300 bg-white'
+                                  }`}
+                                >
+                                  {checked && <Check className="h-3 w-3" />}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </PopoverContent>
+                    </Popover>
+                  )}
                   <p className="text-[10px] text-gray-500 leading-tight">
-                    Only users in the selected department will see this item.
+                    {editingItem
+                      ? 'Only users in the selected department will see this item.'
+                      : 'Select 1 or more departments — users in all selected departments will see this item.'}
                   </p>
                 </div>
 

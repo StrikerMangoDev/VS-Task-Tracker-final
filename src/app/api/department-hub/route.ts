@@ -20,7 +20,8 @@ const createResourceSchema = z
     description: z.string().trim().max(1000).nullable().optional(),
     resourceType: z.enum(HUB_RESOURCE_TYPES),
     category: z.enum(categoryValues),
-    departmentId: z.string().trim().min(1, 'Target department is required'),
+    departmentId: z.string().trim().min(1).optional(),
+    departmentIds: z.array(z.string().trim().min(1)).max(100).optional(),
     fileUrl: z.string().trim().max(15_000_000).nullable().optional(),
     fileName: z.string().trim().max(260).nullable().optional(),
     fileSize: z.number().int().nonnegative().nullable().optional(),
@@ -34,6 +35,17 @@ const createResourceSchema = z
       .optional(),
   })
   .superRefine((val, ctx) => {
+    const deptIds = [
+      ...(val.departmentIds || []),
+      ...(val.departmentId ? [val.departmentId] : []),
+    ].filter(Boolean);
+    if (deptIds.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Please select at least one target department',
+        path: ['departmentIds'],
+      });
+    }
     if (val.resourceType === 'DOCUMENT' && (!val.fileUrl || !val.fileName)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -187,45 +199,59 @@ export async function POST(request: Request) {
       );
     }
 
-    const dept = await prisma.department.findUnique({
-      where: { id: parsed.data.departmentId },
+    const uniqueDeptIds = Array.from(
+      new Set([
+        ...(parsed.data.departmentIds || []),
+        ...(parsed.data.departmentId ? [parsed.data.departmentId] : []),
+      ].filter(Boolean))
+    );
+
+    const foundDepts = await prisma.department.findMany({
+      where: { id: { in: uniqueDeptIds } },
       select: { id: true },
     });
-    if (!dept) {
-      return NextResponse.json({ error: 'Selected department does not exist' }, { status: 404 });
+    if (foundDepts.length !== uniqueDeptIds.length) {
+      return NextResponse.json({ error: 'One or more selected departments do not exist' }, { status: 404 });
     }
 
-    const resource = await prisma.departmentHubResource.create({
-      data: {
-        title: parsed.data.title,
-        description: parsed.data.description || null,
-        resourceType: parsed.data.resourceType,
-        category: parsed.data.category,
-        departmentId: dept.id,
-        fileUrl: parsed.data.resourceType === 'DOCUMENT' ? parsed.data.fileUrl || null : null,
-        fileName: parsed.data.resourceType === 'DOCUMENT' ? parsed.data.fileName || null : null,
-        fileSize: parsed.data.resourceType === 'DOCUMENT' ? parsed.data.fileSize ?? null : null,
-        fileExt: parsed.data.resourceType === 'DOCUMENT' ? parsed.data.fileExt || null : null,
-        videoUrl: parsed.data.resourceType === 'VIDEO_LINK' ? parsed.data.videoUrl || null : null,
-        createdById: session.userId,
-      },
-      include: {
-        department: {
-          select: {
-            id: true,
-            name: true,
-            parentId: true,
-            parent: { select: { id: true, name: true } },
+    const resources = await prisma.$transaction(
+      uniqueDeptIds.map((deptId) =>
+        prisma.departmentHubResource.create({
+          data: {
+            title: parsed.data.title,
+            description: parsed.data.description || null,
+            resourceType: parsed.data.resourceType,
+            category: parsed.data.category,
+            departmentId: deptId,
+            fileUrl: parsed.data.resourceType === 'DOCUMENT' ? parsed.data.fileUrl || null : null,
+            fileName: parsed.data.resourceType === 'DOCUMENT' ? parsed.data.fileName || null : null,
+            fileSize: parsed.data.resourceType === 'DOCUMENT' ? parsed.data.fileSize ?? null : null,
+            fileExt: parsed.data.resourceType === 'DOCUMENT' ? parsed.data.fileExt || null : null,
+            videoUrl: parsed.data.resourceType === 'VIDEO_LINK' ? parsed.data.videoUrl || null : null,
+            createdById: session.userId,
           },
-        },
-        createdBy: {
-          select: { id: true, name: true },
-        },
-      },
-    });
+          include: {
+            department: {
+              select: {
+                id: true,
+                name: true,
+                parentId: true,
+                parent: { select: { id: true, name: true } },
+              },
+            },
+            createdBy: {
+              select: { id: true, name: true },
+            },
+          },
+        })
+      )
+    );
 
     revalidatePath('/department-hub');
-    return NextResponse.json({ success: true, resource }, { status: 201 });
+    return NextResponse.json(
+      { success: true, resource: resources[0], resources },
+      { status: 201 }
+    );
   } catch (error) {
     console.error('Error creating department hub resource:', error);
     return NextResponse.json({ error: 'Failed to create resource' }, { status: 500 });

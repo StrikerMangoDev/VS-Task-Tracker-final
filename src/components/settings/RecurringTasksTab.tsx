@@ -77,6 +77,7 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
   const [searchTerm, setSearchTerm] = useState('');
   const [frequencyFilter, setFrequencyFilter] = useState<'ALL' | 'DAILY' | 'WEEKLY' | 'MONTHLY'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'STOPPED'>('ACTIVE');
+  const [selectedUserId, setSelectedUserId] = useState<string>('ALL');
   const [selectedDeptId, setSelectedDeptId] = useState<string>('ALL');
   const [showReplacedHistory, setShowReplacedHistory] = useState(false);
 
@@ -132,6 +133,52 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
     fetchRecurringTasks();
   }, [selectedDeptId, showReplacedHistory]);
 
+  const filterableUsers = useMemo(() => {
+    const map = new Map<string, { id: string; name: string }>();
+    for (const t of tasks) {
+      if (t.assignedTo?.id && t.assignedTo?.name) {
+        map.set(t.assignedTo.id, { id: t.assignedTo.id, name: t.assignedTo.name });
+      }
+    }
+    for (const u of users) {
+      if (!u?.id || !u?.name) continue;
+      if (selectedDeptId !== 'ALL') {
+        const deptMatch = u.departmentId === selectedDeptId || u.department?.parentId === selectedDeptId;
+        if (!deptMatch) continue;
+      }
+      if (!map.has(u.id)) {
+        map.set(u.id, { id: u.id, name: u.name });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [tasks, users, selectedDeptId]);
+
+  const frequencyLabel =
+    frequencyFilter === 'DAILY'
+      ? 'Daily Tasks'
+      : frequencyFilter === 'WEEKLY'
+        ? 'Weekly Tasks'
+        : frequencyFilter === 'MONTHLY'
+          ? 'Monthly Tasks'
+          : 'All Frequencies';
+
+  const statusLabel =
+    statusFilter === 'ACTIVE'
+      ? 'Active Recurrence'
+      : statusFilter === 'STOPPED'
+        ? 'Stopped Recurrence'
+        : 'All Status';
+
+  const selectedUserLabel =
+    selectedUserId === 'ALL'
+      ? 'All Users'
+      : (filterableUsers.find((u) => u.id === selectedUserId)?.name || 'All Users');
+
+  const selectedDeptLabel =
+    selectedDeptId === 'ALL'
+      ? 'All Departments'
+      : (departments.find((d) => d.id === selectedDeptId)?.name || 'All Departments');
+
   // Filtered Tasks
   const filteredTasks = useMemo(() => {
     return tasks.filter((t) => {
@@ -144,6 +191,10 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
         return false;
       }
       if (statusFilter === 'STOPPED' && !t.isStopped) {
+        return false;
+      }
+      // User Filter
+      if (selectedUserId !== 'ALL' && t.assignedTo?.id !== selectedUserId) {
         return false;
       }
       // Search
@@ -160,7 +211,7 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
       }
       return true;
     });
-  }, [tasks, frequencyFilter, statusFilter, searchTerm]);
+  }, [tasks, frequencyFilter, statusFilter, selectedUserId, searchTerm]);
 
   // Open Edit Modal
   const handleOpenEdit = (task: RecurringTask) => {
@@ -330,7 +381,7 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
           </div>
 
           {/* Filter Bar */}
-          <div className="mt-4 pt-4 border-t border-gray-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className={`mt-4 pt-4 border-t border-gray-100 grid grid-cols-1 sm:grid-cols-2 ${hasGlobalAccess ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-3`}>
             {/* Search */}
             <div className="relative">
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
@@ -343,9 +394,11 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
             </div>
 
             {/* Frequency Filter */}
-            <Select value={frequencyFilter} onValueChange={(val: any) => setFrequencyFilter(val)}>
-              <SelectTrigger className="h-9 text-xs rounded-xl border-gray-200 bg-white">
-                <SelectValue placeholder="All Frequencies" />
+            <Select value={frequencyFilter} onValueChange={(val: any) => setFrequencyFilter(val || 'ALL')}>
+              <SelectTrigger className="w-full h-9 text-xs rounded-xl border-gray-200 bg-white">
+                <SelectValue placeholder="All Frequencies">
+                  {frequencyLabel}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="ALL">All Frequencies</SelectItem>
@@ -356,9 +409,11 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
             </Select>
 
             {/* Status Filter */}
-            <Select value={statusFilter} onValueChange={(val: any) => setStatusFilter(val)}>
-              <SelectTrigger className="h-9 text-xs rounded-xl border-gray-200 bg-white">
-                <SelectValue placeholder="All Status" />
+            <Select value={statusFilter} onValueChange={(val: any) => setStatusFilter(val || 'ACTIVE')}>
+              <SelectTrigger className="w-full h-9 text-xs rounded-xl border-gray-200 bg-white">
+                <SelectValue placeholder="All Status">
+                  {statusLabel}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="ALL">All Status</SelectItem>
@@ -367,11 +422,34 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
               </SelectContent>
             </Select>
 
+            {/* User Name Filter */}
+            <Select value={selectedUserId} onValueChange={(val) => setSelectedUserId(val || 'ALL')}>
+              <SelectTrigger className="w-full h-9 text-xs rounded-xl border-gray-200 bg-white">
+                <SelectValue placeholder="All Users">
+                  {selectedUserLabel}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent className="max-h-64">
+                <SelectItem value="ALL">All Users</SelectItem>
+                {filterableUsers.map((u) => (
+                  <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
             {/* Department Filter (for Global/Admin) */}
             {hasGlobalAccess && (
-              <Select value={selectedDeptId} onValueChange={(val) => setSelectedDeptId(val || 'ALL')}>
-                <SelectTrigger className="h-9 text-xs rounded-xl border-gray-200 bg-white">
-                  <SelectValue placeholder="All Departments" />
+              <Select
+                value={selectedDeptId}
+                onValueChange={(val) => {
+                  setSelectedDeptId(val || 'ALL');
+                  setSelectedUserId('ALL');
+                }}
+              >
+                <SelectTrigger className="w-full h-9 text-xs rounded-xl border-gray-200 bg-white">
+                  <SelectValue placeholder="All Departments">
+                    {selectedDeptLabel}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="ALL">All Departments</SelectItem>
@@ -597,8 +675,16 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
                     value={editForm.priority} 
                     onValueChange={(val) => setEditForm(prev => ({ ...prev, priority: val || 'HIGH' }))}
                   >
-                    <SelectTrigger id="task-priority" className="h-9 text-xs rounded-xl border-gray-200">
-                      <SelectValue />
+                    <SelectTrigger id="task-priority" className="w-full h-9 text-xs rounded-xl border-gray-200">
+                      <SelectValue>
+                        {editForm.priority === 'LOW'
+                          ? 'Low'
+                          : editForm.priority === 'MEDIUM'
+                            ? 'Medium'
+                            : editForm.priority === 'URGENT'
+                              ? 'Urgent'
+                              : 'High'}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="LOW">Low</SelectItem>
@@ -617,8 +703,10 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
                   value={editForm.assignedToId}
                   onValueChange={(val) => setEditForm(prev => ({ ...prev, assignedToId: val || '' }))}
                 >
-                  <SelectTrigger id="task-assignee" className="h-9 text-xs rounded-xl border-gray-200">
-                    <SelectValue placeholder="Select team member" />
+                  <SelectTrigger id="task-assignee" className="w-full h-9 text-xs rounded-xl border-gray-200">
+                    <SelectValue placeholder="Select team member">
+                      {users.find((u: any) => u.id === editForm.assignedToId)?.name || 'Select team member'}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent className="max-h-56">
                     {users
