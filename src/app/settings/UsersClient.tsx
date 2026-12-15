@@ -152,7 +152,12 @@ export default function UsersClient({
     setEditingUserId(user.id);
     setEditName(user.name || '');
     setEditEmail(user.email || '');
-    setEditPhone(user.phone || '');
+    const rawPhoneDigits = (user.phone || '').replace(/\D/g, '');
+    setEditPhone(
+      rawPhoneDigits.length > 10 && rawPhoneDigits.startsWith('91')
+        ? rawPhoneDigits.slice(2, 12)
+        : rawPhoneDigits.slice(0, 10)
+    );
     setEditDateOfBirth(user.dateOfBirth || '');
     setEditUserAvatarUrl(user.avatarUrl || null);
     setEditBirthdayAvatarUrl(user.birthdayAvatarUrl || null);

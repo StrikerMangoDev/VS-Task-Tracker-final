@@ -31,6 +31,14 @@ import TaskTypesSettingsTab from '@/components/settings/TaskTypesSettingsTab';
 import MeetingMomsTab from '@/components/settings/MeetingMomsTab';
 import { useTheme } from '@/lib/theme';
 
+function extractLocalPhoneDigits(raw: string | null | undefined): string {
+  const digits = (raw || '').replace(/\D/g, '');
+  if (digits.length > 10 && digits.startsWith('91')) {
+    return digits.slice(2, 12);
+  }
+  return digits.slice(0, 10);
+}
+
 export default function SettingsPageClient({ user, modules, initialDepartments, availableManagers, initialUsers, roles, hasGlobalAccess, initialTaskTypeConfigs = [] }: any) {
   const router = useRouter();
   const { theme } = useTheme();
@@ -42,7 +50,7 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
 
   // Profile Information Form State
   const [fullName, setFullName] = useState<string>(user?.name || '');
-  const [phoneNumber, setPhoneNumber] = useState<string>(user?.phone || '');
+  const [phoneNumber, setPhoneNumber] = useState<string>(() => extractLocalPhoneDigits(user?.phone));
   const [dateOfBirth, setDateOfBirth] = useState<string>(user?.dateOfBirth || '');
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileStatusMsg, setProfileStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -178,6 +186,11 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
       setProfileStatusMsg({ type: 'error', text: 'Full Name is required.' });
       return;
     }
+    const cleanPhoneDigits = extractLocalPhoneDigits(phoneNumber);
+    if (cleanPhoneDigits.length > 0 && cleanPhoneDigits.length !== 10) {
+      setProfileStatusMsg({ type: 'error', text: 'Please enter a valid 10-digit phone number.' });
+      return;
+    }
 
     setSavingProfile(true);
     try {
@@ -186,7 +199,7 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: fullName.trim(),
-          phone: phoneNumber.trim() || null,
+          phone: cleanPhoneDigits ? `+91 ${cleanPhoneDigits}` : null,
           dateOfBirth: dateOfBirth.trim() || null,
         }),
       });
@@ -399,12 +412,19 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
                   </div>
                   <div className="space-y-2">
                     <Label className="text-xs font-bold text-black">Phone Number</Label>
-                    <Input
-                      value={phoneNumber}
-                      placeholder="+91 98765 43211"
-                      onChange={(e) => setPhoneNumber(e.target.value)}
-                      className="h-9 glass-input text-black font-bold focus-visible:ring-[#D4AF37]"
-                    />
+                    <div className="flex items-center h-9 rounded-lg glass-input overflow-hidden focus-within:ring-2 focus-within:ring-[#D4AF37]">
+                      <span className="h-full px-3 flex items-center text-sm font-bold text-gray-700 border-r border-black/10 bg-black/[0.03] select-none shrink-0">
+                        +91
+                      </span>
+                      <input
+                        type="tel"
+                        inputMode="numeric"
+                        value={phoneNumber}
+                        placeholder="98765 43211"
+                        onChange={(e) => setPhoneNumber(extractLocalPhoneDigits(e.target.value))}
+                        className="h-full w-full min-w-0 bg-transparent px-3 text-sm text-black font-bold outline-none placeholder:font-normal placeholder:text-gray-400/75 placeholder:[-webkit-text-fill-color:rgba(107,114,128,0.6)]"
+                      />
+                    </div>
                   </div>
                   <div className="space-y-2">
                     <Label className="text-xs font-bold text-black flex items-center gap-1.5">

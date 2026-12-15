@@ -1092,6 +1092,14 @@ body.theme-luxury .glass-input,
   -webkit-text-fill-color: #000000 !important;
 }
 
+html.theme-luxury .glass-input::placeholder,
+body.theme-luxury .glass-input::placeholder,
+.theme-luxury .glass-input::placeholder {
+  color: rgba(0, 0, 0, 0.42) !important;
+  -webkit-text-fill-color: rgba(0, 0, 0, 0.42) !important;
+  font-weight: 400 !important;
+}
+
 /* Solid Deep Black Text for Headings, Labels, Paragraphs, and Spans in Luxury */
 .theme-luxury h1,
 .theme-luxury h2,
@@ -1310,6 +1318,14 @@ body.theme-sunrise .glass-input,
   border: 1px solid rgba(229, 217, 200, 0.95) !important;
   color: #1E2430 !important;
   -webkit-text-fill-color: #1E2430 !important;
+}
+
+html.theme-sunrise .glass-input::placeholder,
+body.theme-sunrise .glass-input::placeholder,
+.theme-sunrise .glass-input::placeholder {
+  color: rgba(91, 100, 117, 0.55) !important;
+  -webkit-text-fill-color: rgba(91, 100, 117, 0.55) !important;
+  font-weight: 400 !important;
 }
 
 .theme-sunrise .btn-gold {
