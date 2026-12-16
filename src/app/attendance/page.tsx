@@ -5,6 +5,7 @@ import { getActiveUsers, invalidateUsersCache } from '@/lib/db/cache';
 import AttendanceClient, { TeamMember, AttendanceRecord } from './AttendanceClient';
 import { getIstDateString, sanitizeBreaksForDate } from '@/lib/date/ist';
 import { syncPendingCheckInMailForToday } from '@/lib/attendance-alerts';
+import { syncAutoCheckouts } from '@/lib/attendance-auto-checkout';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 import { ensureHrDepartment } from '@/lib/departments/hr';
 
@@ -74,6 +75,9 @@ export default async function AttendancePage() {
   try {
     await ensureHrDepartment();
     await syncPendingCheckInMailForToday().catch(() => {});
+    await syncAutoCheckouts({ monthPrefix: currentMonthStr }).catch((err) =>
+      console.error('Auto-checkout sync failed:', err)
+    );
 
     const [allActiveUsers, attendances, depts, holidays, rawLeaveRequests] = await Promise.all([
       getActiveUsers(),

@@ -3,6 +3,7 @@ import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { parseChecklistFromDesc } from '@/lib/task-checklist';
 import { sumNonWorkingBreakSeconds, getIstDateString, type BreakLikeEntry } from '@/lib/date/ist';
+import { syncAutoCheckouts } from '@/lib/attendance-auto-checkout';
 import { hasDataAnalystAccess } from '@/lib/auth/data-analyst';
 import type {
   PdfCategoryCard,
@@ -377,6 +378,14 @@ export async function GET(request: Request) {
     );
 
     const memberIds = members.map((m) => m.id);
+    if (memberIds.length > 0) {
+      await syncAutoCheckouts({
+        gteDate: fromStr,
+        lteDate: toStr,
+        userIds: memberIds,
+      }).catch((err) => console.error('Auto-checkout sync failed:', err));
+    }
+
     const [tasks, attendances] = await withDbRetry(() =>
       Promise.all([
         prisma.task.findMany({

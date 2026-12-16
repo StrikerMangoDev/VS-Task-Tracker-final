@@ -3,6 +3,7 @@ import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { syncPendingCheckInMailForToday } from '@/lib/attendance-alerts';
+import { syncAutoCheckouts } from '@/lib/attendance-auto-checkout';
 import {
   getIstDateString,
   getCalendarDayDiff,
@@ -126,6 +127,13 @@ export async function GET(request: Request) {
       // Regular team member can only query their own
       where.userId = session.userId;
     }
+
+    const targetMonthPrefix = !date ? (month || getIstDateString().slice(0, 7)) : undefined;
+    await syncAutoCheckouts({
+      date: date || undefined,
+      monthPrefix: targetMonthPrefix,
+      userId: typeof where.userId === 'string' ? where.userId : undefined,
+    }).catch((err) => console.error('Auto-checkout sync failed:', err));
 
     const findRecords = async () => {
       return prisma.attendance.findMany({

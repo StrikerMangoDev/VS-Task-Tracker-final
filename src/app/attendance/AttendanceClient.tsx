@@ -179,6 +179,36 @@ interface AttendanceClientProps {
   initialMonth: string; // YYYY-MM
 }
 
+function getEffectiveAttendanceStatus(
+  record: AttendanceRecord | undefined,
+  dateStr: string,
+  todayStr: string,
+  nowMs: number
+): 'PRESENT' | 'HALF_DAY' | 'ABSENT' | undefined {
+  if (!record) return undefined;
+  if (record.status === 'ABSENT') return 'ABSENT';
+  if (record.status === 'HALF_DAY') return 'HALF_DAY';
+  if (record.checkInTime) {
+    const inMs = new Date(record.checkInTime).getTime();
+    if (!Number.isNaN(inMs)) {
+      const autoCheckoutMs = getIstAutoCheckoutMs(dateStr);
+      const isPastOrAfter710 = dateStr < todayStr || (dateStr === todayStr && nowMs >= autoCheckoutMs);
+      const outMs = record.checkOutTime
+        ? new Date(record.checkOutTime).getTime()
+        : isPastOrAfter710
+          ? Math.max(inMs, autoCheckoutMs)
+          : null;
+      if (outMs !== null && !Number.isNaN(outMs)) {
+        const bList = sanitizeBreaksForDate(Array.isArray(record.breaks) ? record.breaks : [], dateStr);
+        const bSec = sumNonWorkingBreakSeconds(bList);
+        const workSec = Math.max(0, Math.floor((Math.max(inMs, outMs) - inMs) / 1000) - bSec);
+        return workSec >= 6.5 * 3600 ? 'PRESENT' : 'HALF_DAY';
+      }
+    }
+  }
+  return record.status;
+}
+
 export default function AttendanceClient({
   currentUser,
   isManagerOrAdmin,
@@ -1035,17 +1065,18 @@ export default function AttendanceClient({
       const isSunday = day.getDay() === 0;
       const isOfficialHoliday = holidayMap.get(dStr)?.type === 'HOLIDAY';
       const rec = getRecord(selectedUserId, dStr);
-      const hasCheckedIn = Boolean(rec && (rec.checkInTime || rec.status === 'PRESENT' || rec.status === 'HALF_DAY'));
+      const effectiveStatus = getEffectiveAttendanceStatus(rec, dStr, todayStr, nowTick);
+      const hasCheckedIn = Boolean(rec && (rec.checkInTime || effectiveStatus === 'PRESENT' || effectiveStatus === 'HALF_DAY'));
 
       if (hasCheckedIn) {
         markedCount++;
-        if (rec?.status === 'HALF_DAY') halfDayCount++;
+        if (effectiveStatus === 'HALF_DAY') halfDayCount++;
         else presentCount++;
       } else if (isSunday || isOfficialHoliday) {
         // Sunday or Official Holiday is off when not checked in - not counted as absent
       } else if (rec) {
         markedCount++;
-        if (rec.status === 'ABSENT') absentCount++;
+        if (effectiveStatus === 'ABSENT') absentCount++;
       }
     }
 
@@ -1060,7 +1091,7 @@ export default function AttendanceClient({
       markedCount,
       rate
     };
-  }, [currentMonthDate, selectedUserId, attendances, holidayMap]);
+  }, [currentMonthDate, selectedUserId, attendances, holidayMap, todayStr, nowTick]);
 
   // Today's record for current user - synchronized with live session
   const myTodayRecord = useMemo(() => {
@@ -1149,9 +1180,10 @@ export default function AttendanceClient({
 
     for (const member of teamMembers) {
       const rec = getRecord(member.id, selectedSheetDate);
-      const hasCheckedIn = Boolean(rec && (rec.checkInTime || rec.status === 'PRESENT' || rec.status === 'HALF_DAY'));
+      const effectiveStatus = getEffectiveAttendanceStatus(rec, selectedSheetDate, todayStr, nowTick);
+      const hasCheckedIn = Boolean(rec && (rec.checkInTime || effectiveStatus === 'PRESENT' || effectiveStatus === 'HALF_DAY'));
       if (hasCheckedIn) {
-        if (rec?.status === 'HALF_DAY') hd++;
+        if (effectiveStatus === 'HALF_DAY') hd++;
         else p++;
       } else if (isSheetOff) {
         holiday++;
@@ -1167,7 +1199,7 @@ export default function AttendanceClient({
       absent: ab,
       holiday
     };
-  }, [teamMembers, attendances, selectedSheetDate, holidayMap]);
+  }, [teamMembers, attendances, selectedSheetDate, holidayMap, todayStr, nowTick]);
 
   // Team summary stats for selected sheet date - computed for filtered department
   const teamTodayStats = useMemo(() => {
@@ -1182,9 +1214,10 @@ export default function AttendanceClient({
 
     for (const member of departmentMembers) {
       const rec = getRecord(member.id, selectedSheetDate);
-      const hasCheckedIn = Boolean(rec && (rec.checkInTime || rec.status === 'PRESENT' || rec.status === 'HALF_DAY'));
+      const effectiveStatus = getEffectiveAttendanceStatus(rec, selectedSheetDate, todayStr, nowTick);
+      const hasCheckedIn = Boolean(rec && (rec.checkInTime || effectiveStatus === 'PRESENT' || effectiveStatus === 'HALF_DAY'));
       if (hasCheckedIn) {
-        if (rec?.status === 'HALF_DAY') hd++;
+        if (effectiveStatus === 'HALF_DAY') hd++;
         else p++;
       } else if (isSheetOff) {
         holiday++;
@@ -1201,7 +1234,7 @@ export default function AttendanceClient({
       holiday,
       unmarked: isSheetOff ? 0 : ab
     };
-  }, [departmentMembers, attendances, selectedSheetDate, holidayMap]);
+  }, [departmentMembers, attendances, selectedSheetDate, holidayMap, todayStr, nowTick]);
 
   const renderSheetDatePopover = (compactSunrise?: boolean) => {
     const formattedBtnDate = (() => {
@@ -2205,27 +2238,14 @@ export default function AttendanceClient({
                     // 1. Not checked in at all: ABSENT (or HOLIDAY on Sunday / Official Holiday)
                     // 2. Checked in (active, no checkout yet): PRESENT
                     // 3. Checked out or Auto Checked-out at 7:10 PM: Working time >= 6.5 hours -> PRESENT, < 6.5 hours -> HALF_DAY
-                    let computedStatus: 'PRESENT' | 'HALF_DAY' | 'ABSENT' | 'HOLIDAY' | undefined = record?.status;
-                    if (record?.checkInTime) {
-                      const inMs = new Date(record.checkInTime).getTime();
-                      const outTimeObj = record.checkOutTime
-                        ? new Date(record.checkOutTime)
-                        : (workInfo.isAutoCheckedOut ? new Date(`${selectedSheetDate}T19:10:00`) : null);
-
-                      if (outTimeObj) {
-                        const outMs = outTimeObj.getTime();
-                        const bList = Array.isArray(record.breaks) ? record.breaks : [];
-                        const bSec = sumNonWorkingBreakSeconds(bList);
-                        const workSec = Math.max(0, Math.floor((outMs - inMs) / 1000) - bSec);
-                        computedStatus = workSec >= 6.5 * 3600 ? 'PRESENT' : 'HALF_DAY';
-                      } else {
-                        // Checked in and actively working today before 7:10 PM
-                        computedStatus = 'PRESENT';
+                    let computedStatus: 'PRESENT' | 'HALF_DAY' | 'ABSENT' | 'HOLIDAY' | undefined =
+                      getEffectiveAttendanceStatus(record, selectedSheetDate, todayStr, nowTick);
+                    if (!record?.checkInTime) {
+                      if (isSheetSunday || isSheetOfficialHoliday) {
+                        computedStatus = 'HOLIDAY' as any;
+                      } else if (!record || record.status === 'ABSENT') {
+                        computedStatus = 'ABSENT';
                       }
-                    } else if (isSheetSunday || isSheetOfficialHoliday) {
-                      computedStatus = 'HOLIDAY' as any;
-                    } else if (!record || record.status === 'ABSENT') {
-                      computedStatus = 'ABSENT';
                     }
 
                     const isPresent = computedStatus === 'PRESENT';
@@ -2848,9 +2868,10 @@ export default function AttendanceClient({
                   : rawRecord;
                 const dayLeave = getLeaveRequest(selectedUserId, dayStr);
                 const workInfo = getMemberWorkingTime(record, isDayToday);
+                const effectiveDayStatus = getEffectiveAttendanceStatus(record, dayStr, todayStr, nowTick);
 
                 // Sunday / Holiday check: If user checked in, show work. Otherwise show Holiday.
-                const hasCheckedIn = Boolean(record && (record.checkInTime || record.status === 'PRESENT' || record.status === 'HALF_DAY'));
+                const hasCheckedIn = Boolean(record && (record.checkInTime || effectiveDayStatus === 'PRESENT' || effectiveDayStatus === 'HALF_DAY'));
                 const isSundayOff = isSunday && !hasCheckedIn;
                 const isHolidayOff = isOfficialHoliday && !hasCheckedIn;
                 const isOffDay = (isSunday || isOfficialHoliday) && !hasCheckedIn;
@@ -2892,15 +2913,15 @@ export default function AttendanceClient({
                       {hasCheckedIn && record ? (
                         <div className={cn(
                           "px-1.5 py-0.2 rounded-full text-[9px] font-black shadow-2xs flex items-center gap-0.5 shrink-0",
-                          record.status === 'PRESENT' && "bg-emerald-500 text-white",
-                          record.status === 'HALF_DAY' && "bg-amber-500 text-white",
-                          record.status === 'ABSENT' && "bg-rose-500 text-white"
+                          effectiveDayStatus === 'PRESENT' && "bg-emerald-500 text-white",
+                          effectiveDayStatus === 'HALF_DAY' && "bg-amber-500 text-white",
+                          effectiveDayStatus === 'ABSENT' && "bg-rose-500 text-white"
                         )}>
-                          {record.status === 'PRESENT' && <Check className="h-2 w-2 stroke-[3]" />}
-                          {record.status === 'HALF_DAY' && <Clock className="h-2 w-2" />}
-                          {record.status === 'ABSENT' && <XCircle className="h-2 w-2" />}
+                          {effectiveDayStatus === 'PRESENT' && <Check className="h-2 w-2 stroke-[3]" />}
+                          {effectiveDayStatus === 'HALF_DAY' && <Clock className="h-2 w-2" />}
+                          {effectiveDayStatus === 'ABSENT' && <XCircle className="h-2 w-2" />}
                           <span>
-                            {record.status === 'PRESENT' ? 'P' : record.status === 'HALF_DAY' ? 'HD' : 'AB'}
+                            {effectiveDayStatus === 'PRESENT' ? 'P' : effectiveDayStatus === 'HALF_DAY' ? 'HD' : 'AB'}
                           </span>
                         </div>
                       ) : isHolidayOff ? (
