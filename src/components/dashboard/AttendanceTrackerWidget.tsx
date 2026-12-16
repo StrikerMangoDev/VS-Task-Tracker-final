@@ -173,8 +173,10 @@ export function AttendanceTrackerWidget({
   } | null>(null);
   const idleConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeIdleNotificationRef = useRef<Notification | null>(null);
+  const activeAutoBreakNotificationRef = useRef<Notification | null>(null);
   const clearIdleConfirmPromptRef = useRef<() => void>(() => {});
   const openIdleConfirmPromptRef = useRef<(backdatedIdleStart: number) => void>(() => {});
+  const showAutoBreakDesktopNotificationRef = useRef<(reasonText: string) => void>(() => {});
 
   useEffect(() => {
     sessionRef.current = session;
@@ -1159,6 +1161,7 @@ export function AttendanceTrackerWidget({
         },
       };
       updateSession(nextSession);
+      showAutoBreakDesktopNotificationRef.current(reasonText);
     } catch (err) {
       console.error('Error starting auto break on screen off:', err);
     } finally {
@@ -1225,30 +1228,82 @@ export function AttendanceTrackerWidget({
     }
   }, [idleSensorStatus, startScreenLockDetector, requestDesktopNotificationPermission]);
 
-  const closeIdleConfirmDesktopNotification = useCallback(() => {
-    if (activeIdleNotificationRef.current) {
+  const closeTaggedDesktopNotification = useCallback(
+    (tag: string, notifRef: React.MutableRefObject<Notification | null>) => {
+      if (notifRef.current) {
+        try {
+          notifRef.current.close();
+        } catch {}
+        notifRef.current = null;
+      }
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const closeFromReg = async (reg?: ServiceWorkerRegistration) => {
+          if (!reg || typeof reg.getNotifications !== 'function') return;
+          const tagged = await reg.getNotifications({ tag }).catch(() => []);
+          tagged.forEach((n) => n.close());
+        };
+
+        navigator.serviceWorker.ready
+          .then((reg) => closeFromReg(reg))
+          .catch(() => {});
+
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => Promise.all(regs.map((r) => closeFromReg(r))))
+          .catch(() => {});
+      }
+    },
+    []
+  );
+
+  const showPortalDesktopNotification = useCallback(
+    async (
+      title: string,
+      options: NotificationOptions & { actions?: Array<{ action: string; title: string }> },
+      notifRef: React.MutableRefObject<Notification | null>
+    ) => {
+      if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') {
+        return;
+      }
+
       try {
-        activeIdleNotificationRef.current.close();
+        if ('serviceWorker' in navigator) {
+          const reg =
+            (await navigator.serviceWorker.getRegistration('/')) ||
+            (await navigator.serviceWorker.register('/sw.js'));
+          if (reg && typeof reg.showNotification === 'function') {
+            await reg.showNotification(title, options as NotificationOptions);
+            return;
+          }
+        }
       } catch {}
-      activeIdleNotificationRef.current = null;
-    }
-    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-      const closeFromReg = async (reg?: ServiceWorkerRegistration) => {
-        if (!reg || typeof reg.getNotifications !== 'function') return;
-        const tagged = await reg.getNotifications({ tag: 'mtt-idle-confirm' }).catch(() => []);
-        tagged.forEach((n) => n.close());
-      };
 
-      navigator.serviceWorker.ready
-        .then((reg) => closeFromReg(reg))
-        .catch(() => {});
+      try {
+        const notif = new Notification(title, {
+          body: options.body,
+          icon: options.icon,
+          tag: options.tag,
+          requireInteraction: options.requireInteraction,
+        });
+        notif.onclick = () => {
+          try {
+            window.focus();
+          } catch {}
+          notif.close();
+        };
+        notifRef.current = notif;
+      } catch {}
+    },
+    []
+  );
 
-      navigator.serviceWorker
-        .getRegistrations()
-        .then((regs) => Promise.all(regs.map((r) => closeFromReg(r))))
-        .catch(() => {});
-    }
-  }, []);
+  const closeIdleConfirmDesktopNotification = useCallback(() => {
+    closeTaggedDesktopNotification('mtt-idle-confirm', activeIdleNotificationRef);
+  }, [closeTaggedDesktopNotification]);
+
+  const closeAutoBreakDesktopNotification = useCallback(() => {
+    closeTaggedDesktopNotification('mtt-auto-break', activeAutoBreakNotificationRef);
+  }, [closeTaggedDesktopNotification]);
 
   const showIdleConfirmDesktopNotification = useCallback(async () => {
     if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') {
@@ -1261,51 +1316,56 @@ export function AttendanceTrackerWidget({
       ? `${Math.round(graceSecondsLabel / 60)} minute`
       : `${graceSecondsLabel} seconds`;
 
-    const title = 'Are you still working?';
-    const options = {
-      body: `No mouse or keyboard activity for ${idleMinutesLabel} minute${idleMinutesLabel > 1 ? 's' : ''}. Confirm Yes within ${graceText} or Auto Break will start.`,
-      icon: '/mango-tree-v3.png',
-      badge: '/mango-tree-v3.png',
-      tag: 'mtt-idle-confirm',
-      requireInteraction: true,
-      data: {
-        type: 'IDLE_CONFIRM',
-        url: window.location.pathname || '/admin/departments',
-      },
-      actions: [
-        { action: 'working_yes', title: 'Yes, Working' },
-        { action: 'working_no', title: 'No, Take Break' },
-      ],
-    };
-
-    try {
-      if ('serviceWorker' in navigator) {
-        const reg =
-          (await navigator.serviceWorker.getRegistration('/')) ||
-          (await navigator.serviceWorker.register('/sw.js'));
-        if (reg && typeof reg.showNotification === 'function') {
-          await reg.showNotification(title, options as NotificationOptions);
-          return;
-        }
-      }
-    } catch {}
-
-    try {
-      const notif = new Notification(title, {
-        body: options.body,
-        icon: options.icon,
-        tag: options.tag,
+    await showPortalDesktopNotification(
+      'Are you still working?',
+      {
+        body: `No mouse or keyboard activity for ${idleMinutesLabel} minute${idleMinutesLabel > 1 ? 's' : ''}. Confirm Yes within ${graceText} or Auto Break will start.`,
+        icon: '/mango-tree-v3.png',
+        badge: '/mango-tree-v3.png',
+        tag: 'mtt-idle-confirm',
         requireInteraction: true,
-      });
-      notif.onclick = () => {
-        try {
-          window.focus();
-        } catch {}
-        notif.close();
-      };
-      activeIdleNotificationRef.current = notif;
-    } catch {}
-  }, []);
+        data: {
+          type: 'IDLE_CONFIRM',
+          url: window.location.pathname || '/admin/departments',
+        },
+        actions: [
+          { action: 'working_yes', title: 'Yes, Working' },
+          { action: 'working_no', title: 'No, Take Break' },
+        ],
+      },
+      activeIdleNotificationRef
+    );
+  }, [showPortalDesktopNotification]);
+
+  const showAutoBreakDesktopNotification = useCallback(
+    async (reasonText: string) => {
+      if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') {
+        return;
+      }
+      await showPortalDesktopNotification(
+        'Auto Break Applied',
+        {
+          body: `Your Auto Break has been applied. ${reasonText} Open the portal and select your break type to resume work.`,
+          icon: '/mango-tree-v3.png',
+          badge: '/mango-tree-v3.png',
+          tag: 'mtt-auto-break',
+          requireInteraction: true,
+          data: {
+            type: 'AUTO_BREAK_APPLIED',
+            url: window.location.pathname || '/admin/departments',
+          },
+        },
+        activeAutoBreakNotificationRef
+      );
+    },
+    [showPortalDesktopNotification]
+  );
+
+  useEffect(() => {
+    showAutoBreakDesktopNotificationRef.current = (reasonText: string) => {
+      void showAutoBreakDesktopNotification(reasonText);
+    };
+  }, [showAutoBreakDesktopNotification]);
 
   const clearIdleConfirmPrompt = useCallback(() => {
     if (idleConfirmTimerRef.current) {
@@ -1681,6 +1741,7 @@ export function AttendanceTrackerWidget({
       };
 
       updateSession(nextSession);
+      closeAutoBreakDesktopNotification();
       try {
         localStorage.removeItem(getBreakReasonStorageKey(userId));
       } catch { }
