@@ -1,6 +1,7 @@
 import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getIstDateString } from '@/lib/date/ist';
 import { parseChecklistFromDesc, encodeChecklistIntoDesc } from '@/lib/task-checklist';
+import { ensureSalesTodayReportTasksForToday, SALES_TODAY_REPORT_TAG } from '@/lib/sales-today-report';
 import {
   buildFreshRecurringOccurrenceDescription,
   extractDescTagValue,
@@ -39,7 +40,8 @@ export async function syncDailyTasksForToday(): Promise<void> {
       );
 
       if (todayHoliday) {
-        lastSyncedDateStr = todayDateStr;
+        await ensureSalesTodayReportTasksForToday();
+      lastSyncedDateStr = todayDateStr;
         return;
       }
 
@@ -81,7 +83,7 @@ export async function syncDailyTasksForToday(): Promise<void> {
           // Group occurrences by series root ID, ignoring split/replaced predecessors
           const seriesMap = new Map<string, typeof recurringTasks>();
           for (const task of recurringTasks) {
-            if (task.description?.includes('REPLACED_BY:')) {
+            if (task.description?.includes('REPLACED_BY:') || task.description?.includes(SALES_TODAY_REPORT_TAG)) {
               continue;
             }
             const rootId = extractDescTagValue(task.description, 'RECURRING_PARENT') || task.id;
@@ -202,6 +204,7 @@ export async function syncDailyTasksForToday(): Promise<void> {
         })
       );
 
+      await ensureSalesTodayReportTasksForToday();
       lastSyncedDateStr = todayDateStr;
     } catch (err) {
       console.error('Error in syncDailyTasksForToday:', err);

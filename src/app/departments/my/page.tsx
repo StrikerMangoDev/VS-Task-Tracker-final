@@ -3,6 +3,7 @@ import { verifyToken, getCachedUser } from '@/lib/auth/jwt';
 import { prisma, withDbRetry } from '@/lib/db/prisma';
 import TeamReportDashboard from './TeamReportDashboard';
 import { syncDailyTasksForToday } from '@/lib/daily-tasks';
+import { ensureSalesTodayReportTasksForToday } from '@/lib/sales-today-report';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 import { resolveDepartmentTaskTypeMap } from '@/lib/task-types';
 
@@ -19,6 +20,9 @@ export default async function TeamReportsPage() {
 
   // Auto-sync daily tasks so they are fresh & assigned for today
   await syncDailyTasksForToday();
+  await ensureSalesTodayReportTasksForToday().catch((err) =>
+    console.error('Failed to ensure Sales Today Report tasks:', err)
+  );
 
   const departmentId = user.departmentId;
   const isTeamMember = user.role?.name === 'TEAM_MEMBER';

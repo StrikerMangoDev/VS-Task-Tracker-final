@@ -6,6 +6,7 @@ import { compareAndRecordTaskChanges, recordTaskHistory } from '@/lib/task-histo
 import { notifyUsersOfTaskAssignment } from '@/lib/task-notifications';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 import { getIstDateString, shiftIstDateString } from '@/lib/date/ist';
+import { isPermanentSalesTodayReportTask } from '@/lib/sales-today-report';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -55,6 +56,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     ]);
     if (!oldTask) {
       return NextResponse.json({ error: 'Task not found' }, { status: 404 });
+    }
+
+    if (isPermanentSalesTodayReportTask(oldTask)) {
+      return NextResponse.json(
+        { error: 'Permanent Sales "Today Report" task cannot be edited.' },
+        { status: 403 }
+      );
     }
 
     // SECURITY: Admin can edit/extend any task; Department/Super Manager can edit/extend tasks in their own department(s)
@@ -454,6 +462,13 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     const task = await withDbRetry(() => prisma.task.findUnique({ where: { id } }));
     if (!task) {
       return NextResponse.json({ error: 'Task not found' }, { status: 404 });
+    }
+
+    if (isPermanentSalesTodayReportTask(task)) {
+      return NextResponse.json(
+        { error: 'Permanent Sales "Today Report" task cannot be deleted.' },
+        { status: 403 }
+      );
     }
 
     const roleUpper = (session.role || '').toUpperCase();

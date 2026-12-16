@@ -4,6 +4,7 @@ import { prisma } from '@/lib/db/prisma';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 import { ensureHrDepartment } from '@/lib/departments/hr';
 import { listDepartmentTaskTypeConfigs } from '@/lib/task-types';
+import { ensureSalesTodayReportTasksForToday } from '@/lib/sales-today-report';
 import SettingsPageClient from './SettingsPageClient';
 
 export default async function SettingsPage() {
@@ -31,6 +32,7 @@ export default async function SettingsPage() {
   }
 
   await ensureHrDepartment();
+  await ensureSalesTodayReportTasksForToday().catch(() => {});
 
   let departments = await prisma.department.findMany({
     where: { parentId: null },

@@ -58,9 +58,12 @@ export function buildTodayShortReportText(data: PdfReportData): string {
     kpis.totalCalls > 0 ||
     kpis.totalSalesAmount > 0
   ) {
-    lines.push(
-      `• Sales: 📞 Calls: ${kpis.totalCalls}/${kpis.totalCallsTarget} | 💰 Sales: ₹${kpis.totalSalesAmount.toLocaleString('en-IN')}/₹${kpis.totalSalesTarget.toLocaleString('en-IN')}`
-    );
+    const callsText = kpis.totalCallsTarget > 0 ? `${kpis.totalCalls}/${kpis.totalCallsTarget}` : `${kpis.totalCalls}`;
+    const amtText =
+      kpis.totalSalesTarget > 0
+        ? `₹${kpis.totalSalesAmount.toLocaleString('en-IN')}/₹${kpis.totalSalesTarget.toLocaleString('en-IN')}`
+        : `₹${kpis.totalSalesAmount.toLocaleString('en-IN')}`;
+    lines.push(`• Sales: 📞 Calls Reached: ${callsText} | 💰 Amount Received: ${amtText}`);
   }
 
   lines.push('', '👥 Team Summary:');

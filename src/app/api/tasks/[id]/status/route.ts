@@ -3,6 +3,7 @@ import { revalidatePath } from 'next/cache';
 import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { recordTaskHistory } from '@/lib/task-history';
+import { isPermanentSalesTodayReportTask } from '@/lib/sales-today-report';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -57,6 +58,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const userName = currentUser?.name || 'User';
     const userRole = currentUser?.role?.name || session.role;
 
+    const isSalesTodayReport = isPermanentSalesTodayReportTask(task);
+
     if (action === 'SAVE_ACHIEVED') {
       const currentDesc = task.description || '';
       
@@ -108,7 +111,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           where: { id: taskId },
           data: {
             description: `${cleanDesc}${achTag}${callTag}${amtTag}${sTag}${lTag}${pTag}${cTag}${thTag}${bTag}${savedTag}`,
-            completionRemark: remark !== undefined ? (remark || null) : (task.completionRemark || null)
+            completionRemark: remark !== undefined ? (remark || null) : (task.completionRemark || null),
+            ...(isSalesTodayReport && task.status !== 'COMPLETED' && task.status !== 'VERIFIED'
+              ? {
+                  status: 'COMPLETED',
+                  completedAt: task.completedAt || new Date(),
+                  startedAt: null,
+                }
+              : {}),
           }
         })
       );
@@ -121,13 +131,22 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         userName,
         userRole,
         action: 'ACHIEVED_UPDATED',
-        details: `Achieved count/metrics saved by ${userName}`
+        details: isSalesTodayReport
+          ? `Sales Today Report saved by ${userName} (Calls: ${!isNaN(callVal) ? callVal : 0}, Amount: ₹${!isNaN(amtVal) ? amtVal.toLocaleString('en-IN') : 0})`
+          : `Achieved count/metrics saved by ${userName}`
       });
 
       revalidatePath('/admin/departments');
       revalidatePath('/departments/my');
+      revalidatePath('/settings');
 
       return NextResponse.json({ success: true, task: updated });
+    }
+    else if (isSalesTodayReport && (action === 'START' || action === 'PAUSE' || action === 'COMPLETE')) {
+      return NextResponse.json(
+        { error: 'Timer start/stop is disabled for the permanent "Today Report" task. Please fill Call Reached, Amount Reached & Remark and click Save.' },
+        { status: 400 }
+      );
     }
     else if (action === 'START') {
       if (task.status === 'IN_PROGRESS') {

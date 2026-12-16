@@ -9,6 +9,7 @@ import DashboardLayoutClient from '@/components/dashboard/DashboardLayoutClient'
 import PendingApprovalsFloatingWidget from '@/components/dashboard/PendingApprovalsFloatingWidget';
 import BirthdayRobotWidget from '@/components/dashboard/BirthdayRobotWidget';
 import TaskAssignmentNotifier from '@/components/dashboard/TaskAssignmentNotifier';
+import SalesTodayReportPrompt from '@/components/dashboard/SalesTodayReportPrompt';
 
 export default async function DashboardLayout({
   children,
@@ -105,6 +106,7 @@ export default async function DashboardLayout({
 
       {/* Background + Desktop Task Assignment Alerts */}
       <TaskAssignmentNotifier userId={user.id} userRole={user.role.name} />
+      <SalesTodayReportPrompt userId={user.id} />
     </DashboardLayoutClient>
   );
 }

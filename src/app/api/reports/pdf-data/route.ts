@@ -4,6 +4,7 @@ import { getSession } from '@/lib/auth/jwt';
 import { parseChecklistFromDesc } from '@/lib/task-checklist';
 import { sumNonWorkingBreakSeconds, getIstDateString, type BreakLikeEntry } from '@/lib/date/ist';
 import { syncAutoCheckouts } from '@/lib/attendance-auto-checkout';
+import { isPermanentSalesTodayReportTask } from '@/lib/sales-today-report-helpers';
 import { hasDataAnalystAccess } from '@/lib/auth/data-analyst';
 import type {
   PdfCategoryCard,
@@ -145,10 +146,11 @@ function parseTaskMeta(task: {
   const amountTarget = numTag(desc, 'TARGET_AMOUNT') || (task.title.toLowerCase().includes('sales') || task.title.toLowerCase().includes('amount') ? numTag(desc, 'TARGET') : 0);
   const amountAchieved = numTag(desc, 'ACHIEVED_AMOUNT') || (task.title.toLowerCase().includes('sales') || task.title.toLowerCase().includes('amount') ? numTag(desc, 'ACHIEVED') : 0);
 
+  const isSalesReport = isPermanentSalesTodayReportTask(task);
   const subTargets = shortTarget + longTarget + postTarget + carouselTarget + bannerTarget + thumbnailTarget;
   const subAchieved = shortAchieved + longAchieved + postAchieved + carouselAchieved + bannerAchieved + thumbnailAchieved;
 
-  const target = numTag(desc, 'TARGET') || subTargets || 1;
+  const target = numTag(desc, 'TARGET') || subTargets || (isSalesReport ? 0 : 1);
   let achieved = numTag(desc, 'ACHIEVED') || callsAchieved || subAchieved || 0;
   if ((task.status === 'COMPLETED' || task.status === 'VERIFIED') && achieved === 0 && target > 0) {
     achieved = target;
@@ -877,13 +879,17 @@ export async function GET(request: Request) {
       );
 
       const statusInfo = resolveTaskStatusInfo(task, meta, todayStr);
+      const isSalesRepRow = isPermanentSalesTodayReportTask(task);
+      const countLabel = isSalesRepRow
+        ? `Calls: ${meta.callsAchieved} | Rs.${meta.amountAchieved.toLocaleString('en-IN')}`
+        : `${meta.achieved} / ${meta.target}`;
       keyTasks.push({
         title: meta.taskName,
         taskType: meta.taskType,
         timeline: meta.timelineType,
         assignees: assigneeNames,
         status: statusInfo.label,
-        countLabel: `${meta.achieved} / ${meta.target}`,
+        countLabel,
         checklistLines,
         remark: meta.remark || '-',
       });

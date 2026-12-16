@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { verifyToken, getCachedUser } from '@/lib/auth/jwt';
 import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { syncDailyTasksForToday } from '@/lib/daily-tasks';
+import { ensureSalesTodayReportTasksForToday } from '@/lib/sales-today-report';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 import { ensureHrDepartment } from '@/lib/departments/hr';
 import { resolveDepartmentTaskTypeMap } from '@/lib/task-types';
@@ -26,6 +27,9 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
 
   await ensureHrDepartment();
   await syncDailyTasksForToday();
+  await ensureSalesTodayReportTasksForToday().catch((err) =>
+    console.error('Failed to ensure Sales Today Report tasks:', err)
+  );
 
   // Parallelize all main queries including user and department data
   const [currentUser, parentDepartments, allModules, allUsers, allReports, allTasks] = await withDbRetry(() =>

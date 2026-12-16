@@ -29,6 +29,7 @@ import RecurringTasksTab from '@/components/settings/RecurringTasksTab';
 import MailSettingsTab from '@/components/settings/MailSettingsTab';
 import TaskTypesSettingsTab from '@/components/settings/TaskTypesSettingsTab';
 import MeetingMomsTab from '@/components/settings/MeetingMomsTab';
+import SalesTodayReportsTab from '@/components/settings/SalesTodayReportsTab';
 import { useTheme } from '@/lib/theme';
 
 function extractLocalPhoneDigits(raw: string | null | undefined): string {
@@ -228,6 +229,7 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
   const isSuperAdminOrGlobal = ['SUPER_ADMIN', 'ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'].includes(userRoleName);
   const isNoticeAdmin = ['SUPER_ADMIN', 'ADMIN', 'SUPERADMIN', 'CEO'].includes(userRoleName);
   const isSocialMediaManager = (userRoleName === 'DEPARTMENT_MANAGER' || userRoleName === 'MANAGER' || userRoleName === 'SUPER_MANAGER') && allUserDeptNames.some((n) => n.includes('social'));
+  const isSalesDeptUser = allUserDeptNames.some((n) => n.includes('sales') || n.includes('recovery'));
   const isSEODepartment = allUserDeptNames.some((n) => n.includes('seo'));
   const canAccessSocialMediaTabs = isSuperAdminOrGlobal || isSocialMediaManager;
 
@@ -243,6 +245,9 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
   }
   baseTabs.push('History');
   baseTabs.push('Meeting MOM');
+  if (isSuperAdminOrGlobal || isSalesDeptUser) {
+    baseTabs.push('Sales Today Report');
+  }
   const socialMediaTabs = ['Social Channel', 'Ad Creative', 'Brand', 'Podcast'];
 
   const availableTabs = [...baseTabs];
@@ -745,6 +750,13 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
         {activeTab === 'Meeting MOM' && (
           <div className="col-span-12">
             <MeetingMomsTab />
+          </div>
+        )}
+
+        {/* Render Sales Today Report Tab Content */}
+        {activeTab === 'Sales Today Report' && (isSuperAdminOrGlobal || isSalesDeptUser) && (
+          <div className="col-span-12">
+            <SalesTodayReportsTab />
           </div>
         )}
 

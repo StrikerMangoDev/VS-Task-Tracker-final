@@ -9,7 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '@/components/ui/dialog';
 import { KpiCard } from '@/components/dashboard/KpiCard';
 import { format, startOfMonth, endOfMonth, addDays, subDays } from 'date-fns';
-import { Eye, Pencil, Calendar, LayoutDashboard, FileText, CheckCircle2, AlertCircle, PlusCircle, Target, Users, Play, CheckCircle, Pause, Trash2, Clock, Filter, History, ChevronDown, Check, Search, X, AlertTriangle, ClipboardList, Download, RotateCcw, Copy } from 'lucide-react';
+import { Eye, Pencil, Calendar, LayoutDashboard, FileText, CheckCircle2, AlertCircle, PlusCircle, Target, Users, Play, CheckCircle, Pause, Trash2, Clock, Filter, History, ChevronDown, Check, Search, X, AlertTriangle, ClipboardList, Download, RotateCcw, Copy, Lock, Pin } from 'lucide-react';
 import { cn, adjustDueDateTime } from '@/lib/utils';
 import { sumNonWorkingBreakSeconds, getIstDateString } from '@/lib/date/ist';
 import { hasDataAnalystAccess } from '@/lib/auth/data-analyst';
@@ -19,6 +19,7 @@ import { TaskBlockersSection, parseBlockersFromDesc } from '@/components/TaskBlo
 import { TaskKeyPointsEditor, TaskChecklistInteractiveView, parseChecklistFromDesc, encodeChecklistIntoDesc, TaskChecklistItem } from '@/components/TaskChecklistSection';
 import { downloadDepartmentReportPdf, PdfReportData, ReportPeriodType } from '@/lib/monthly-report-pdf';
 import { buildTodayShortReportText } from '@/lib/today-report-text';
+import { isPermanentSalesTodayReportTask, parseSalesTodayReportMetrics } from '@/lib/sales-today-report-helpers';
 
 function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, currentUserId, isSales = false, isSEO = false, departmentName = '', onEditTask, onDeleteTask, onHistoryTask, onNotify }: any) {
   // Only the assigned user can start/pause/complete or fill achievements/remarks
@@ -27,6 +28,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
   );
   const effectiveReadOnly = isReadOnly || !isAssignedToCurrentUser;
 
+  const isSalesTodayReport = isPermanentSalesTodayReportTask(task);
   const isSEODepartment = isSEO || (modules || []).some((m: any) => (m.name || '').toLowerCase().includes('seo')) || (task.title || '').toLowerCase().includes('seo') || (task.description || '').toLowerCase().includes('seo');
   const isEcommerceDepartment = (modules || []).some((m: any) => (m.name || '').toLowerCase().includes('commerce')) || (task.title || '').toLowerCase().includes('commerce') || (task.description || '').toLowerCase().includes('commerce');
   const isSocialDept = isSales ? false : ((departmentName || '').toLowerCase().includes('social') || (modules || []).some((m: any) => (m.name || '').toLowerCase().includes('social')) || (task.description || '').toLowerCase().includes('social'));
@@ -270,6 +272,16 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
 
   const handleSaveAchieved = async () => {
     if (effectiveReadOnly) return;
+    if (isSalesTodayReport) {
+      if (callAchieved.trim() === '' || amountAchieved.trim() === '') {
+        if (onNotify) onNotify('Please fill both Call Reached and Amount Reached before saving Today Report.', { type: 'error', title: 'Mandatory Fields' });
+        return;
+      }
+      if (Number(callAchieved) < 0 || Number(amountAchieved) < 0) {
+        if (onNotify) onNotify('Call Reached and Amount Reached cannot be negative.', { type: 'error', title: 'Invalid Values' });
+        return;
+      }
+    }
     const hasAny = achievedVal || callAchieved || amountAchieved || shortAchieved || longAchieved || postAchieved || carouselAchieved || bannerAchieved || thumbnailAchieved;
     if (!hasAny && !remark?.trim()) return;
     setIsSavingAchieved(true);
@@ -291,12 +303,18 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
           remark
         })
       });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.error || 'Failed to save achieved values');
+        throw new Error(data.error || 'Failed to save achieved values');
       }
       setIsAchievedSaved(true);
-      onStatusChange();
+      if (data.task?.status) {
+        setCurrentStatus(data.task.status);
+      }
+      if (isSalesTodayReport && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sales-today-report-saved', { detail: data.task }));
+      }
+      onStatusChange(data.task);
     } catch (err: any) {
       console.error('Save achieved error:', err);
       if (!effectiveReadOnly) {
@@ -308,7 +326,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
     }
   };
 
-  const isAdditionalTask = (() => {
+  const isAdditionalTask = isSalesTodayReport ? false : (() => {
     if (isStandardTaskDepartment || isSEODepartment || isEcommerceDepartment) return true;
     const mod = modules?.find((m: any) => m.id === details.moduleId);
     if (mod && (mod.name.toLowerCase().includes('additional') || mod.name.toLowerCase().includes('seo') || mod.name.toLowerCase().includes('commerce'))) return true;
@@ -323,12 +341,12 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
     return false;
   })();
 
-  const isCreativeSub = !isAdditionalTask && (
+  const isCreativeSub = !isSalesTodayReport && !isAdditionalTask && (
     !!(details.postTarget || details.carouselTarget || details.bannerTarget || details.thumbnailTarget) ||
     task.title?.toLowerCase().includes('graphic') ||
     task.title?.toLowerCase().includes('creative')
   );
-  const isVideoSub = !isAdditionalTask && !isCreativeSub && (
+  const isVideoSub = !isSalesTodayReport && !isAdditionalTask && !isCreativeSub && (
     !!(details.shortTarget || details.longTarget) || 
     (!isSales && (resolvedChannelName || task.title?.toLowerCase().includes('social') || task.title?.toLowerCase().includes('video')))
   );
@@ -342,7 +360,16 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
             <h3 className="font-black text-2xl text-gray-900 tracking-tight">
               {task.title.replace('Daily Target: ', '')}
             </h3>
-            {details.target !== null && details.target !== undefined && (
+            {isSalesTodayReport ? (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="bg-amber-100 text-amber-900 font-bold text-xs px-3 py-1 rounded-full border border-amber-300 inline-flex items-center gap-1">
+                  <Lock className="h-3 w-3" /> Permanent Daily Report
+                </span>
+                <span className="bg-orange-100 text-orange-800 font-bold text-xs px-2.5 py-1 rounded-full border border-orange-300 inline-flex items-center gap-1">
+                  <Pin className="h-3 w-3" /> Pinned
+                </span>
+              </div>
+            ) : details.target !== null && details.target !== undefined && (
               parseInt(details.target, 10) > 0 ? (
                 <span className="bg-amber-100/90 text-amber-800 font-extrabold text-sm px-4 py-1.5 rounded-full border border-amber-200 shadow-sm flex items-center gap-2">
                   <span>Target: {details.target}</span>
@@ -369,7 +396,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
                 Channel: {resolvedChannelName}
               </span>
             )}
-            {onEditTask && (
+            {onEditTask && !isSalesTodayReport && (
               <Button
                 size="sm"
                 variant="outline"
@@ -390,7 +417,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
                 <History className="h-3.5 w-3.5" /> History
               </Button>
             )}
-            {onDeleteTask && (
+            {onDeleteTask && !isSalesTodayReport && (
               <Button
                 size="sm"
                 variant="outline"
@@ -405,12 +432,14 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
 
         {/* Live Timer Box & Status Controls */}
         <div className="flex items-center gap-4 flex-wrap">
-          <div className="flex items-center gap-3 bg-gray-900 text-white px-5 py-2.5 rounded-2xl shadow-md border border-gray-800">
-            <span className="text-xs font-bold uppercase tracking-wider text-gray-400">Time Taken</span>
-            <span className={`font-mono text-2xl font-black tracking-widest ${currentStatus === 'IN_PROGRESS' ? 'text-amber-400 animate-pulse' : 'text-white'}`}>
-              {formatTime(elapsed)}
-            </span>
-          </div>
+          {!isSalesTodayReport && (
+            <div className="flex items-center gap-3 bg-gray-900 text-white px-5 py-2.5 rounded-2xl shadow-md border border-gray-800">
+              <span className="text-xs font-bold uppercase tracking-wider text-gray-400">Time Taken</span>
+              <span className={`font-mono text-2xl font-black tracking-widest ${currentStatus === 'IN_PROGRESS' ? 'text-amber-400 animate-pulse' : 'text-white'}`}>
+                {formatTime(elapsed)}
+              </span>
+            </div>
+          )}
 
           {(() => {
             const desc = task.description || '';
@@ -562,7 +591,19 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
             );
           })()}
 
-          {isFutureTask ? (
+          {isSalesTodayReport ? (
+            <div className="flex items-center gap-2">
+              {currentStatus === 'COMPLETED' || currentStatus === 'VERIFIED' || isAchievedSaved ? (
+                <span className="bg-green-100 text-green-800 px-5 py-2.5 rounded-2xl text-sm font-extrabold flex items-center border border-green-300">
+                  <CheckCircle className="w-5 h-5 mr-2 text-green-600" /> Report Saved
+                </span>
+              ) : (
+                <span className="bg-amber-100 text-amber-900 px-5 py-2.5 rounded-2xl text-sm font-extrabold flex items-center border border-amber-300">
+                  📋 {effectiveReadOnly ? 'Pending Submission' : 'Fill & Save Today Report'}
+                </span>
+              )}
+            </div>
+          ) : isFutureTask ? (
             <span className="bg-amber-100 text-amber-900 px-5 py-3 rounded-2xl text-sm font-extrabold border border-amber-200 shadow-sm flex items-center gap-2">
               📅 Scheduled for {format(new Date(task.dueDate), 'dd MMM yyyy')}
             </span>
@@ -650,13 +691,15 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
       </div>
 
       {/* Task Key Points & Checklist */}
-      <TaskChecklistInteractiveView
-        taskId={task.id}
-        initialItems={parseChecklistFromDesc(task.description || '')}
-        currentUserId={currentUserId}
-        isReadOnly={effectiveReadOnly}
-        onUpdate={onStatusChange}
-      />
+      {!isSalesTodayReport && (
+        <TaskChecklistInteractiveView
+          taskId={task.id}
+          initialItems={parseChecklistFromDesc(task.description || '')}
+          currentUserId={currentUserId}
+          isReadOnly={effectiveReadOnly}
+          onUpdate={onStatusChange}
+        />
+      )}
 
       {/* Task Description & Guidelines (if provided) */}
       {details.description && (
@@ -870,7 +913,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
                 </div>
               </div>
             </>
-          ) : (!isSales || resolvedChannelName || (details.channelId && details.channelId !== 'NONE')) ? (
+          ) : (!isSalesTodayReport && (!isSales || resolvedChannelName || (details.channelId && details.channelId !== 'NONE'))) ? (
             <div className="md:col-span-5 flex flex-col gap-1.5">
               <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">
                 {resolvedChannelName ? `${resolvedChannelName} Target Achieved` : 'Target Achieved'}
@@ -900,7 +943,9 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
           ) : (
             <>
               <div className="md:col-span-3 flex flex-col gap-1.5">
-                <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">Call Reached</label>
+                <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">
+                  Call Reached{isSalesTodayReport && <span className="text-red-500 ml-0.5">*</span>}
+                </label>
                 <input 
                   type="number"
                   placeholder={effectiveReadOnly ? (callAchieved ? "" : "Not entered yet") : "Enter total calls..."}
@@ -914,7 +959,9 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
               </div>
 
               <div className="md:col-span-3 flex flex-col gap-1.5">
-                <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">Amount Reached (₹)</label>
+                <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">
+                  Amount Reached (₹){isSalesTodayReport && <span className="text-red-500 ml-0.5">*</span>}
+                </label>
                 <input 
                   type="number"
                   placeholder={effectiveReadOnly ? (amountAchieved ? "" : "Not entered yet") : "Enter total amount..."}
@@ -929,7 +976,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
             </>
           )}
 
-          <div className={isAdditionalTask ? "md:col-span-5 flex flex-col gap-1.5" : (isVideoSub || isCreativeSub) ? "md:col-span-2 flex flex-col gap-1.5" : (!isSales || resolvedChannelName || (details.channelId && details.channelId !== 'NONE')) ? "md:col-span-5 flex flex-col gap-1.5" : "md:col-span-4 flex flex-col gap-1.5"}>
+          <div className={isAdditionalTask ? "md:col-span-5 flex flex-col gap-1.5" : (isVideoSub || isCreativeSub) ? "md:col-span-2 flex flex-col gap-1.5" : (!isSalesTodayReport && (!isSales || resolvedChannelName || (details.channelId && details.channelId !== 'NONE'))) ? "md:col-span-5 flex flex-col gap-1.5" : "md:col-span-4 flex flex-col gap-1.5"}>
             <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">Remark</label>
             <input 
               type="text"
@@ -962,7 +1009,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
               <Button
                 type="button"
                 onClick={handleSaveAchieved}
-                disabled={isSavingAchieved || (!achievedVal && !callAchieved && !amountAchieved && !shortAchieved && !longAchieved && !postAchieved && !carouselAchieved && !bannerAchieved && !thumbnailAchieved && !remark?.trim())}
+                disabled={isSavingAchieved || (isSalesTodayReport ? (callAchieved.trim() === '' || amountAchieved.trim() === '') : (!achievedVal && !callAchieved && !amountAchieved && !shortAchieved && !longAchieved && !postAchieved && !carouselAchieved && !bannerAchieved && !thumbnailAchieved && !remark?.trim()))}
                 className="h-12 w-full bg-emerald-600 hover:bg-emerald-700 text-white text-base font-extrabold rounded-xl shadow-md transition-all flex items-center justify-center gap-2"
               >
                 Save
@@ -1351,6 +1398,20 @@ export default function TeamReportDashboard({
   useEffect(() => {
     setLocalTasks(tasks);
   }, [tasks]);
+
+  useEffect(() => {
+    const handleSalesTodayReportSaved = (event: Event) => {
+      const updatedTask = (event as CustomEvent)?.detail;
+      if (updatedTask?.id) {
+        setLocalTasks((prev: any[]) =>
+          prev.map((t: any) => (t.id === updatedTask.id ? { ...t, ...updatedTask } : t))
+        );
+      }
+      router.refresh();
+    };
+    window.addEventListener('sales-today-report-saved', handleSalesTodayReportSaved);
+    return () => window.removeEventListener('sales-today-report-saved', handleSalesTodayReportSaved);
+  }, [router]);
 
   const handleTaskStatusChange = (updatedTask?: any, syncedTasks?: Array<{ id: string; description: string }>) => {
     const syncedDescMap = new Map((syncedTasks || []).map((s) => [s.id, s.description]));
@@ -2246,16 +2307,17 @@ export default function TeamReportDashboard({
         achVal = targetVal;
       }
 
+      const isSalesReportTask = isPermanentSalesTodayReportTask(t);
       const isCall = desc.includes('CHANNEL:call') || desc.includes('Call Target');
       const isAmount = desc.includes('CHANNEL:amount') || desc.includes('Amount Target');
 
-      const isCreative = (
+      const isCreative = !isSalesReportTask && (
         postT > 0 || carouselT > 0 || thumbT > 0 || bannerT > 0 || postA > 0 || carouselA > 0 || thumbA > 0 || bannerA > 0 ||
         titleLower.includes('creative') || descLower.includes('creative') ||
         titleLower.includes('graphic') || descLower.includes('graphic')
       );
 
-      const isVideo = !isCreative && !isCall && !isAmount && (
+      const isVideo = !isSalesReportTask && !isCreative && !isCall && !isAmount && (
         shortT > 0 || longT > 0 || shortA > 0 || longA > 0 ||
         titleLower.includes('video') || descLower.includes('video') ||
         titleLower.includes('social channel') || descLower.includes('social channel') ||
@@ -2263,21 +2325,28 @@ export default function TeamReportDashboard({
         (!isSalesDepartment && (title.startsWith('Daily Target:') || title.startsWith('Task:')))
       );
 
-      if (isCall) {
-        callTarget += targetVal;
-        const callAchMatch = desc.match(/ACHIEVED_CALL:(\d+)/) || desc.match(/ACHIEVED:(\d+)/);
-        if (callAchMatch && callAchMatch[1]) {
-          callAchieved += parseInt(callAchMatch[1], 10);
-        } else if (t.status === 'COMPLETED' || t.status === 'VERIFIED') {
-          callAchieved += targetVal;
+      if (isSalesReportTask) {
+        const metrics = parseSalesTodayReportMetrics(t);
+        callAchieved += metrics.callReached;
+        amountAchieved += metrics.amountReached;
+      } else if (isCall || isAmount) {
+        if (isCall) {
+          callTarget += targetVal;
+          const callAchMatch = desc.match(/ACHIEVED_CALL:(\d+)/) || desc.match(/ACHIEVED:(\d+)/);
+          if (callAchMatch && callAchMatch[1]) {
+            callAchieved += parseInt(callAchMatch[1], 10);
+          } else if (t.status === 'COMPLETED' || t.status === 'VERIFIED') {
+            callAchieved += targetVal;
+          }
         }
-      } else if (isAmount) {
-        amountTarget += targetVal;
-        const amtAchMatch = desc.match(/ACHIEVED_AMOUNT:(\d+)/) || desc.match(/ACHIEVED:(\d+)/);
-        if (amtAchMatch && amtAchMatch[1]) {
-          amountAchieved += parseInt(amtAchMatch[1], 10);
-        } else if (t.status === 'COMPLETED' || t.status === 'VERIFIED') {
-          amountAchieved += targetVal;
+        if (isAmount) {
+          amountTarget += targetVal;
+          const amtAchMatch = desc.match(/ACHIEVED_AMOUNT:(\d+)/) || desc.match(/ACHIEVED:(\d+)/);
+          if (amtAchMatch && amtAchMatch[1]) {
+            amountAchieved += parseInt(amtAchMatch[1], 10);
+          } else if (t.status === 'COMPLETED' || t.status === 'VERIFIED') {
+            amountAchieved += targetVal;
+          }
         }
       } else if (isCreative) {
         const effTarget = targetVal > 0 ? targetVal : (postT + carouselT + thumbT + bannerT);
@@ -3995,7 +4064,7 @@ export default function TeamReportDashboard({
 
     const userTasks = filteredTasks.filter((t: any) => {
       if (t.assignedToId !== userId) return false;
-      if (moduleId && !t.description?.includes(`MODULE:${moduleId}`)) return false;
+      if (moduleId && !isTaskForModule(t, moduleId)) return false;
       return true;
     });
 
@@ -6407,33 +6476,51 @@ export default function TeamReportDashboard({
                             )}
 
                             {/* Calls (Sales) */}
-                            {perf.callTarget > 0 && (
+                            {(perf.callTarget > 0 || perf.callAchieved > 0) && (
                               <div className="bg-slate-800/60 backdrop-blur-md border border-slate-700/60 p-4 rounded-xl flex flex-col justify-between">
-                                <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">CALL TARGET</div>
+                                <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">CALL REACHED</div>
                                 <div className="flex items-baseline justify-between mt-3">
-                                  <span className="text-xl font-black text-white">{perf.callAchieved} / {perf.callTarget}</span>
-                                  <span className={cn(
-                                    "text-xs font-bold px-2.5 py-1 rounded-md",
-                                    perf.callPending === 0 ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"
-                                  )}>
-                                    {perf.callPending === 0 ? 'Completed' : `⚠️ ${perf.callPending} Pending`}
+                                  <span className="text-xl font-black text-white">
+                                    {perf.callTarget > 0 ? `${perf.callAchieved} / ${perf.callTarget}` : perf.callAchieved}
                                   </span>
+                                  {perf.callTarget > 0 ? (
+                                    <span className={cn(
+                                      "text-xs font-bold px-2.5 py-1 rounded-md",
+                                      perf.callPending === 0 ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"
+                                    )}>
+                                      {perf.callPending === 0 ? 'Completed' : `⚠️ ${perf.callPending} Pending`}
+                                    </span>
+                                  ) : (
+                                    <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-blue-500/20 text-blue-300">
+                                      Total Reached
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             )}
 
                             {/* Amount (Sales) */}
-                            {perf.amountTarget > 0 && (
+                            {(perf.amountTarget > 0 || perf.amountAchieved > 0) && (
                               <div className="bg-slate-800/60 backdrop-blur-md border border-slate-700/60 p-4 rounded-xl flex flex-col justify-between">
-                                <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">AMOUNT TARGET</div>
+                                <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">AMOUNT RECEIVED</div>
                                 <div className="flex items-baseline justify-between mt-3">
-                                  <span className="text-lg font-black text-white">₹{perf.amountAchieved.toLocaleString('en-IN')} / ₹{perf.amountTarget.toLocaleString('en-IN')}</span>
-                                  <span className={cn(
-                                    "text-xs font-bold px-2.5 py-1 rounded-md",
-                                    perf.amountPending === 0 ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"
-                                  )}>
-                                    {perf.amountPending === 0 ? 'Completed' : `⚠️ ₹${perf.amountPending.toLocaleString('en-IN')} Pending`}
+                                  <span className="text-lg font-black text-white">
+                                    {perf.amountTarget > 0
+                                      ? `₹${perf.amountAchieved.toLocaleString('en-IN')} / ₹${perf.amountTarget.toLocaleString('en-IN')}`
+                                      : `₹${perf.amountAchieved.toLocaleString('en-IN')}`}
                                   </span>
+                                  {perf.amountTarget > 0 ? (
+                                    <span className={cn(
+                                      "text-xs font-bold px-2.5 py-1 rounded-md",
+                                      perf.amountPending === 0 ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"
+                                    )}>
+                                      {perf.amountPending === 0 ? 'Completed' : `⚠️ ₹${perf.amountPending.toLocaleString('en-IN')} Pending`}
+                                    </span>
+                                  ) : (
+                                    <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-emerald-500/20 text-emerald-300">
+                                      Received
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             )}
@@ -6611,6 +6698,23 @@ export default function TeamReportDashboard({
                                               const isDailyMissed = isDaily && isPastDate && !isDoneOnDate;
                                               const isProjectOverdue = !isDaily && Boolean(!isCompleted && taskDueStr && todayStr > taskDueStr);
                                               const isOverdue = isDailyMissed || isProjectOverdue;
+
+                                              const isSalesReportRow = isPermanentSalesTodayReportTask(t);
+                                              if (isSalesReportRow) {
+                                                const metrics = parseSalesTodayReportMetrics(t);
+                                                if (metrics.isSaved) {
+                                                  return (
+                                                    <div className="flex flex-wrap items-center justify-center gap-1">
+                                                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-500/20 text-blue-200 font-bold text-[11px] border border-blue-500/30">
+                                                        📞 {metrics.callReached.toLocaleString('en-IN')} Calls
+                                                      </span>
+                                                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 font-bold text-[11px] border border-emerald-500/30">
+                                                        ₹{metrics.amountReached.toLocaleString('en-IN')}
+                                                      </span>
+                                                    </div>
+                                                  );
+                                                }
+                                              }
 
                                               if (hasNumericTarget) {
                                                 if (achievedNum >= targetNum) {
@@ -6859,40 +6963,126 @@ export default function TeamReportDashboard({
         };
 
         return (
-          <div className="grid gap-4 md:grid-cols-4">
-            <KpiCard
-              title="To Do Task"
-              value={toDoCount}
-              icon={<FileText className="h-5 w-5 text-gray-500" />}
-              className="col-span-1 border-t-4 border-t-gray-400"
-              actionLabel="View To Do"
-              onActionClick={() => openStatusInTeamPerformance('ASSIGNED')}
-            />
-            <KpiCard
-              title="In Progress"
-              value={inProgressCount}
-              icon={<Target className="h-5 w-5 text-blue-500" />}
-              className="col-span-1 border-t-4 border-t-blue-500"
-              actionLabel="View In Progress"
-              onActionClick={() => openStatusInTeamPerformance('IN_PROGRESS')}
-            />
-            <KpiCard
-              title="Complete"
-              value={completeCount}
-              icon={<CheckCircle2 className="h-5 w-5 text-green-500" />}
-              className="col-span-1 border-t-4 border-t-green-500"
-              actionLabel="View Complete"
-              onActionClick={() => openStatusInTeamPerformance('COMPLETED')}
-            />
-            <KpiCard
-              title="Due Task"
-              value={dueDisplayValue}
-              icon={<AlertCircle className="h-5 w-5 text-red-500" />}
-              className="col-span-1 border-t-4 border-t-red-500"
-              actionLabel="View Due"
-              onActionClick={() => openStatusInTeamPerformance('OVERDUE')}
-            />
-          </div>
+          <>
+            <div className="grid gap-4 md:grid-cols-4">
+              <KpiCard
+                title="To Do Task"
+                value={toDoCount}
+                icon={<FileText className="h-5 w-5 text-gray-500" />}
+                className="col-span-1 border-t-4 border-t-gray-400"
+                actionLabel="View To Do"
+                onActionClick={() => openStatusInTeamPerformance('ASSIGNED')}
+              />
+              <KpiCard
+                title="In Progress"
+                value={inProgressCount}
+                icon={<Target className="h-5 w-5 text-blue-500" />}
+                className="col-span-1 border-t-4 border-t-blue-500"
+                actionLabel="View In Progress"
+                onActionClick={() => openStatusInTeamPerformance('IN_PROGRESS')}
+              />
+              <KpiCard
+                title="Complete"
+                value={completeCount}
+                icon={<CheckCircle2 className="h-5 w-5 text-green-500" />}
+                className="col-span-1 border-t-4 border-t-green-500"
+                actionLabel="View Complete"
+                onActionClick={() => openStatusInTeamPerformance('COMPLETED')}
+              />
+              <KpiCard
+                title="Due Task"
+                value={dueDisplayValue}
+                icon={<AlertCircle className="h-5 w-5 text-red-500" />}
+                className="col-span-1 border-t-4 border-t-red-500"
+                actionLabel="View Due"
+                onActionClick={() => openStatusInTeamPerformance('OVERDUE')}
+              />
+            </div>
+
+            {isSalesDepartment && (() => {
+              let totalSalesCalls = 0;
+              let totalSalesAmt = 0;
+              const memberReportRows: Array<{ id: string; name: string; calls: number; amount: number }> = [];
+              const byMemberMap = new Map<string, { id: string; name: string; calls: number; amount: number }>();
+
+              kpiTasks.forEach((t: any) => {
+                const desc = t.description || '';
+                const isTodayRep = isPermanentSalesTodayReportTask(t);
+                const callMatch = desc.match(/ACHIEVED_CALL:(\d+)/);
+                const amtMatch = desc.match(/ACHIEVED_AMOUNT:(\d+)/);
+                const cVal = callMatch?.[1] ? parseInt(callMatch[1], 10) : 0;
+                const aVal = amtMatch?.[1] ? parseInt(amtMatch[1], 10) : 0;
+                if (!isTodayRep && cVal === 0 && aVal === 0) return;
+
+                totalSalesCalls += cVal;
+                totalSalesAmt += aVal;
+
+                const uid = t.assignedTo?.id || t.assignedToId;
+                const uname = t.assignedTo?.name || (teamMembers || []).find((m: any) => m.id === uid)?.name || 'Member';
+                if (uid && (cVal > 0 || aVal > 0 || isTodayRep)) {
+                  const prev = byMemberMap.get(uid) || { id: uid, name: uname, calls: 0, amount: 0 };
+                  prev.calls += cVal;
+                  prev.amount += aVal;
+                  byMemberMap.set(uid, prev);
+                }
+              });
+
+              byMemberMap.forEach((v) => {
+                if (v.calls > 0 || v.amount > 0) memberReportRows.push(v);
+              });
+
+              return (
+                <div className={cn(
+                  "rounded-2xl p-4 sm:p-5 border transition-all",
+                  isSimple
+                    ? "bg-white border-[#E8E5DF] shadow-xs"
+                    : isLuxury
+                      ? "bg-white/35 backdrop-blur-xl border-white/60 shadow-lg"
+                      : "glass-card bg-white/80 border-amber-200/70 shadow-sm"
+                )}>
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#A47148]">
+                        Sales Today Report Summary ({dateFilter === 'Today' ? format(new Date(), 'dd MMM yyyy') : dateFilter})
+                      </div>
+                      <p className="text-xs text-gray-600 font-medium">
+                        Total calls reached and amount received from Sales Today Report & tasks.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <div className="px-4 py-2.5 rounded-xl bg-blue-50 border border-blue-200 flex items-center gap-3">
+                        <div>
+                          <div className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700">Total Call Reached</div>
+                          <div className="text-xl font-black text-blue-950">{totalSalesCalls.toLocaleString('en-IN')}</div>
+                        </div>
+                      </div>
+                      <div className="px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-3">
+                        <div>
+                          <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Total Amount Received</div>
+                          <div className="text-xl font-black text-emerald-950">₹{totalSalesAmt.toLocaleString('en-IN')}</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  {memberReportRows.length > 0 && (
+                    <div className="mt-3 pt-3 border-t border-black/10 flex flex-wrap gap-2">
+                      {memberReportRows.map((mr) => (
+                        <span
+                          key={mr.id}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50/90 text-gray-800 border border-amber-200/80"
+                        >
+                          <span>{mr.name}:</span>
+                          <span className="text-blue-700">{mr.calls.toLocaleString('en-IN')} Calls</span>
+                          <span className="text-gray-400">•</span>
+                          <span className="text-emerald-700">₹{mr.amount.toLocaleString('en-IN')}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </>
         );
       })()}
 
@@ -7037,12 +7227,16 @@ export default function TeamReportDashboard({
                               <>
                                 {completedTasks.map((t: any) => {
                                   const { taskType, taskName, forClient, target, achieved } = parseTaskTitleDetails(t);
+                                  const isSalesRep = isPermanentSalesTodayReportTask(t);
+                                  const repMetrics = isSalesRep ? parseSalesTodayReportMetrics(t) : null;
                                   return (
                                     <li key={t.id}>
                                       <span className="font-semibold text-gray-900">{taskType}</span>
                                       {isSEODepartment && forClient && <> for <span className="font-semibold text-[#A47148]">{forClient}</span></>}
                                       {taskName && taskName !== taskType && <> - <span className="text-gray-800">{taskName}</span></>}
-                                      {target > 0 && achieved > 0 && achieved !== target ? (
+                                      {isSalesRep && repMetrics ? (
+                                        <> ({t.assignedTo?.name || 'Member'}: <span className="font-semibold text-blue-700">{repMetrics.callReached} Calls</span>, <span className="font-semibold text-green-700">₹{repMetrics.amountReached.toLocaleString('en-IN')}</span>)</>
+                                      ) : target > 0 && achieved > 0 && achieved !== target ? (
                                         <> (Target: <span className="font-semibold text-gray-900">{target}</span>, Achieved: <span className="font-semibold text-green-700">{achieved}</span>)</>
                                       ) : target > 0 ? (
                                         <> (Target: <span className="font-semibold text-gray-900">{target}</span>)</>
@@ -7707,8 +7901,19 @@ export default function TeamReportDashboard({
                           );
                         }
 
-                        return nonCoreTasks.map((task: any) => {
+                        const sortedNonCoreTasks = [...nonCoreTasks].sort((a: any, b: any) => {
+                          const aReport = isPermanentSalesTodayReportTask(a) ? 1 : 0;
+                          const bReport = isPermanentSalesTodayReportTask(b) ? 1 : 0;
+                          if (aReport !== bReport) return bReport - aReport;
+                          const aPinned = a.isPinned ? 1 : 0;
+                          const bPinned = b.isPinned ? 1 : 0;
+                          return bPinned - aPinned;
+                        });
+
+                        return sortedNonCoreTasks.map((task: any) => {
                           const { brandName, taskType, taskName, assignBy, forClient, target, startDate, timelineType, timelineDisplay, weekDays, monthStartDay, monthEndDay } = parseTaskTitleDetails(task);
+                          const isSalesTodayReportRow = isPermanentSalesTodayReportTask(task);
+                          const salesReportMetrics = isSalesTodayReportRow ? parseSalesTodayReportMetrics(task) : null;
                           const assignedUser = task.assignedTo || (teamMembers || []).find((m: any) => m.id === task.assignedToId);
                           const taskModuleId = task.description?.match(/MODULE:([^|\s]+)/)?.[1];
                           const taskModuleObj = effectiveModules.find((m: any) => m.id === taskModuleId);
@@ -7726,7 +7931,24 @@ export default function TeamReportDashboard({
                               <td className="p-3 font-semibold text-gray-900">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span>{taskName}</span>
-                                  {showModuleBadge && (
+                                  {(isSalesTodayReportRow || task.isPinned) && (
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 border border-orange-300">
+                                      <Pin className="h-2.5 w-2.5" /> Pinned
+                                    </span>
+                                  )}
+                                  {isSalesTodayReportRow && (
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                                      <Lock className="h-2.5 w-2.5" /> Permanent
+                                    </span>
+                                  )}
+                                  {salesReportMetrics && salesReportMetrics.isSaved && (
+                                    <span className="inline-flex items-center gap-1.5 text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                      <span>Calls: {salesReportMetrics.callReached}</span>
+                                      <span>•</span>
+                                      <span>₹{salesReportMetrics.amountReached.toLocaleString('en-IN')}</span>
+                                    </span>
+                                  )}
+                                  {showModuleBadge && !isSalesTodayReportRow && (
                                     <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-amber-50 text-[#A47148] border border-amber-200/80">
                                       {moduleBadgeName}
                                     </span>
@@ -7899,7 +8121,7 @@ export default function TeamReportDashboard({
                                         <DialogTitle className="text-xl md:text-2xl font-bold text-gray-900 flex items-center justify-between pr-8">
                                           <span>Task Details & Action</span>
                                           <div className="flex items-center gap-2">
-                                            {isManager && (!isStoppedTask(task) || isAdmin) && (
+                                            {isManager && !isSalesTodayReportRow && (!isStoppedTask(task) || isAdmin) && (
                                               <Button 
                                                 size="sm" 
                                                 variant="outline"
@@ -7918,7 +8140,7 @@ export default function TeamReportDashboard({
                                             >
                                               <History className="h-3.5 w-3.5" /> History
                                             </Button>
-                                            {isManager && (
+                                            {isManager && !isSalesTodayReportRow && (
                                               <Button 
                                                 size="sm" 
                                                 variant="outline"
@@ -8014,8 +8236,8 @@ export default function TeamReportDashboard({
                                             isSales={isSalesDepartment}
                                             currentUserId={currentUserId}
                                             isReadOnly={task.assignedToId !== currentUserId && task.assignedTo?.id !== currentUserId}
-                                            onEditTask={isManager ? handleOpenEditModal : undefined}
-                                            onDeleteTask={isManager ? handleOpenDeleteModal : undefined}
+                                            onEditTask={isManager && !isSalesTodayReportRow ? handleOpenEditModal : undefined}
+                                            onDeleteTask={isManager && !isSalesTodayReportRow ? handleOpenDeleteModal : undefined}
                                             onHistoryTask={handleOpenHistoryModal}
                                             onStatusChange={handleTaskStatusChange}
                                             onNotify={showPopupMessage}
@@ -8033,7 +8255,7 @@ export default function TeamReportDashboard({
                                   >
                                     <History className="h-4 w-4" />
                                   </Button>
-                                  {isManager && (
+                                  {isManager && !isSalesTodayReportRow && (
                                     <Button 
                                       variant="ghost" 
                                       size="icon" 
@@ -8044,7 +8266,7 @@ export default function TeamReportDashboard({
                                       <Pencil className="h-4 w-4" />
                                     </Button>
                                   )}
-                                  {isManager && (
+                                  {isManager && !isSalesTodayReportRow && (
                                     <Button 
                                       variant="ghost" 
                                       size="icon" 

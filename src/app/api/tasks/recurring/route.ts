@@ -4,6 +4,7 @@ import { getSession } from '@/lib/auth/jwt';
 import { format } from 'date-fns';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 import { getIstDateString } from '@/lib/date/ist';
+import { SALES_TODAY_REPORT_TAG } from '@/lib/sales-today-report';
 
 export async function GET(request: Request) {
   try {
@@ -30,7 +31,8 @@ export async function GET(request: Request) {
       frequency: { in: ['DAILY', 'WEEKLY', 'MONTHLY'] },
       isSystem: false,
       NOT: [
-        { title: { in: ['Daily Meeting', 'Team Report'] } }
+        { title: { in: ['Daily Meeting', 'Team Report'] } },
+        { description: { contains: SALES_TODAY_REPORT_TAG } }
       ]
     };
 
