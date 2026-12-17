@@ -7187,7 +7187,7 @@ export default function TeamReportDashboard({
                 });
 
                 const completedChecklistEntries: Array<{ key: string; itemText: string; completedByName: string; taskLabel: string }> = [];
-                const pendingChecklistEntries: Array<{ key: string; itemText: string; taskLabel: string }> = [];
+                const pendingChecklistEntries: Array<{ key: string; itemText: string; assignedToName: string; taskLabel: string }> = [];
                 const seenChecklistKeys = new Set<string>();
 
                 filteredForChecklist.forEach((t) => {
@@ -7200,6 +7200,7 @@ export default function TeamReportDashboard({
                   const taskLabel =
                     (isSEODepartment && forClient ? `${forClient} - ` : '') +
                     (taskName && taskName !== taskType ? `${taskType}: ${taskName}` : (taskType || taskName || 'Task'));
+                  const assigneeName = t.assignedTo?.name || 'Member';
 
                   items.forEach((item) => {
                     const dedupKey = `${groupKey}::${item.id}`;
@@ -7209,18 +7210,26 @@ export default function TeamReportDashboard({
                       completedChecklistEntries.push({
                         key: dedupKey,
                         itemText: item.text,
-                        completedByName: item.completedByName || t.assignedTo?.name || 'Member',
+                        completedByName: item.completedByName || assigneeName,
                         taskLabel
                       });
                     } else {
                       pendingChecklistEntries.push({
                         key: dedupKey,
                         itemText: item.text,
+                        assignedToName: assigneeName,
                         taskLabel
                       });
                     }
                   });
                 });
+
+                const completedTasks = filteredForChecklist.filter(
+                  (t) => t.status === 'COMPLETED' || t.status === 'VERIFIED'
+                );
+                const pendingTasks = filteredForChecklist.filter(
+                  (t) => t.status !== 'COMPLETED' && t.status !== 'VERIFIED'
+                );
 
                 return (
                   <>
@@ -7228,74 +7237,34 @@ export default function TeamReportDashboard({
                       <h4 className="text-xs font-bold text-green-800 flex items-center mb-2.5">
                         <CheckCircle2 className="h-4 w-4 mr-1.5 text-green-600 shrink-0" /> Key Completed Work
                       </h4>
-                      <ul className="text-xs text-gray-700 list-disc pl-4 space-y-2 leading-relaxed">
-                        {isStandardTaskDepartment || isSEODepartment || isEcommerceDepartment || isSalesDepartment ? (
-                          (() => {
-                            const completedTasks = localTasks.filter((t: any) => {
-                              if (t.title?.startsWith('Daily Target:') && !isSalesDepartment) return false;
-                              const isDeptTask = t.isSystem || t.title === 'Team Report' || t.title === 'Daily Meeting' || t.title?.toLowerCase().includes('meeting');
-                              if (isDeptTask) return false;
-                              if (!isTaskForModule(t, moduleFilter)) return false;
-                              if (!isTaskInDateFilter(t)) return false;
-                              if (selectedMemberId !== 'all') {
-                                const isAssigned = t.assignedTo?.id === selectedMemberId || t.assignedToId === selectedMemberId;
-                                if (!isAssigned) return false;
-                              }
-                              if (searchMember.trim()) {
-                                const query = searchMember.toLowerCase();
-                                const userName = t.assignedTo?.name?.toLowerCase() || '';
-                                if (!userName.includes(query)) return false;
-                              }
-                              return t.status === 'COMPLETED' || t.status === 'VERIFIED';
-                            });
-
-                            if (completedTasks.length === 0 && completedChecklistEntries.length === 0) {
-                              return <li><span className="font-semibold text-gray-900">0</span> {departmentName} completed</li>;
-                            }
-
-                            return (
-                              <>
-                                {completedTasks.map((t: any) => {
-                                  const { taskType, taskName, forClient, target, achieved } = parseTaskTitleDetails(t);
-                                  const isSalesRep = isPermanentSalesTodayReportTask(t);
-                                  const repMetrics = isSalesRep ? parseSalesTodayReportMetrics(t) : null;
-                                  return (
-                                    <li key={t.id}>
-                                      <span className="font-semibold text-gray-900">{taskType}</span>
-                                      {isSEODepartment && forClient && <> for <span className="font-semibold text-[#A47148]">{forClient}</span></>}
-                                      {taskName && taskName !== taskType && <> - <span className="text-gray-800">{taskName}</span></>}
-                                      {isSalesRep && repMetrics ? (
-                                        <> ({t.assignedTo?.name || 'Member'}: <span className="font-semibold text-blue-700">{repMetrics.callReached} Calls</span>, <span className="font-semibold text-green-700">₹{repMetrics.amountReached.toLocaleString('en-IN')}</span>)</>
-                                      ) : target > 0 && achieved > 0 && achieved !== target ? (
-                                        <> (Target: <span className="font-semibold text-gray-900">{target}</span>, Achieved: <span className="font-semibold text-green-700">{achieved}</span>)</>
-                                      ) : target > 0 ? (
-                                        <> (Target: <span className="font-semibold text-gray-900">{target}</span>)</>
-                                      ) : achieved > 0 ? (
-                                        <> (Achieved: <span className="font-semibold text-green-700">{achieved}</span>)</>
-                                      ) : null}
-                                      {' is completed'}
-                                    </li>
-                                  );
-                                })}
-                                {completedChecklistEntries.map((entry) => (
-                                  <li key={`chk-${entry.key}`}>
-                                    <span className="font-semibold text-emerald-800">✓ {entry.itemText}</span>
-                                    {' '}
-                                    <span className="text-gray-600">({entry.taskLabel})</span>
-                                    {' '}
-                                    <span className="font-semibold text-emerald-700">— by {entry.completedByName}</span>
-                                  </li>
-                                ))}
-                              </>
-                            );
-                          })()
+                      <ul className="text-xs text-gray-700 list-disc pl-4 space-y-2 leading-relaxed max-h-56 overflow-y-auto pr-2">
+                        {completedTasks.length === 0 && completedChecklistEntries.length === 0 ? (
+                          <li><span className="font-semibold text-gray-900">0</span> {departmentName} completed</li>
                         ) : (
                           <>
-                            {moduleSummaries.map((m: any) => (
-                              <li key={m.name}>
-                                <span className="font-semibold text-gray-900">{m.achieved}</span> {m.name} completed
-                              </li>
-                            ))}
+                            {completedTasks.map((t: any) => {
+                              const { taskType, taskName, forClient, target, achieved } = parseTaskTitleDetails(t);
+                              const isSalesRep = isPermanentSalesTodayReportTask(t);
+                              const repMetrics = isSalesRep ? parseSalesTodayReportMetrics(t) : null;
+                              const assigneeName = t.assignedTo?.name || 'Member';
+                              return (
+                                <li key={t.id}>
+                                  {achieved > 0 && !isSalesRep && (
+                                    <><span className="font-bold text-green-700">{achieved}</span>{' '}</>
+                                  )}
+                                  <span className="font-semibold text-gray-900">{taskType}</span>
+                                  {isSEODepartment && forClient && <> for <span className="font-semibold text-[#A47148]">{forClient}</span></>}
+                                  {taskName && taskName !== taskType && <> - <span className="text-gray-800">{taskName}</span></>}
+                                  {isSalesRep && repMetrics ? (
+                                    <> (<span className="font-semibold text-blue-700">{repMetrics.callReached} Calls</span>, <span className="font-semibold text-green-700">₹{repMetrics.amountReached.toLocaleString('en-IN')}</span>)</>
+                                  ) : target > 0 && achieved !== target ? (
+                                    <> (Target: <span className="font-semibold text-gray-900">{target}</span>)</>
+                                  ) : null}
+                                  {' completed — '}
+                                  <span className="font-semibold text-gray-900">Assigned to {assigneeName}</span>
+                                </li>
+                              );
+                            })}
                             {completedChecklistEntries.map((entry) => (
                               <li key={`chk-${entry.key}`}>
                                 <span className="font-semibold text-emerald-800">✓ {entry.itemText}</span>
@@ -7314,72 +7283,37 @@ export default function TeamReportDashboard({
                       <h4 className="text-xs font-bold text-amber-800 flex items-center mb-2.5">
                         <AlertCircle className="h-4 w-4 mr-1.5 text-amber-600 shrink-0" /> Pending / Delayed
                       </h4>
-                      <ul className="text-xs text-gray-700 list-disc pl-4 space-y-2 leading-relaxed">
-                        {isStandardTaskDepartment || isSEODepartment || isEcommerceDepartment || isSalesDepartment ? (
-                          (() => {
-                            const pendingTasks = localTasks.filter((t: any) => {
-                              if (t.title?.startsWith('Daily Target:') && !isSalesDepartment) return false;
-                              const isDeptTask = t.isSystem || t.title === 'Team Report' || t.title === 'Daily Meeting' || t.title?.toLowerCase().includes('meeting');
-                              if (isDeptTask) return false;
-                              if (!isTaskForModule(t, moduleFilter)) return false;
-                              if (!isTaskInDateFilter(t)) return false;
-                              if (selectedMemberId !== 'all') {
-                                const isAssigned = t.assignedTo?.id === selectedMemberId || t.assignedToId === selectedMemberId;
-                                if (!isAssigned) return false;
-                              }
-                              if (searchMember.trim()) {
-                                const query = searchMember.toLowerCase();
-                                const userName = t.assignedTo?.name?.toLowerCase() || '';
-                                if (!userName.includes(query)) return false;
-                              }
-                              return t.status !== 'COMPLETED' && t.status !== 'VERIFIED';
-                            });
-
-                            if (pendingTasks.length === 0 && pendingChecklistEntries.length === 0) {
-                              return <li className="text-green-700 font-medium">No pending tasks!</li>;
-                            }
-
-                            return (
-                              <>
-                                {pendingTasks.map((t: any) => {
-                                  const { taskType, taskName, forClient, target } = parseTaskTitleDetails(t);
-                                  return (
-                                    <li key={t.id}>
-                                      <span className="font-semibold text-amber-900">{taskType}</span>
-                                      {isSEODepartment && forClient && <> for <span className="font-semibold text-[#A47148]">{forClient}</span></>}
-                                      {taskName && taskName !== taskType && <> - <span className="text-gray-800">{taskName}</span></>}
-                                      {target > 0 && <> (Target: <span className="font-semibold text-gray-900">{target}</span>)</>}
-                                      {' is pending'}
-                                    </li>
-                                  );
-                                })}
-                                {pendingChecklistEntries.map((entry) => (
-                                  <li key={`chk-pend-${entry.key}`}>
-                                    <span className="font-semibold text-amber-800">○ {entry.itemText}</span>
-                                    {' '}
-                                    <span className="text-gray-600">({entry.taskLabel} checklist pending)</span>
-                                  </li>
-                                ))}
-                              </>
-                            );
-                          })()
+                      <ul className="text-xs text-gray-700 list-disc pl-4 space-y-2 leading-relaxed max-h-56 overflow-y-auto pr-2">
+                        {pendingTasks.length === 0 && pendingChecklistEntries.length === 0 ? (
+                          <li className="text-green-700 font-medium">No pending tasks!</li>
                         ) : (
                           <>
-                            {moduleSummaries.filter((m: any) => m.pending > 0).map((m: any) => (
-                              <li key={m.name}>
-                                <span className="font-semibold text-amber-900">{m.pending}</span> {m.name} pending
-                              </li>
-                            ))}
+                            {pendingTasks.map((t: any) => {
+                              const { taskType, taskName, forClient, target, achieved } = parseTaskTitleDetails(t);
+                              const assigneeName = t.assignedTo?.name || 'Member';
+                              const remainingTarget = target > 0 ? Math.max(1, target - achieved) : null;
+                              return (
+                                <li key={t.id}>
+                                  {remainingTarget !== null && (
+                                    <><span className="font-bold text-amber-900">{remainingTarget}</span>{' '}</>
+                                  )}
+                                  <span className="font-semibold text-amber-900">{taskType}</span>
+                                  {isSEODepartment && forClient && <> for <span className="font-semibold text-[#A47148]">{forClient}</span></>}
+                                  {taskName && taskName !== taskType && <> - <span className="text-gray-800">{taskName}</span></>}
+                                  {' pending — '}
+                                  <span className="font-semibold text-gray-900">Assigned to {assigneeName}</span>
+                                </li>
+                              );
+                            })}
                             {pendingChecklistEntries.map((entry) => (
                               <li key={`chk-pend-${entry.key}`}>
                                 <span className="font-semibold text-amber-800">○ {entry.itemText}</span>
                                 {' '}
                                 <span className="text-gray-600">({entry.taskLabel} checklist pending)</span>
+                                {' — '}
+                                <span className="font-semibold text-gray-900">Assigned to {entry.assignedToName}</span>
                               </li>
                             ))}
-                            {moduleSummaries.every((m: any) => m.pending === 0) && pendingChecklistEntries.length === 0 && (
-                              <li className="text-green-700 font-medium">No pending tasks!</li>
-                            )}
                           </>
                         )}
                       </ul>
