@@ -341,15 +341,10 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
     return false;
   })();
 
-  const isCreativeSub = !isSalesTodayReport && !isAdditionalTask && (
-    !!(details.postTarget || details.carouselTarget || details.bannerTarget || details.thumbnailTarget) ||
-    task.title?.toLowerCase().includes('graphic') ||
-    task.title?.toLowerCase().includes('creative')
-  );
-  const isVideoSub = !isSalesTodayReport && !isAdditionalTask && !isCreativeSub && (
-    !!(details.shortTarget || details.longTarget) || 
-    (!isSales && (resolvedChannelName || task.title?.toLowerCase().includes('social') || task.title?.toLowerCase().includes('video')))
-  );
+  const isCreativeSub = !isSalesTodayReport && !isAdditionalTask &&
+    Boolean(details.postTarget || details.carouselTarget || details.bannerTarget || details.thumbnailTarget);
+  const isVideoSub = !isSalesTodayReport && !isAdditionalTask && !isCreativeSub &&
+    Boolean(details.shortTarget || details.longTarget);
 
   return (
     <div className="bg-white border border-gray-200/90 rounded-3xl p-6 md:p-8 shadow-xl mb-6 w-full flex flex-col gap-6 transition-all hover:shadow-2xl">
@@ -918,7 +913,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
           ) : !isSalesTodayReport ? (
             <div className="md:col-span-5 flex flex-col gap-1.5">
               <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">
-                {resolvedChannelName ? `${resolvedChannelName} Target Achieved` : 'Target Achieved'}
+                Target Achieved
               </label>
               <input 
                 type="number"
@@ -3785,10 +3780,11 @@ export default function TeamReportDashboard({
       descModuleMatch?.[1] && (modules || []).some((m: any) => m.id === descModuleMatch[1])
     );
 
-    if (!t.description?.includes('MODULE:') || !matchesKnownModule) {
+    if (!t.description?.includes('MODULE:') || !matchesKnownModule || (isSocialMediaDepartment && effectiveModules.length <= 1)) {
       if (
         isStandardTaskDepartment || 
         isEcommerceDepartment || 
+        isSocialMediaDepartment ||
         (modules && modules.length <= 1) || 
         targetModuleId === (modules?.[0]?.id)
       ) {
@@ -3798,12 +3794,21 @@ export default function TeamReportDashboard({
     return false;
   };
 
-  const effectiveModules = (modules || []).filter((m: any) => {
+  const rawFilteredModules = (modules || []).filter((m: any) => {
     if (isSocialMediaDepartment && m.name?.toLowerCase().trim() === 'graphics') {
       return false;
     }
     return true;
   });
+
+  const effectiveModules = (() => {
+    if (!isSocialMediaDepartment || rawFilteredModules.length === 0) {
+      return rawFilteredModules;
+    }
+    const socialOnly = rawFilteredModules.find((m: any) => m.name?.toLowerCase().trim() === 'social media');
+    if (socialOnly) return [socialOnly];
+    return [{ ...rawFilteredModules[0], name: 'Social Media' }];
+  })();
 
   const activeModuleObj = effectiveModules.find((m: any) => m.id === moduleFilter);
   const activeModuleName = activeModuleObj?.name?.toLowerCase();
@@ -7708,66 +7713,6 @@ export default function TeamReportDashboard({
       {/* ===================== VIEW 2: TEAM PERFORMANCE (3rd Image) ===================== */}
       {departmentView === 'team_performance' && (
       <div className="space-y-6 animate-in fade-in-50 duration-200">
-        {/* Module Switcher Tabs (only shown when department has multiple modules) */}
-        {effectiveModules.length > 1 && (
-          <div className={cn(
-            "flex items-center justify-between overflow-x-auto p-2.5 rounded-2xl transition-all",
-            isSimple 
-              ? "bg-white border border-[#E8E5DF] shadow-xs" 
-              : "bg-white/20 backdrop-blur-md border border-white/30 shadow-sm"
-          )}>
-            <div className="flex items-center gap-2">
-              {(isSocialMediaDepartment || isSalesDepartment) && (
-                <button 
-                  onClick={() => setModuleFilter('all')}
-                  className={`px-4 py-2 text-sm font-medium rounded-lg transition-all ${
-                    moduleFilter === 'all' 
-                      ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs font-bold' : 'bg-[#A47148] text-white shadow-sm font-bold') 
-                      : (isSimple ? 'bg-[#F0ECE4] text-gray-700 hover:bg-[#E8E5DF]' : 'bg-white/40 text-gray-700 hover:bg-white/80')
-                  }`}
-                >
-                  All
-                </button>
-              )}
-              {coreModules.map((m: any) => (
-                <button 
-                  key={m.id} 
-                  onClick={() => setModuleFilter(m.id)}
-                  className={`px-4 py-2 text-sm font-medium rounded-lg transition-all ${
-                    moduleFilter === m.id 
-                      ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs font-bold' : 'bg-[#A47148] text-white shadow-sm font-bold') 
-                      : (isSimple ? 'bg-[#F0ECE4] text-gray-700 hover:bg-[#E8E5DF]' : 'bg-white/40 text-gray-700 hover:bg-white/80')
-                  }`}
-                >
-                  {m.name}
-                </button>
-              ))}
-            </div>
-
-            {otherModules.length > 0 && (
-              <div className={cn(
-                "flex items-center gap-2 border-l pl-4 ml-auto",
-                isSimple ? "border-[#E8E5DF]" : "border-gray-300/50"
-              )}>
-                <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mr-1">Other Modules:</span>
-                {otherModules.map((m: any) => (
-                  <button 
-                    key={m.id} 
-                    onClick={() => setModuleFilter(m.id)}
-                    className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all ${
-                      moduleFilter === m.id 
-                        ? (isSimple ? 'bg-[#DE5B49] text-white shadow-xs' : 'bg-[#A47148] text-white shadow-sm font-bold') 
-                        : (isSimple ? 'bg-[#FFEBE6] text-[#DE5B49] hover:bg-[#FFDDD6]' : 'bg-white/40 text-gray-700 hover:bg-white/80')
-                    }`}
-                  >
-                    {m.name}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
         {/* Team Performance Table */}
         <div className={cn(
           "rounded-2xl overflow-hidden",
@@ -7941,7 +7886,9 @@ export default function TeamReportDashboard({
                           const salesReportMetrics = isSalesTodayReportRow ? parseSalesTodayReportMetrics(task) : null;
                           const assignedUser = task.assignedTo || (teamMembers || []).find((m: any) => m.id === task.assignedToId);
                           const taskModuleId = task.description?.match(/MODULE:([^|\s]+)/)?.[1];
-                          const taskModuleObj = effectiveModules.find((m: any) => m.id === taskModuleId);
+                          const taskModuleObj =
+                            effectiveModules.find((m: any) => m.id === taskModuleId) ||
+                            (isSocialMediaDepartment ? effectiveModules[0] : undefined);
                           const moduleBadgeName = taskModuleObj?.name;
                           const showModuleBadge = moduleFilter === 'all' && moduleBadgeName && !taskName.toLowerCase().includes(moduleBadgeName.toLowerCase());
 

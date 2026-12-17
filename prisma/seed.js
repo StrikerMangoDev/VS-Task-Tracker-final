@@ -69,7 +69,7 @@ async function main() {
   }
   
   // Modules for Social Media
-  const smModules = ['Ad Creative', 'Social Channels', 'Brand', 'Podcast'];
+  const smModules = ['Social Media'];
   const smModuleRecords = [];
   for (const modName of smModules) {
     const mod = await prisma.module.create({
