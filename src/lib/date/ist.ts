@@ -125,6 +125,13 @@ export interface BreakLikeEntry {
   durationSeconds?: number | null;
   mom?: string | null;
   countsAsWorkingTime?: boolean | null;
+  isCheckoutGap?: boolean | null;
+}
+
+export function isCheckoutGapBreak(entry: BreakLikeEntry | null | undefined): boolean {
+  if (!entry) return false;
+  if (entry.isCheckoutGap === true) return true;
+  return (entry.type || '').trim().toLowerCase() === 'check-out pause';
 }
 
 export function isMeetingBreakType(type: string | null | undefined, countsAsWorkingTime?: boolean | null): boolean {

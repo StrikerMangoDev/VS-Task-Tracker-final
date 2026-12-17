@@ -18,7 +18,7 @@ import { TaskHistoryDialog } from '@/components/TaskHistoryDialog';
 import { TaskBlockersSection, parseBlockersFromDesc } from '@/components/TaskBlockersSection';
 import { TaskKeyPointsEditor, TaskChecklistInteractiveView, parseChecklistFromDesc, encodeChecklistIntoDesc, TaskChecklistItem } from '@/components/TaskChecklistSection';
 import { downloadDepartmentReportPdf, PdfReportData, ReportPeriodType } from '@/lib/monthly-report-pdf';
-import { buildTodayShortReportText } from '@/lib/today-report-text';
+import { buildTodayShortReportText, buildTodayShortReportHtml } from '@/lib/today-report-text';
 import { isPermanentSalesTodayReportTask, parseSalesTodayReportMetrics } from '@/lib/sales-today-report-helpers';
 
 function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, currentUserId, isSales = false, isSEO = false, departmentName = '', onEditTask, onDeleteTask, onHistoryTask, onNotify }: any) {
@@ -291,9 +291,9 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'SAVE_ACHIEVED',
-          achieved: achievedVal || callAchieved,
-          callAchieved: achievedVal || callAchieved,
-          amountAchieved,
+          achieved: isSalesTodayReport ? (callAchieved || achievedVal) : (achievedVal || callAchieved),
+          callAchieved: isSalesTodayReport ? callAchieved : undefined,
+          amountAchieved: isSalesTodayReport ? amountAchieved : undefined,
           shortAchieved,
           longAchieved,
           postAchieved,
@@ -452,6 +452,8 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
               display = wMatch ? `Weekly (${wMatch[1].trim()})` : 'Weekly';
             } else if (tType === 'MONTHLY') {
               display = mMatch ? `Monthly (Day ${mMatch[1]})` : 'Monthly';
+            } else if (tType === 'CUSTOM') {
+              display = 'Custom';
             }
 
             if (tType === 'DAILY') {
@@ -913,7 +915,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
                 </div>
               </div>
             </>
-          ) : (!isSalesTodayReport && (!isSales || resolvedChannelName || (details.channelId && details.channelId !== 'NONE'))) ? (
+          ) : !isSalesTodayReport ? (
             <div className="md:col-span-5 flex flex-col gap-1.5">
               <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">
                 {resolvedChannelName ? `${resolvedChannelName} Target Achieved` : 'Target Achieved'}
@@ -976,7 +978,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
             </>
           )}
 
-          <div className={isAdditionalTask ? "md:col-span-5 flex flex-col gap-1.5" : (isVideoSub || isCreativeSub) ? "md:col-span-2 flex flex-col gap-1.5" : (!isSalesTodayReport && (!isSales || resolvedChannelName || (details.channelId && details.channelId !== 'NONE'))) ? "md:col-span-5 flex flex-col gap-1.5" : "md:col-span-4 flex flex-col gap-1.5"}>
+          <div className={isAdditionalTask ? "md:col-span-5 flex flex-col gap-1.5" : (isVideoSub || isCreativeSub) ? "md:col-span-2 flex flex-col gap-1.5" : !isSalesTodayReport ? "md:col-span-5 flex flex-col gap-1.5" : "md:col-span-4 flex flex-col gap-1.5"}>
             <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">Remark</label>
             <input 
               type="text"
@@ -1677,7 +1679,19 @@ export default function TeamReportDashboard({
       }
 
       const formatted = buildTodayShortReportText(json);
-      if (navigator.clipboard?.writeText) {
+      const formattedHtml = buildTodayShortReportHtml(json);
+      if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+        try {
+          await navigator.clipboard.write([
+            new ClipboardItem({
+              'text/html': new Blob([formattedHtml], { type: 'text/html' }),
+              'text/plain': new Blob([formatted], { type: 'text/plain' }),
+            }),
+          ]);
+        } catch {
+          await navigator.clipboard.writeText(formatted);
+        }
+      } else if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(formatted);
       } else {
         const ta = document.createElement('textarea');
@@ -2936,7 +2950,7 @@ export default function TeamReportDashboard({
       assignedToIds: (currentUserRole === 'TEAM_MEMBER' && currentUserId) ? [currentUserId] : [],
       startDate: `${format(new Date(), 'yyyy-MM-dd')}T10:00`,
       dueDate: `${format(new Date(), 'yyyy-MM-dd')}T19:00`,
-      timelineType: 'DAILY',
+      timelineType: 'CUSTOM',
       weekDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'],
       monthDay: new Date().getDate() || 1,
       target: 0 
@@ -2962,7 +2976,7 @@ export default function TeamReportDashboard({
         assignedToIds: (currentUserRole === 'TEAM_MEMBER' && currentUserId) ? [currentUserId] : [],
         startDate: `${todayStr}T10:00`,
         dueDate: `${todayStr}T19:00`,
-        timelineType: 'DAILY',
+        timelineType: 'CUSTOM',
         weekDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'],
         monthDay: new Date(todayStr).getDate() || 1,
         target: 0 
@@ -3172,7 +3186,7 @@ export default function TeamReportDashboard({
           target: isNaN(parseInt(r.target as any, 10)) ? 0 : Math.max(0, parseInt(r.target as any, 10)),
           startDate: (r.timelineType === 'DAILY' || r.timelineType === 'WEEKLY' || r.timelineType === 'MONTHLY') ? `${format(new Date(), 'yyyy-MM-dd')}T10:00:00` : (r.startDate ? new Date(r.startDate).toISOString() : new Date().toISOString()),
           dueDate: (r.timelineType === 'DAILY' || r.timelineType === 'WEEKLY' || r.timelineType === 'MONTHLY') ? undefined : (r.dueDate ? new Date(r.dueDate).toISOString() : undefined),
-          timelineType: r.timelineType || 'DAILY',
+          timelineType: r.timelineType || 'CUSTOM',
           weekDays: r.timelineType === 'WEEKLY' ? (r.weekDays?.length > 0 ? r.weekDays : ['MON', 'TUE', 'WED']) : [],
           monthStartDay: r.timelineType === 'MONTHLY' ? (r.monthStartDay || r.monthDay || 1) : undefined,
           monthEndDay: r.timelineType === 'MONTHLY' ? (r.monthEndDay || r.monthStartDay || r.monthDay || 1) : undefined,
@@ -3206,8 +3220,8 @@ export default function TeamReportDashboard({
         assignedToId: currentUserRole === 'TEAM_MEMBER' ? currentUserId : '', 
         assignedToIds: (currentUserRole === 'TEAM_MEMBER' && currentUserId) ? [currentUserId] : [],
         startDate: `${todayStr}T10:00`,
-        dueDate: '', 
-        timelineType: 'DAILY',
+        dueDate: `${todayStr}T19:00`, 
+        timelineType: 'CUSTOM',
         weekDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'],
         monthDay: new Date(todayStr).getDate() || 1,
         target: 0 
@@ -5693,10 +5707,11 @@ export default function TeamReportDashboard({
         {/* Performance Calendar Modal */}
         <Dialog open={perfCalendarOpen} onOpenChange={setPerfCalendarOpen}>
           <DialogContent 
+            showCloseButton={false}
             style={{ backgroundColor: 'rgba(245, 243, 238, 0.55)', backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)' }}
             className="!max-w-[96vw] w-[96vw] !max-h-[94vh] h-[94vh] flex flex-col p-6 rounded-3xl !bg-transparent border border-white/60 shadow-[0_25px_70px_rgba(0,0,0,0.25)] overflow-hidden"
           >
-            <DialogHeader className="pb-3 border-b border-gray-900/10 flex flex-row items-center justify-between shrink-0">
+            <DialogHeader className="pb-3 border-b border-gray-900/10 flex flex-row items-center justify-between gap-4 shrink-0">
               <div>
                 <DialogTitle className="text-2xl font-black text-gray-900 tracking-tight flex items-center gap-2">
                   <Calendar className="h-6 w-6 text-[#CC9630]" /> Team Performance Calendar
@@ -5705,6 +5720,15 @@ export default function TeamReportDashboard({
                   View daily target status (🟢 Achieved vs 🔴 Pending) for any team member.
                 </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setPerfCalendarOpen(false)}
+                aria-label="Close Team Performance Calendar"
+                title="Close"
+                className="h-11 w-11 shrink-0 rounded-full bg-white/95 hover:bg-rose-600 text-rose-600 hover:text-white border-2 border-rose-400 hover:border-rose-600 shadow-[0_4px_16px_rgba(0,0,0,0.28)] ring-2 ring-white/70 flex items-center justify-center transition-all duration-150 cursor-pointer hover:scale-105"
+              >
+                <X className="h-6 w-6 stroke-[2.75]" />
+              </button>
             </DialogHeader>
 
             {/* Controls Bar: User Filter & Month Navigation & Legend */}
@@ -6632,7 +6656,8 @@ export default function TeamReportDashboard({
 
                                       const descRemarkMatch = desc.match(/REMARK:([^|]+)/);
                                       const remarkText = (t.completionRemark || (descRemarkMatch ? descRemarkMatch[1].trim() : '')).trim();
-                                      const hasNumericTarget = targetNum > 0;
+                                      const displayTargetNum = targetNum > 0 ? targetNum : achievedNum;
+                                      const hasNumericTarget = targetNum > 0 || achievedNum > 0;
                                       const isCompleted = t.status === 'COMPLETED' || t.status === 'VERIFIED';
                                       const taskChecklistItems = parseChecklistFromDesc(desc);
                                       const doneChecklistCount = taskChecklistItems.filter((it) => it.completed).length;
@@ -6717,30 +6742,30 @@ export default function TeamReportDashboard({
                                               }
 
                                               if (hasNumericTarget) {
-                                                if (achievedNum >= targetNum) {
+                                                if (achievedNum >= displayTargetNum) {
                                                   return (
                                                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/20 text-emerald-300 font-bold text-xs border border-emerald-500/30 shadow-xs">
-                                                      ✓ {achievedNum} / {targetNum} Achieved
+                                                      ✓ {achievedNum} / {displayTargetNum} Achieved
                                                     </span>
                                                   );
                                                 }
                                                 if (achievedNum > 0) {
                                                   return (
                                                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500/20 text-amber-300 font-bold text-xs border border-amber-500/30 shadow-xs">
-                                                      ⚠️ {achievedNum} / {targetNum}
+                                                      ⚠️ {achievedNum} / {displayTargetNum}
                                                     </span>
                                                   );
                                                 }
                                                 if (!isOverdue) {
                                                   return (
                                                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-500/20 text-indigo-300 font-bold text-xs border border-indigo-500/30 shadow-xs">
-                                                      ⏳ 0 / {targetNum} In Progress
+                                                      ⏳ 0 / {displayTargetNum} In Progress
                                                     </span>
                                                   );
                                                 }
                                                 return (
                                                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-500/20 text-rose-300 font-bold text-xs border border-rose-500/30 shadow-xs">
-                                                    0 / {targetNum} Pending (Overdue)
+                                                    0 / {displayTargetNum} Pending (Overdue)
                                                   </span>
                                                 );
                                               }

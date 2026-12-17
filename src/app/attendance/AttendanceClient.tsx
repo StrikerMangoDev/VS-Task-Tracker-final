@@ -35,7 +35,8 @@ import {
   LogOut,
   Upload,
   MapPin,
-  Mail
+  Mail,
+  Coffee
 } from 'lucide-react';
 import HolidayUploadModal, { HolidayRecord } from '@/components/dashboard/HolidayUploadModal';
 import DepartmentFilterBar from '@/components/dashboard/DepartmentFilterBar';
@@ -69,6 +70,7 @@ import {
   sanitizeBreaksForDate,
   sumNonWorkingBreakSeconds,
   isMeetingBreakType,
+  isCheckoutGapBreak,
 } from '@/lib/date/ist';
 import { buildGoogleMapsUrl, formatShortLocation, getBrowserLocation } from '@/lib/location';
 import { useTheme } from '@/lib/theme';
@@ -446,6 +448,16 @@ export default function AttendanceClient({
     userId: string;
     category: 'overall' | 'lunch' | 'short' | 'tea' | 'meeting';
   } | null>(null);
+  const [breakHistoryModal, setBreakHistoryModal] = useState<{
+    open: boolean;
+    mode: 'day' | 'month';
+    dateStr?: string;
+    category: 'overall' | 'lunch' | 'short' | 'tea' | 'meeting';
+  }>({
+    open: false,
+    mode: 'month',
+    category: 'overall',
+  });
   useEffect(() => {
     setIsMounted(true);
     setNowTick(Date.now());
@@ -577,6 +589,112 @@ export default function AttendanceClient({
     const seconds = totalSec % 60;
     const pad = (n: number) => n.toString().padStart(2, '0');
     return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+  };
+
+  const classifyBreakCategory = (
+    rawType?: string | null,
+    countsAsWorking?: boolean | null
+  ): 'lunch' | 'short' | 'tea' | 'meeting' | 'other' => {
+    if (isMeetingBreakType(rawType, countsAsWorking)) return 'meeting';
+    const t = (rawType || '').toLowerCase();
+    if (t.includes('lunch')) return 'lunch';
+    if (t.includes('short')) return 'short';
+    if (t.includes('tea')) return 'tea';
+    return 'other';
+  };
+
+  const getRecordBreakSummary = (
+    record: AttendanceRecord | undefined,
+    dateStr: string,
+    isTodayDate: boolean
+  ) => {
+    const rawList = sanitizeBreaksForDate(
+      Array.isArray(record?.breaks) ? record.breaks : [],
+      dateStr
+    );
+    const breaksList = rawList.filter((b: any) => !isCheckoutGapBreak(b));
+
+    const liveStartMs = record?.currentBreakStart ? new Date(record.currentBreakStart).getTime() : 0;
+    const hasLiveBreak = Boolean(record?.currentBreakStart && !Number.isNaN(liveStartMs));
+    const liveElapsedSec =
+      hasLiveBreak && isTodayDate && isMounted && nowTick > liveStartMs
+        ? Math.max(0, Math.floor((nowTick - liveStartMs) / 1000))
+        : 0;
+    const liveCat = hasLiveBreak ? classifyBreakCategory(record?.currentBreakType) : null;
+
+    let lunchSec = 0;
+    let shortSec = 0;
+    let teaSec = 0;
+    let meetingSec = 0;
+    let overallBreakSec = 0;
+    let lunchCount = 0;
+    let shortCount = 0;
+    let teaCount = 0;
+    let meetingCount = 0;
+    let overallBreakCount = 0;
+
+    for (const b of breaksList) {
+      const dur = Math.max(0, Number(b.durationSeconds) || 0);
+      const cat = classifyBreakCategory(b.type, b.countsAsWorkingTime);
+      overallBreakSec += dur;
+      overallBreakCount += 1;
+      if (cat === 'meeting') {
+        meetingSec += dur;
+        meetingCount += 1;
+      } else if (cat === 'lunch') {
+        lunchSec += dur;
+        lunchCount += 1;
+      } else if (cat === 'short') {
+        shortSec += dur;
+        shortCount += 1;
+      } else if (cat === 'tea') {
+        teaSec += dur;
+        teaCount += 1;
+      }
+    }
+
+    if (hasLiveBreak) {
+      overallBreakSec += liveElapsedSec;
+      overallBreakCount += 1;
+      if (liveCat === 'meeting') {
+        meetingSec += liveElapsedSec;
+        meetingCount += 1;
+      } else if (liveCat === 'lunch') {
+        lunchSec += liveElapsedSec;
+        lunchCount += 1;
+      } else if (liveCat === 'short') {
+        shortSec += liveElapsedSec;
+        shortCount += 1;
+      } else if (liveCat === 'tea') {
+        teaSec += liveElapsedSec;
+        teaCount += 1;
+      }
+    }
+
+    const summaryButtons: Array<{
+      key: 'overall' | 'lunch' | 'short' | 'tea' | 'meeting';
+      emoji: string;
+      label: string;
+      count: number;
+      seconds: number;
+      tone: 'overall' | 'break' | 'meeting';
+    }> = [
+      { key: 'overall', emoji: '📋', label: 'Overall', count: overallBreakCount, seconds: overallBreakSec, tone: 'overall' },
+      { key: 'lunch', emoji: '🍱', label: 'Lunch Break', count: lunchCount, seconds: lunchSec, tone: 'break' },
+      { key: 'short', emoji: '⏱️', label: 'Short Break', count: shortCount, seconds: shortSec, tone: 'break' },
+      { key: 'tea', emoji: '☕', label: 'Tea Break', count: teaCount, seconds: teaSec, tone: 'break' },
+      { key: 'meeting', emoji: '🤝', label: 'Meeting Working', count: meetingCount, seconds: meetingSec, tone: 'meeting' },
+    ];
+
+    return {
+      breaksList,
+      hasLiveBreak,
+      liveElapsedSec,
+      liveCat,
+      overallBreakCount,
+      overallBreakSec,
+      summaryButtons,
+    };
   };
 
   const formatDurationMinutes = (seconds?: number) => {
@@ -2253,10 +2371,11 @@ export default function AttendanceClient({
                     const isHoliday = computedStatus === 'HOLIDAY';
                     const isAbsent = !record || computedStatus === 'ABSENT';
 
-                    const breaksList = sanitizeBreaksForDate(
+                    const allBreaksList = sanitizeBreaksForDate(
                       Array.isArray(record?.breaks) ? record.breaks : [],
                       selectedSheetDate
                     );
+                    const breaksList = allBreaksList.filter((b: any) => !isCheckoutGapBreak(b));
                     const hasBreaks = breaksList.length > 0;
 
                     return (
@@ -2809,6 +2928,21 @@ export default function AttendanceClient({
                 >
                   Jump to Today
                 </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() =>
+                    setBreakHistoryModal({
+                      open: true,
+                      mode: 'month',
+                      category: 'overall',
+                    })
+                  }
+                  className="h-8 px-2.5 rounded-lg border-amber-300/80 bg-amber-50/80 hover:bg-amber-100 text-amber-900 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                >
+                  <Coffee className="h-3.5 w-3.5 text-[#CC9630]" />
+                  <span>Break History</span>
+                </Button>
               </div>
 
               {/* Legend */}
@@ -3028,6 +3162,42 @@ export default function AttendanceClient({
                             {workInfo.text}
                           </span>
                         </div>
+
+                        {/* Break History Button per day */}
+                        {(() => {
+                          const dayBreakInfo = getRecordBreakSummary(record, dayStr, isDayToday);
+                          return (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setBreakHistoryModal({
+                                  open: true,
+                                  mode: 'day',
+                                  dateStr: dayStr,
+                                  category: 'overall',
+                                });
+                              }}
+                              title="Click to check break count, timing & details for this day"
+                              className={cn(
+                                "w-full flex items-center justify-between px-1.5 py-0.5 rounded border text-[8.5px] font-bold transition-all cursor-pointer",
+                                dayBreakInfo.overallBreakCount > 0 || dayBreakInfo.hasLiveBreak
+                                  ? "bg-orange-50/90 hover:bg-orange-100 text-amber-900 border-amber-300/70"
+                                  : "bg-gray-50/80 hover:bg-gray-100 text-gray-500 border-gray-200/70"
+                              )}
+                            >
+                              <span className="inline-flex items-center gap-1 truncate">
+                                <Coffee className="h-2.5 w-2.5 text-[#CC9630] shrink-0" />
+                                <span>Break History</span>
+                              </span>
+                              <span className="font-mono font-black shrink-0" suppressHydrationWarning>
+                                {dayBreakInfo.overallBreakCount > 0 || dayBreakInfo.hasLiveBreak
+                                  ? `${dayBreakInfo.overallBreakCount} • ${formatDurationMinutes(dayBreakInfo.overallBreakSec)}`
+                                  : '0'}
+                              </span>
+                            </button>
+                          );
+                        })()}
                       </div>
                     ) : isHolidayOff ? (
                       <div className={cn(
@@ -3414,6 +3584,339 @@ export default function AttendanceClient({
         holidays={holidays}
         onHolidaysUpdated={(newHolidays) => setHolidays(newHolidays)}
       />
+
+      {/* Member Break History Modal (Day & Full Month) */}
+      <Dialog
+        open={breakHistoryModal.open}
+        onOpenChange={(open) => setBreakHistoryModal((prev) => ({ ...prev, open }))}
+      >
+        <DialogContent className="max-w-2xl w-[95vw] max-h-[88vh] flex flex-col p-6 rounded-3xl bg-white text-gray-800 shadow-2xl overflow-hidden">
+          {(() => {
+            const modalMode = breakHistoryModal.mode;
+            const activeCategory = breakHistoryModal.category;
+            const targetDateStr = breakHistoryModal.dateStr || todayStr;
+            const activeDateDisplay = /^\d{4}-\d{2}-\d{2}$/.test(targetDateStr)
+              ? `${targetDateStr.slice(8, 10)}-${targetDateStr.slice(5, 7)}-${targetDateStr.slice(0, 4)}`
+              : targetDateStr;
+
+            // Collect month days for selected user
+            const monthStart = startOfMonth(currentMonthDate);
+            const monthEnd = endOfMonth(currentMonthDate);
+            const monthDaysList = eachDayOfInterval({ start: monthStart, end: monthEnd });
+
+            type DayEntry = {
+              dateStr: string;
+              displayDate: string;
+              summary: ReturnType<typeof getRecordBreakSummary>;
+              record: AttendanceRecord;
+            };
+
+            const monthBreakDays: DayEntry[] = [];
+            let monthTotalBreaks = 0;
+            let monthTotalSec = 0;
+            const monthCategoryCounts: Record<'overall' | 'lunch' | 'short' | 'tea' | 'meeting', { count: number; seconds: number }> = {
+              overall: { count: 0, seconds: 0 },
+              lunch: { count: 0, seconds: 0 },
+              short: { count: 0, seconds: 0 },
+              tea: { count: 0, seconds: 0 },
+              meeting: { count: 0, seconds: 0 },
+            };
+
+            for (const d of monthDaysList) {
+              const dStr = format(d, 'yyyy-MM-dd');
+              const rec = attendances[`${selectedUserId}_${dStr}`];
+              if (!rec) continue;
+              const sum = getRecordBreakSummary(rec, dStr, dStr === todayStr);
+              if (sum.overallBreakCount > 0 || sum.hasLiveBreak) {
+                monthBreakDays.push({
+                  dateStr: dStr,
+                  displayDate: `${dStr.slice(8, 10)}-${dStr.slice(5, 7)}-${dStr.slice(0, 4)}`,
+                  summary: sum,
+                  record: rec,
+                });
+              }
+              monthTotalBreaks += sum.overallBreakCount;
+              monthTotalSec += sum.overallBreakSec;
+              for (const btn of sum.summaryButtons) {
+                monthCategoryCounts[btn.key].count += btn.count;
+                monthCategoryCounts[btn.key].seconds += btn.seconds;
+              }
+            }
+
+            const dayRec = attendances[`${selectedUserId}_${targetDateStr}`];
+            const daySum = getRecordBreakSummary(dayRec, targetDateStr, targetDateStr === todayStr);
+
+            const categoryMetaList: Array<{
+              key: 'overall' | 'lunch' | 'short' | 'tea' | 'meeting';
+              emoji: string;
+              label: string;
+              count: number;
+              seconds: number;
+              tone: 'overall' | 'break' | 'meeting';
+            }> =
+              modalMode === 'day'
+                ? daySum.summaryButtons
+                : [
+                    { key: 'overall', emoji: '📋', label: 'Overall', ...monthCategoryCounts.overall, tone: 'overall' },
+                    { key: 'lunch', emoji: '🍱', label: 'Lunch Break', ...monthCategoryCounts.lunch, tone: 'break' },
+                    { key: 'short', emoji: '⏱️', label: 'Short Break', ...monthCategoryCounts.short, tone: 'break' },
+                    { key: 'tea', emoji: '☕', label: 'Tea Break', ...monthCategoryCounts.tea, tone: 'break' },
+                    { key: 'meeting', emoji: '🤝', label: 'Meeting Working', ...monthCategoryCounts.meeting, tone: 'meeting' },
+                  ];
+
+            const dayFilteredBreaks = daySum.breaksList.filter((b: any) =>
+              activeCategory === 'overall'
+                ? true
+                : classifyBreakCategory(b.type, b.countsAsWorkingTime) === activeCategory
+            );
+            const dayShowLive =
+              daySum.hasLiveBreak && (activeCategory === 'overall' || daySum.liveCat === activeCategory);
+
+            return (
+              <>
+                <DialogHeader className="border-b pb-3 shrink-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+                    <div>
+                      <DialogTitle className="text-lg font-black text-gray-900 flex items-center gap-2">
+                        <Coffee className="h-5 w-5 text-[#CC9630]" />
+                        <span>Break History — {selectedUser.name}</span>
+                      </DialogTitle>
+                      <p className="text-xs font-semibold text-gray-500 mt-0.5">
+                        {modalMode === 'day'
+                          ? `Date: ${activeDateDisplay}`
+                          : `Month: ${format(currentMonthDate, 'MMMM yyyy')} • ${monthBreakDays.length} ${monthBreakDays.length === 1 ? 'day' : 'days'} with breaks`}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-xl">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBreakHistoryModal((prev) => ({
+                            ...prev,
+                            mode: 'day',
+                            dateStr: prev.dateStr || todayStr,
+                          }))
+                        }
+                        className={cn(
+                          'px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer',
+                          modalMode === 'day' ? 'bg-white text-amber-800 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+                        )}
+                      >
+                        Day View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBreakHistoryModal((prev) => ({
+                            ...prev,
+                            mode: 'month',
+                          }))
+                        }
+                        className={cn(
+                          'px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer',
+                          modalMode === 'month' ? 'bg-white text-amber-800 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+                        )}
+                      >
+                        Full Month ({format(currentMonthDate, 'MMM')})
+                      </button>
+                    </div>
+                  </div>
+                </DialogHeader>
+
+                {/* Top Summary Stats */}
+                <div className="grid grid-cols-2 gap-3 my-3 shrink-0">
+                  <div className="rounded-2xl bg-amber-50/80 border border-amber-200 px-4 py-2.5">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 block">
+                      Total Breaks Taken
+                    </span>
+                    <span className="text-xl font-black text-amber-950">
+                      {modalMode === 'day' ? daySum.overallBreakCount : monthTotalBreaks}
+                    </span>
+                  </div>
+                  <div className="rounded-2xl bg-slate-50 border border-slate-200 px-4 py-2.5">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-600 block">
+                      Total Break Time
+                    </span>
+                    <span className="text-xl font-black text-slate-900" suppressHydrationWarning>
+                      {formatDurationMinutes(modalMode === 'day' ? daySum.overallBreakSec : monthTotalSec)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 5 Break Category Filter Buttons */}
+                <div className="flex flex-wrap items-center gap-1.5 pb-3 border-b shrink-0">
+                  {categoryMetaList.map((btn) => {
+                    const isActive = activeCategory === btn.key;
+                    return (
+                      <button
+                        key={btn.key}
+                        type="button"
+                        onClick={() =>
+                          setBreakHistoryModal((prev) => ({
+                            ...prev,
+                            category: btn.key,
+                          }))
+                        }
+                        className={cn(
+                          'inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer',
+                          isActive
+                            ? btn.tone === 'meeting'
+                              ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
+                              : btn.tone === 'overall'
+                                ? 'bg-slate-800 text-white border-slate-900 shadow-xs'
+                                : 'bg-amber-600 text-white border-amber-700 shadow-xs'
+                            : btn.tone === 'meeting'
+                              ? 'bg-blue-50 text-blue-900 border-blue-200 hover:bg-blue-100'
+                              : btn.tone === 'overall'
+                                ? 'bg-slate-100 text-slate-800 border-slate-200 hover:bg-slate-200'
+                                : 'bg-amber-50 text-amber-950 border-amber-200 hover:bg-amber-100'
+                        )}
+                      >
+                        <span>{btn.emoji}</span>
+                        <span>{btn.label}</span>
+                        <span className="font-mono text-[11px] opacity-90" suppressHydrationWarning>
+                          ({btn.count} • {formatDurationMinutes(btn.seconds)})
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Scrollable Body */}
+                <div className="flex-1 overflow-y-auto py-3 space-y-2.5 pr-1">
+                  {modalMode === 'day' ? (
+                    dayFilteredBreaks.length === 0 && !dayShowLive ? (
+                      <div className="py-10 text-center text-sm font-semibold text-gray-500">
+                        No breaks recorded for this date.
+                      </div>
+                    ) : (
+                      <>
+                        {dayFilteredBreaks.map((b: any, idx: number) => {
+                          const isMeeting = isMeetingBreakType(b.type, b.countsAsWorkingTime);
+                          return (
+                            <div
+                              key={idx}
+                              className={cn(
+                                'rounded-xl border px-3.5 py-2.5 flex flex-col gap-1',
+                                isMeeting
+                                  ? 'bg-blue-50/70 border-blue-200 text-blue-950'
+                                  : 'bg-amber-50/70 border-amber-200 text-amber-950'
+                              )}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 font-bold text-xs">
+                                  <span>
+                                    {isMeeting
+                                      ? '🤝'
+                                      : b.type?.toLowerCase().includes('lunch')
+                                        ? '🍱'
+                                        : b.type?.toLowerCase().includes('tea')
+                                          ? '☕'
+                                          : '⏱️'}
+                                  </span>
+                                  <span>{b.type || 'Break'}</span>
+                                  <span className="font-mono text-[11px] text-gray-700 font-semibold" suppressHydrationWarning>
+                                    ({formatBreakTimeRange(b.startTime, b.endTime)})
+                                  </span>
+                                </div>
+                                <span
+                                  className={cn(
+                                    'text-xs font-black px-2 py-0.5 rounded-md',
+                                    isMeeting ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-900'
+                                  )}
+                                >
+                                  {formatDurationMinutes(b.durationSeconds)}
+                                  {isMeeting ? ' · Working' : ''}
+                                </span>
+                              </div>
+                              {isMeeting && b.mom && (
+                                <div className="text-[11px] text-blue-900 font-medium pl-6">
+                                  <span className="font-bold">MOM:</span> {b.mom}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        {dayShowLive && dayRec?.currentBreakStart && (
+                          <div className="rounded-xl border border-rose-300 bg-rose-50/80 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-xs font-bold text-rose-900">
+                              <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
+                              <span>{dayRec.currentBreakType || 'Break'} (Ongoing)</span>
+                              <span className="font-mono text-[11px] text-rose-700" suppressHydrationWarning>
+                                Started at {formatTimeOnly(dayRec.currentBreakStart, true)}
+                              </span>
+                            </div>
+                            <span className="text-xs font-black px-2 py-0.5 rounded-md bg-rose-100 text-rose-800" suppressHydrationWarning>
+                              {formatDurationMinutes(daySum.liveElapsedSec)}
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    )
+                  ) : monthBreakDays.length === 0 ? (
+                    <div className="py-10 text-center text-sm font-semibold text-gray-500">
+                      No breaks recorded in {format(currentMonthDate, 'MMMM yyyy')}.
+                    </div>
+                  ) : (
+                    monthBreakDays
+                      .filter((entry) => {
+                        if (activeCategory === 'overall') return true;
+                        const matchBtn = entry.summary.summaryButtons.find((b) => b.key === activeCategory);
+                        return Boolean(matchBtn && matchBtn.count > 0);
+                      })
+                      .map((entry) => {
+                        const catBtn =
+                          activeCategory === 'overall'
+                            ? null
+                            : entry.summary.summaryButtons.find((b) => b.key === activeCategory);
+                        const displayCount = catBtn ? catBtn.count : entry.summary.overallBreakCount;
+                        const displaySec = catBtn ? catBtn.seconds : entry.summary.overallBreakSec;
+                        return (
+                          <button
+                            key={entry.dateStr}
+                            type="button"
+                            onClick={() =>
+                              setBreakHistoryModal((prev) => ({
+                                ...prev,
+                                mode: 'day',
+                                dateStr: entry.dateStr,
+                              }))
+                            }
+                            className="w-full text-left rounded-xl border border-amber-200/80 bg-amber-50/40 hover:bg-amber-50 px-3.5 py-2.5 flex items-center justify-between gap-2 transition-all cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2.5">
+                              <span className="font-mono text-xs font-black px-2 py-0.5 rounded-md bg-white border border-amber-200 text-amber-900">
+                                {entry.displayDate}
+                              </span>
+                              <span className="text-xs font-bold text-gray-800">
+                                {displayCount} {displayCount === 1 ? 'break' : 'breaks'} taken
+                              </span>
+                            </div>
+                            <span className="text-xs font-black text-amber-900 font-mono">
+                              {formatDurationMinutes(displaySec)} →
+                            </span>
+                          </button>
+                        );
+                      })
+                  )}
+                </div>
+
+                <DialogFooter className="border-t pt-3 shrink-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setBreakHistoryModal((prev) => ({ ...prev, open: false }))}
+                    className="font-bold rounded-xl"
+                  >
+                    Close
+                  </Button>
+                </DialogFooter>
+              </>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

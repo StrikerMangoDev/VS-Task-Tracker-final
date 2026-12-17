@@ -48,6 +48,21 @@ export interface BreakRecord {
   durationSeconds?: number;
   mom?: string;
   countsAsWorkingTime?: boolean;
+  isCheckoutGap?: boolean;
+}
+
+function normalizeBreakRecords(rawBreaks: unknown, dateStr: string): BreakRecord[] {
+  if (!Array.isArray(rawBreaks)) return [];
+  const mapped: BreakRecord[] = rawBreaks.map((b: any) => ({
+    type: String(b?.type || 'Break'),
+    startTime: typeof b?.startTime === 'string' ? new Date(b.startTime).getTime() : Number(b?.startTime),
+    endTime: b?.endTime ? (typeof b.endTime === 'string' ? new Date(b.endTime).getTime() : Number(b.endTime)) : undefined,
+    durationSeconds: Number(b?.durationSeconds) || 0,
+    ...(b?.mom ? { mom: String(b.mom) } : {}),
+    ...(b?.countsAsWorkingTime !== undefined ? { countsAsWorkingTime: Boolean(b.countsAsWorkingTime) } : {}),
+    ...(b?.isCheckoutGap !== undefined ? { isCheckoutGap: Boolean(b.isCheckoutGap) } : {}),
+  }));
+  return sanitizeBreaksForDate(mapped, dateStr);
 }
 
 export interface AttendanceSession {
@@ -258,15 +273,7 @@ export function AttendanceTrackerWidget({
           startTime: cbStartMs,
           ...(storedReason ? { reason: storedReason } : {}),
         } : null;
-        const rawBreaks: BreakRecord[] = Array.isArray(rec.breaks) ? rec.breaks.map((b: { type: string; startTime: string | number; endTime?: string | number; durationSeconds?: number; mom?: string; countsAsWorkingTime?: boolean }) => ({
-          type: b.type,
-          startTime: typeof b.startTime === 'string' ? new Date(b.startTime).getTime() : Number(b.startTime),
-          endTime: b.endTime ? (typeof b.endTime === 'string' ? new Date(b.endTime).getTime() : Number(b.endTime)) : undefined,
-          durationSeconds: b.durationSeconds || 0,
-          ...(b.mom ? { mom: b.mom } : {}),
-          ...(b.countsAsWorkingTime !== undefined ? { countsAsWorkingTime: Boolean(b.countsAsWorkingTime) } : {}),
-        })) : [];
-        const brs = sanitizeBreaksForDate(rawBreaks, todayDate);
+        const brs = normalizeBreakRecords(rec.breaks, todayDate);
 
         // Auto check-out at 7:10 PM (19:10) IST rule for unstamped records
         const autoCheckoutMs = getIstAutoCheckoutMs(todayDate);
@@ -1053,11 +1060,14 @@ export function AttendanceTrackerWidget({
       const confirmedCheckInMs = result.attendance.checkInTime
         ? new Date(result.attendance.checkInTime).getTime()
         : now;
+      const nextDate = result.attendance.date || todayStr;
+      const resolvedCheckInMs = isNaN(confirmedCheckInMs) ? now : confirmedCheckInMs;
+      const confirmedBreaks = normalizeBreakRecords(result.attendance.breaks, nextDate);
 
       const nextSession: AttendanceSession = {
-        date: result.attendance.date || todayStr,
+        date: nextDate,
         status: 'WORKING',
-        checkInTime: isNaN(confirmedCheckInMs) ? now : confirmedCheckInMs,
+        checkInTime: resolvedCheckInMs,
         checkInLat: result.attendance.checkInLat ?? loc.lat,
         checkInLng: result.attendance.checkInLng ?? loc.lng,
         checkInAddress: result.attendance.checkInAddress ?? null,
@@ -1066,9 +1076,14 @@ export function AttendanceTrackerWidget({
         checkOutLng: null,
         checkOutAddress: null,
         currentBreak: null,
-        breaks: [],
+        breaks: confirmedBreaks,
       };
 
+      const resumedWorkSec = Math.max(
+        0,
+        Math.floor((Date.now() - resolvedCheckInMs) / 1000) - sumNonWorkingBreakSeconds(confirmedBreaks)
+      );
+      setWorkSeconds(resumedWorkSec);
       updateSession(nextSession);
       const nowStamp = Date.now();
       lastLoopTickMsRef.current = nowStamp;

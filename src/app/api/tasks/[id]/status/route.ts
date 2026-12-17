@@ -92,7 +92,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       }
 
       const achVal = parseInt((calcTotal ?? callAchieved) as any, 10);
-      const callVal = parseInt((callAchieved ?? calcTotal) as any, 10);
+      const callVal =
+        callAchieved !== undefined && callAchieved !== null && callAchieved !== ''
+          ? parseInt(callAchieved as any, 10)
+          : NaN;
       const amtVal = parseInt(amountAchieved as any, 10);
 
       const achTag = !isNaN(achVal) ? ` | ACHIEVED:${achVal}` : '';

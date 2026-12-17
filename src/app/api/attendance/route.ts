@@ -383,6 +383,9 @@ export async function POST(request: Request) {
       const hasActiveCheckIn = Boolean(
         existing?.checkInTime && !existing?.checkOutTime && existing?.status !== 'ABSENT'
       );
+      const isReCheckIn = Boolean(
+        existing?.checkInTime && existing?.checkOutTime && existing?.status !== 'ABSENT'
+      );
       const parsedInLat = checkInLat !== undefined && checkInLat !== null ? Number(checkInLat) : null;
       const parsedInLng = checkInLng !== undefined && checkInLng !== null ? Number(checkInLng) : null;
       const hasValidInLoc = isValidCoordinatePair(parsedInLat, parsedInLng);
@@ -394,7 +397,8 @@ export async function POST(request: Request) {
         );
       }
 
-      const cTime = hasActiveCheckIn ? new Date(existing!.checkInTime!) : serverNow;
+      // Preserve the original morning checkInTime on same-day Re-Check-In so work timer continues from checkout
+      const cTime = (hasActiveCheckIn || isReCheckIn) ? new Date(existing!.checkInTime!) : serverNow;
       createData.checkInTime = cTime;
       updateData.checkInTime = cTime;
       createData.status = 'PRESENT';
@@ -408,7 +412,7 @@ export async function POST(request: Request) {
       createData.checkOutAddress = null;
       updateData.checkOutAddress = null;
 
-      if (!hasActiveCheckIn && hasValidInLoc) {
+      if (!hasActiveCheckIn && hasValidInLoc && !existing?.checkInLat) {
         const resolvedInAddress =
           typeof checkInAddress === 'string' && checkInAddress.trim()
             ? checkInAddress.trim()
@@ -426,9 +430,39 @@ export async function POST(request: Request) {
         updateData.currentBreakType = null;
         createData.currentBreakStart = null;
         updateData.currentBreakStart = null;
-        const cleanExistingBreaks = existing?.checkInTime && existing.status !== 'ABSENT' && Array.isArray(existing.breaks)
-          ? sanitizeBreaksForDate(existing.breaks as Array<{ type: string; startTime: number }>, date)
+        const cleanExistingBreaks: Array<{
+          type: string;
+          startTime: number;
+          endTime?: number;
+          durationSeconds?: number;
+          mom?: string;
+          countsAsWorkingTime?: boolean;
+          isCheckoutGap?: boolean;
+        }> = existing?.checkInTime && existing.status !== 'ABSENT' && Array.isArray(existing.breaks)
+          ? [...sanitizeBreaksForDate(existing.breaks as Array<{ type: string; startTime: number }>, date)]
           : [];
+
+        // Record the exact checked-out interval [prevCheckOut, reCheckIn] so the live timer resumes at the exact checkout seconds
+        if (isReCheckIn && existing?.checkOutTime) {
+          const prevOutMs = new Date(existing.checkOutTime).getTime();
+          const nowMs = serverNow.getTime();
+          if (!Number.isNaN(prevOutMs) && prevOutMs >= cTime.getTime() && nowMs > prevOutMs) {
+            const prevElapsedSec = Math.max(0, Math.floor((prevOutMs - cTime.getTime()) / 1000));
+            const nowElapsedSec = Math.max(0, Math.floor((nowMs - cTime.getTime()) / 1000));
+            const gapDurationSec = Math.max(0, nowElapsedSec - prevElapsedSec);
+            if (gapDurationSec > 0) {
+              cleanExistingBreaks.push({
+                type: 'Check-Out Pause',
+                startTime: prevOutMs,
+                endTime: nowMs,
+                durationSeconds: gapDurationSec,
+                countsAsWorkingTime: false,
+                isCheckoutGap: true,
+              });
+            }
+          }
+        }
+
         createData.breaks = cleanExistingBreaks;
         updateData.breaks = cleanExistingBreaks;
       }

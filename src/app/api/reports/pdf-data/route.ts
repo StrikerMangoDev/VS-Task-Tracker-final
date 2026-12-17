@@ -141,20 +141,30 @@ function parseTaskMeta(task: {
   const bannerAchieved = numTag(desc, 'BANNER_ACHIEVED');
   const thumbnailAchieved = numTag(desc, 'THUMBNAIL_ACHIEVED');
 
-  const callsTarget = numTag(desc, 'TARGET_CALL') || (task.title.toLowerCase().includes('call') ? numTag(desc, 'TARGET') : 0);
-  const callsAchieved = numTag(desc, 'ACHIEVED_CALL') || (task.title.toLowerCase().includes('call') ? numTag(desc, 'ACHIEVED') : 0);
-  const amountTarget = numTag(desc, 'TARGET_AMOUNT') || (task.title.toLowerCase().includes('sales') || task.title.toLowerCase().includes('amount') ? numTag(desc, 'TARGET') : 0);
-  const amountAchieved = numTag(desc, 'ACHIEVED_AMOUNT') || (task.title.toLowerCase().includes('sales') || task.title.toLowerCase().includes('amount') ? numTag(desc, 'ACHIEVED') : 0);
-
   const isSalesReport = isPermanentSalesTodayReportTask(task);
+  const isAmountTask =
+    isSalesReport ||
+    desc.includes('CHANNEL:amount') ||
+    task.title.toLowerCase().includes('amount');
+  const callsTarget = numTag(desc, 'TARGET_CALL') || (task.title.toLowerCase().includes('call') ? numTag(desc, 'TARGET') : 0);
+  const callsAchieved = isSalesReport
+    ? numTag(desc, 'ACHIEVED_CALL')
+    : numTag(desc, 'ACHIEVED_CALL') || (task.title.toLowerCase().includes('call') && !desc.includes('IS_ACHIEVED_SAVED') ? numTag(desc, 'ACHIEVED') : 0);
+  const amountTarget = numTag(desc, 'TARGET_AMOUNT') || (isAmountTask && !isSalesReport ? numTag(desc, 'TARGET') : 0);
+  const amountAchieved = isSalesReport
+    ? numTag(desc, 'ACHIEVED_AMOUNT')
+    : numTag(desc, 'ACHIEVED_AMOUNT') || (isAmountTask ? numTag(desc, 'ACHIEVED') : 0);
+
   const subTargets = shortTarget + longTarget + postTarget + carouselTarget + bannerTarget + thumbnailTarget;
   const subAchieved = shortAchieved + longAchieved + postAchieved + carouselAchieved + bannerAchieved + thumbnailAchieved;
 
-  const target = numTag(desc, 'TARGET') || subTargets || (isSalesReport ? 0 : 1);
-  let achieved = numTag(desc, 'ACHIEVED') || callsAchieved || subAchieved || 0;
-  if ((task.status === 'COMPLETED' || task.status === 'VERIFIED') && achieved === 0 && target > 0) {
-    achieved = target;
+  // Never coerce a 0-target task to 1; Sales "Today Report" tracks Calls & Amount separately from generic task Target
+  const rawTarget = isSalesReport ? 0 : (numTag(desc, 'TARGET') || subTargets || 0);
+  let achieved = isSalesReport ? 0 : (numTag(desc, 'ACHIEVED') || subAchieved || 0);
+  if (!isSalesReport && (task.status === 'COMPLETED' || task.status === 'VERIFIED') && achieved === 0 && rawTarget > 0) {
+    achieved = rawTarget;
   }
+  const target = !isSalesReport ? (rawTarget > 0 ? rawTarget : (achieved > 0 ? achieved : 0)) : 0;
 
   return {
     taskType,
@@ -395,7 +405,7 @@ export async function GET(request: Request) {
             OR: [
               ...(allDeptIds.length > 0 ? [{ departmentId: { in: allDeptIds } }] : []),
               ...(memberIds.length > 0 ? [{ assignedToId: { in: memberIds } }] : []),
-              { assignedToId: currentUser.id },
+              ...(allDeptIds.length === 0 ? [{ assignedToId: currentUser.id }] : []),
             ],
           },
           include: { assignedTo: { select: { id: true, name: true } } },
@@ -573,12 +583,13 @@ export async function GET(request: Request) {
       } else {
         if (statusInfo.isInProgress) {
           inProgressCount++;
+        } else if (statusInfo.isOverdue) {
+          dueCount++;
         } else {
           pendingCount++;
         }
-        if (statusInfo.isOverdue) dueCount++;
         if (pendingHighlights.length < 4) {
-          pendingHighlights.push(`${meta.taskName}: ${statusInfo.label} (${meta.achieved}/${meta.target})`);
+          pendingHighlights.push(`${meta.taskName}: ${statusInfo.label}${meta.target > 0 ? ` (${meta.achieved}/${meta.target})` : ''}`);
         }
       }
 
@@ -882,7 +893,9 @@ export async function GET(request: Request) {
       const isSalesRepRow = isPermanentSalesTodayReportTask(task);
       const countLabel = isSalesRepRow
         ? `Calls: ${meta.callsAchieved} | Rs.${meta.amountAchieved.toLocaleString('en-IN')}`
-        : `${meta.achieved} / ${meta.target}`;
+        : meta.target > 0 || meta.achieved > 0
+          ? `${meta.achieved} / ${meta.target}`
+          : '-';
       keyTasks.push({
         title: meta.taskName,
         taskType: meta.taskType,
@@ -894,6 +907,30 @@ export async function GET(request: Request) {
         remark: meta.remark || '-',
       });
     }
+
+    // Complete per-assignment task details (untruncated) for Today's shareable report
+    const dailyTaskItems: PdfKeyTaskRow[] = matchedTasks.map(({ task, meta }) => {
+      const statusInfo = resolveTaskStatusInfo(task, meta, todayStr);
+      const isSalesRepRow = isPermanentSalesTodayReportTask(task);
+      const isSavedSalesRep = isSalesRepRow && ((task.description || '').includes('IS_ACHIEVED_SAVED:true') || meta.callsAchieved > 0 || meta.amountAchieved > 0);
+      const countLabel = isSalesRepRow
+        ? isSavedSalesRep
+          ? `${meta.callsAchieved} Calls, ₹${meta.amountAchieved.toLocaleString('en-IN')}`
+          : 'Not submitted'
+        : meta.target > 0 || meta.achieved > 0
+          ? `${meta.achieved}/${meta.target}`
+          : '—';
+      return {
+        title: meta.taskName,
+        taskType: meta.taskType,
+        timeline: meta.timelineType,
+        assignees: task.assignedTo?.name || 'Member',
+        status: statusInfo.label,
+        countLabel,
+        checklistLines: [],
+        remark: meta.remark || '-',
+      };
+    });
 
     const topPerformer = [...memberRows].sort((a, b) => b.scorePct - a.scorePct)[0];
     const managementNotes: string[] = [];
@@ -953,6 +990,7 @@ export async function GET(request: Request) {
         rows: matrixRows,
       },
       keyTasks,
+      dailyTaskItems,
       attendanceBrief: {
         workingDays: workingDates.length,
         holidaysCount: rangeDates.length - workingDates.length,

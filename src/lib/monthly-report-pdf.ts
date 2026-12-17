@@ -108,6 +108,7 @@ export interface PdfReportData {
     rows: PdfMatrixRow[];
   };
   keyTasks: PdfKeyTaskRow[];
+  dailyTaskItems?: PdfKeyTaskRow[];
   attendanceBrief: {
     workingDays: number;
     holidaysCount: number;
