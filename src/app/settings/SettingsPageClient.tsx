@@ -18,8 +18,6 @@ import { cropImageToSquareJpeg } from '@/lib/image-resize';
 import { changeMyPassword } from './actions';
 import DepartmentsClient from '../admin/departments/DepartmentsClient';
 import UsersClient from './UsersClient';
-import ChannelSettings from './ChannelSettings';
-import BrandSettings from './BrandSettings';
 import ForSettings from './ForSettings';
 import ThemeSettings from '@/components/settings/ThemeSettings';
 import TaskHistoryTab from '@/components/settings/TaskHistoryTab';
@@ -228,10 +226,8 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
 
   const isSuperAdminOrGlobal = ['SUPER_ADMIN', 'ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'].includes(userRoleName);
   const isNoticeAdmin = ['SUPER_ADMIN', 'ADMIN', 'SUPERADMIN', 'CEO'].includes(userRoleName);
-  const isSocialMediaManager = (userRoleName === 'DEPARTMENT_MANAGER' || userRoleName === 'MANAGER' || userRoleName === 'SUPER_MANAGER') && allUserDeptNames.some((n) => n.includes('social'));
   const isSalesDeptUser = allUserDeptNames.some((n) => n.includes('sales') || n.includes('recovery'));
   const isSEODepartment = allUserDeptNames.some((n) => n.includes('seo'));
-  const canAccessSocialMediaTabs = isSuperAdminOrGlobal || isSocialMediaManager;
 
   const isManagerOrAdmin = ['SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'MANAGER', 'TL', 'ADMIN', 'CEO', 'SUPER_ADMIN', 'SUPERADMIN', 'DATA_ANALYST'].includes(userRoleName);
   const canManageTaskTypes = ['SUPER_ADMIN', 'ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST', 'SUPER_MANAGER', 'DEPARTMENT_MANAGER', 'MANAGER'].includes(userRoleName);
@@ -248,7 +244,6 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
   if (isSuperAdminOrGlobal || isSalesDeptUser) {
     baseTabs.push('Sales Today Report');
   }
-  const socialMediaTabs = ['Social Channel', 'Ad Creative', 'Brand', 'Podcast'];
 
   const availableTabs = [...baseTabs];
   if (isSuperAdminOrGlobal) {
@@ -260,8 +255,6 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
   }
   if (isSEODepartment) {
     availableTabs.push('For');
-  } else if (canAccessSocialMediaTabs) {
-    availableTabs.push(...socialMediaTabs);
   }
 
   return (
@@ -657,52 +650,6 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
                 currentUserId={user?.id} 
               />
             </div>
-          </div>
-        )}
-
-        {/* Render Social Channel Tab Content Below */}
-        {activeTab === 'Social Channel' && (
-          <div className="col-span-12">
-            <ChannelSettings 
-              title="Social Channels" 
-              description="Manage your connected social media channels." 
-              moduleObj={modules.find((m: any) => m.name.toLowerCase().includes('social'))} 
-              departmentId={user?.departmentId} 
-            />
-          </div>
-        )}
-
-        {/* Render Ad Creative Tab Content Below */}
-        {activeTab === 'Ad Creative' && (
-          <div className="col-span-12">
-            <ChannelSettings 
-              title="Ad Creatives" 
-              description="Manage your ad creative channels and campaigns." 
-              moduleObj={modules.find((m: any) => m.name.toLowerCase().includes('creative'))} 
-              departmentId={user?.departmentId} 
-            />
-          </div>
-        )}
-
-        {/* Render Brand Tab Content Below */}
-        {activeTab === 'Brand' && (
-          <div className="col-span-12">
-            <BrandSettings 
-              moduleObj={modules.find((m: any) => m.name.toLowerCase().includes('brand'))} 
-              departmentId={user?.departmentId} 
-            />
-          </div>
-        )}
-
-        {/* Render Podcast Tab Content Below */}
-        {activeTab === 'Podcast' && (
-          <div className="col-span-12">
-            <ChannelSettings 
-              title="Podcast Task Types & Channels" 
-              description="Manage your podcast channels and production task categories." 
-              moduleObj={modules.find((m: any) => m.name.toLowerCase().includes('podcast'))} 
-              departmentId={user?.departmentId} 
-            />
           </div>
         )}
 
