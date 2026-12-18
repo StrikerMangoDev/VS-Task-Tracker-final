@@ -67,6 +67,10 @@ export default function MeetingMomsTab() {
   const [selectedMonth, setSelectedMonth] = useState(''); // '' = All Months, 'YYYY-MM' = specific month
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  // Selection & Copy State
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkCopied, setBulkCopied] = useState(false);
+
   const fetchMeetingMoms = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -140,6 +144,64 @@ export default function MeetingMomsTab() {
     [filteredEntries]
   );
 
+  useEffect(() => {
+    const validIds = new Set(entries.map((e) => e.id));
+    setSelectedIds((prev) => {
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (validIds.has(id)) next.add(id);
+      });
+      return next.size === prev.size ? prev : next;
+    });
+  }, [entries]);
+
+  const visibleIds = useMemo(() => filteredEntries.map((e) => e.id), [filteredEntries]);
+  const selectedVisibleCount = visibleIds.filter((id) => selectedIds.has(id)).length;
+  const allVisibleSelected = filteredEntries.length > 0 && selectedVisibleCount === filteredEntries.length;
+
+  const toggleSelectAllVisible = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        visibleIds.forEach((id) => next.delete(id));
+      } else {
+        visibleIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectOne = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const handleCopySelectedMoms = async () => {
+    const selectedEntries = filteredEntries.filter((item) => selectedIds.has(item.id));
+    if (selectedEntries.length === 0) return;
+    const text = selectedEntries
+      .map((item, idx) =>
+        [
+          `${idx + 1}. Meeting MOM — ${item.userName} (${item.departmentName})`,
+          `Date: ${formatIstLongDate(new Date(item.startTime))} | Time: ${formatIstTime(new Date(item.startTime))}${item.endTime ? ` – ${formatIstTime(new Date(item.endTime))} IST` : ' IST'} | Duration: ${formatDurationHuman(item.durationSeconds)}`,
+          `MOM: ${item.mom}`,
+        ].join('\n')
+      )
+      .join('\n\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setBulkCopied(true);
+      setTimeout(() => setBulkCopied(false), 2000);
+    } catch {}
+  };
+
   const handleCopyMom = async (item: MeetingMomEntry) => {
     const text = [
       `Meeting MOM — ${item.userName} (${item.departmentName})`,
@@ -190,9 +252,13 @@ export default function MeetingMomsTab() {
                     <ShieldCheck className="h-3 w-3" />
                     {scopeBadgeText}
                   </span>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                    <Calendar className="h-3 w-3" />
+                    Last 45 Days Auto-Retention
+                  </span>
                 </div>
                 <p className="text-xs sm:text-sm text-gray-700 font-semibold mt-1">
-                  All Minutes of Meeting (MOM) submitted when resuming from Screen-Off Auto Break or Meeting sessions are stored here for future review.
+                  Minutes of Meeting (MOM) from the last 45 days are stored here; entries older than 45 days are automatically deleted.
                 </p>
               </div>
             </div>
@@ -316,6 +382,65 @@ export default function MeetingMomsTab() {
               )}
             </div>
           </div>
+
+          {/* Selection & Bulk Actions Toolbar */}
+          {filteredEntries.length > 0 && (
+            <div className="mt-3 pt-3 border-t border-black/10 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5">
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-gray-800 cursor-pointer select-none px-3 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-black/10 shadow-2xs">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleSelectAllVisible}
+                    className="h-4 w-4 rounded border-gray-300 accent-blue-600 cursor-pointer"
+                  />
+                  <span>
+                    {allVisibleSelected
+                      ? `Deselect All (${filteredEntries.length})`
+                      : `Select All (${filteredEntries.length})`}
+                  </span>
+                </label>
+
+                {selectedIds.size > 0 && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-extrabold text-blue-900 bg-blue-100 border border-blue-200 px-2.5 py-1 rounded-full">
+                      {selectedIds.size} selected
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedIds(new Set())}
+                      className="text-[11px] font-bold text-gray-600 hover:text-black underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={selectedIds.size === 0}
+                  onClick={handleCopySelectedMoms}
+                  className="h-8 px-3 rounded-xl text-xs font-bold bg-white/90 border-black/15 text-gray-800 hover:bg-white disabled:opacity-50 gap-1.5 cursor-pointer"
+                >
+                  {bulkCopied ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      <span className="text-emerald-700">Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>Copy Selected{selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}</span>
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -355,15 +480,28 @@ export default function MeetingMomsTab() {
             const timeLabel = `${formatIstTime(startObj)}${endObj ? ` – ${formatIstTime(endObj)}` : ''} IST`;
             const isCopied = copiedId === item.id;
 
+            const isSelected = selectedIds.has(item.id);
+
             return (
               <Card
                 key={item.id}
-                className="bg-white/90 backdrop-blur-xl border border-white/80 rounded-2xl shadow-sm hover:shadow-md transition-shadow overflow-hidden"
+                className={`backdrop-blur-xl rounded-2xl shadow-sm hover:shadow-md transition-all overflow-hidden border ${
+                  isSelected
+                    ? 'bg-blue-50/75 border-blue-400 ring-2 ring-blue-300/60'
+                    : 'bg-white/90 border-white/80'
+                }`}
               >
                 <CardContent className="p-4 sm:p-5">
-                  {/* Top Row: User Info + Date/Duration Badges */}
+                  {/* Top Row: Selection Checkbox + User Info + Date/Duration Badges */}
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-gray-200/80">
                     <div className="flex items-center gap-3 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectOne(item.id)}
+                        aria-label={`Select Meeting MOM by ${item.userName}`}
+                        className="h-4 w-4 rounded border-gray-300 accent-blue-600 cursor-pointer shrink-0"
+                      />
                       {item.userAvatarUrl ? (
                         <img
                           src={item.userAvatarUrl}
