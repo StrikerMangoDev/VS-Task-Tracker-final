@@ -20,7 +20,9 @@ import {
   CheckCircle2, 
   XCircle,
   RefreshCw,
-  Info
+  Info,
+  Power,
+  PauseCircle
 } from 'lucide-react';
 
 interface RecurringTask {
@@ -102,6 +104,12 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
   const [confirmCheckError, setConfirmCheckError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // Multi-select & Bulk Actions State
+  const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(() => new Set());
+  const [isBulkProcessing, setIsBulkProcessing] = useState(false);
+  const [bulkFeedback, setBulkFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [bulkDeleteDialogOpen, setBulkDeleteDialogOpen] = useState(false);
 
   const todayStr = format(new Date(), 'yyyy-MM-dd');
   const tomorrowStr = format(addDays(new Date(), 1), 'yyyy-MM-dd');
@@ -212,6 +220,86 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
       return true;
     });
   }, [tasks, frequencyFilter, statusFilter, selectedUserId, searchTerm]);
+
+  useEffect(() => {
+    const validIds = new Set(tasks.map((t) => t.id));
+    setSelectedTaskIds((prev) => {
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (validIds.has(id)) next.add(id);
+      });
+      return next.size === prev.size ? prev : next;
+    });
+  }, [tasks]);
+
+  const visibleTaskIds = useMemo(() => filteredTasks.map((t) => t.id), [filteredTasks]);
+  const selectedVisibleCount = visibleTaskIds.filter((id) => selectedTaskIds.has(id)).length;
+  const allVisibleSelected = filteredTasks.length > 0 && selectedVisibleCount === filteredTasks.length;
+
+  const toggleSelectAllVisible = () => {
+    setSelectedTaskIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        visibleTaskIds.forEach((id) => next.delete(id));
+      } else {
+        visibleTaskIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectOne = (taskId: string) => {
+    setSelectedTaskIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(taskId)) {
+        next.delete(taskId);
+      } else {
+        next.add(taskId);
+      }
+      return next;
+    });
+  };
+
+  const handleBulkAction = async (action: 'ACTIVATE' | 'DEACTIVATE' | 'DELETE') => {
+    const ids = Array.from(selectedTaskIds);
+    if (ids.length === 0 || isBulkProcessing) return;
+
+    setIsBulkProcessing(true);
+    setBulkFeedback(null);
+    try {
+      const res = await fetch('/api/tasks/recurring/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskIds: ids, action }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `Failed to ${action.toLowerCase()} selected tasks`);
+      }
+
+      const affected = data.count ?? ids.length;
+      const label =
+        action === 'ACTIVATE'
+          ? 'activated'
+          : action === 'DEACTIVATE'
+            ? 'deactivated'
+            : 'deleted';
+      setBulkFeedback({
+        type: 'success',
+        message: `${affected} recurring task${affected === 1 ? '' : 's'} ${label} successfully.`,
+      });
+      setSelectedTaskIds(new Set());
+      setBulkDeleteDialogOpen(false);
+      await fetchRecurringTasks();
+    } catch (err: unknown) {
+      setBulkFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Bulk action failed. Please try again.',
+      });
+    } finally {
+      setIsBulkProcessing(false);
+    }
+  };
 
   // Open Edit Modal
   const handleOpenEdit = (task: RecurringTask) => {
@@ -460,6 +548,98 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
               </Select>
             )}
           </div>
+
+          {/* Selection & Bulk Actions Bar */}
+          <div className="mt-3 pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer select-none px-2.5 py-1.5 rounded-xl bg-gray-50 hover:bg-gray-100 border border-gray-200">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  onChange={toggleSelectAllVisible}
+                  disabled={filteredTasks.length === 0 || isBulkProcessing}
+                  className="h-4 w-4 rounded border-gray-300 accent-amber-600 cursor-pointer"
+                />
+                <span>
+                  {allVisibleSelected
+                    ? `Deselect All (${filteredTasks.length})`
+                    : `Select All (${filteredTasks.length})`}
+                </span>
+              </label>
+
+              {selectedTaskIds.size > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold text-amber-800 bg-amber-100/80 border border-amber-200 px-2.5 py-1 rounded-full">
+                    {selectedTaskIds.size} selected
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTaskIds(new Set())}
+                    className="text-[11px] font-semibold text-gray-500 hover:text-gray-800 underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={selectedTaskIds.size === 0 || isBulkProcessing}
+                onClick={() => handleBulkAction('ACTIVATE')}
+                className="h-8 px-3 rounded-xl text-xs font-bold border-emerald-200 bg-emerald-50/80 text-emerald-700 hover:bg-emerald-600 hover:text-white disabled:opacity-50 gap-1.5 cursor-pointer"
+              >
+                <Power className="h-3.5 w-3.5" />
+                <span>Activate{selectedTaskIds.size > 0 ? ` (${selectedTaskIds.size})` : ''}</span>
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={selectedTaskIds.size === 0 || isBulkProcessing}
+                onClick={() => handleBulkAction('DEACTIVATE')}
+                className="h-8 px-3 rounded-xl text-xs font-bold border-amber-200 bg-amber-50/80 text-amber-800 hover:bg-amber-600 hover:text-white disabled:opacity-50 gap-1.5 cursor-pointer"
+              >
+                <PauseCircle className="h-3.5 w-3.5" />
+                <span>Deactivate{selectedTaskIds.size > 0 ? ` (${selectedTaskIds.size})` : ''}</span>
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={selectedTaskIds.size === 0 || isBulkProcessing}
+                onClick={() => setBulkDeleteDialogOpen(true)}
+                className="h-8 px-3 rounded-xl text-xs font-bold border-rose-200 bg-rose-50/80 text-rose-700 hover:bg-rose-600 hover:text-white disabled:opacity-50 gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Delete{selectedTaskIds.size > 0 ? ` (${selectedTaskIds.size})` : ''}</span>
+              </Button>
+            </div>
+          </div>
+
+          {bulkFeedback && (
+            <div
+              className={`mt-2.5 px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 border ${
+                bulkFeedback.type === 'success'
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : 'bg-rose-50 text-rose-700 border-rose-200'
+              }`}
+            >
+              <span>{bulkFeedback.message}</span>
+              <button
+                type="button"
+                onClick={() => setBulkFeedback(null)}
+                className="text-xs font-bold opacity-70 hover:opacity-100 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+          )}
         </CardHeader>
 
         {/* Content Table */}
@@ -482,6 +662,16 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
               <table className="w-full text-left text-xs">
                 <thead className="bg-gray-50/75 border-y border-gray-100 text-gray-500 font-semibold uppercase tracking-wider text-[10px]">
                   <tr>
+                    <th className="py-3 pl-4 pr-2 w-10">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={toggleSelectAllVisible}
+                        disabled={filteredTasks.length === 0 || isBulkProcessing}
+                        aria-label="Select all recurring tasks"
+                        className="h-4 w-4 rounded border-gray-300 accent-amber-600 cursor-pointer"
+                      />
+                    </th>
                     <th className="py-3 px-4">Task Details</th>
                     <th className="py-3 px-4">Frequency</th>
                     <th className="py-3 px-4">Assigned To</th>
@@ -498,7 +688,18 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
                     const isMonthly = task.frequency === 'MONTHLY';
 
                     return (
-                      <tr key={task.id} className="hover:bg-amber-50/30 transition-colors">
+                      <tr key={task.id} className={`transition-colors ${selectedTaskIds.has(task.id) ? 'bg-amber-50/60 hover:bg-amber-50/80' : 'hover:bg-amber-50/30'}`}>
+                        {/* Selection Checkbox */}
+                        <td className="py-3.5 pl-4 pr-2 w-10 align-middle">
+                          <input
+                            type="checkbox"
+                            checked={selectedTaskIds.has(task.id)}
+                            onChange={() => toggleSelectOne(task.id)}
+                            disabled={isBulkProcessing}
+                            aria-label={`Select ${task.taskName || task.title}`}
+                            className="h-4 w-4 rounded border-gray-300 accent-amber-600 cursor-pointer"
+                          />
+                        </td>
                         {/* Task Details */}
                         <td className="py-3.5 px-4">
                           <div className="flex flex-col">
@@ -946,6 +1147,43 @@ export default function RecurringTasksTab({ currentUser, departments = [], users
                 className="h-9 px-5 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white shadow-xs"
               >
                 {isDeleting ? 'Processing...' : 'Confirm Deletion'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* 3. Bulk Delete Confirmation Modal */}
+      {bulkDeleteDialogOpen && (
+        <Dialog open={bulkDeleteDialogOpen} onOpenChange={(open) => { if (!open && !isBulkProcessing) setBulkDeleteDialogOpen(false); }}>
+          <DialogContent className="max-w-md w-[95vw] p-6 rounded-3xl bg-white shadow-2xl border border-gray-100 text-gray-800">
+            <DialogHeader className="space-y-1">
+              <DialogTitle className="text-lg font-bold text-rose-600 flex items-center gap-2">
+                <Trash2 className="h-5 w-5" />
+                Delete {selectedTaskIds.size} Selected Task{selectedTaskIds.size === 1 ? '' : 's'}?
+              </DialogTitle>
+              <p className="text-xs text-gray-500">
+                All {selectedTaskIds.size} selected recurring task{selectedTaskIds.size === 1 ? '' : 's'} will be deleted and removed from Recurring Tasks Management. If you only want to pause them temporarily, use <strong>Deactivate</strong> instead.
+              </p>
+            </DialogHeader>
+
+            <DialogFooter className="flex items-center justify-end gap-2 pt-4 border-t border-gray-100 mt-4">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setBulkDeleteDialogOpen(false)}
+                disabled={isBulkProcessing}
+                className="h-9 px-4 rounded-xl text-xs font-semibold text-gray-700"
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => handleBulkAction('DELETE')}
+                disabled={isBulkProcessing}
+                className="h-9 px-5 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white shadow-xs"
+              >
+                {isBulkProcessing ? 'Deleting...' : `Delete (${selectedTaskIds.size})`}
               </Button>
             </DialogFooter>
           </DialogContent>
