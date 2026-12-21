@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/prisma';
-import { signToken, setSession } from '@/lib/auth/jwt';
+import { computeSessionVersion, signToken, setSession } from '@/lib/auth/jwt';
 
 export async function POST(request: Request) {
   // SECURITY: Only allow quick-login in development mode
@@ -27,7 +27,8 @@ export async function POST(request: Request) {
     const token = signToken({
       userId: user.id,
       role: user.role.name,
-      departmentId: user.departmentId
+      departmentId: user.departmentId,
+      sv: computeSessionVersion(user),
     });
 
     await setSession(token);

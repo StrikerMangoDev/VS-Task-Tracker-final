@@ -4,7 +4,12 @@ import { prisma } from '@/lib/db/prisma';
 import { invalidateUsersCache } from '@/lib/db/cache';
 import { revalidatePath } from 'next/cache';
 import bcrypt from 'bcryptjs';
-import { getSession } from '@/lib/auth/jwt';
+import { computeSessionVersion, getSession, setSession, signToken, type TokenPayload } from '@/lib/auth/jwt';
+import { validateStrongPassword } from '@/lib/auth/password-policy';
+import { clearLoginAttemptsByEmail } from '@/lib/auth/login-rate-limit';
+
+const GLOBAL_ADMIN_ROLES = new Set(['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO']);
+const MANAGER_ASSIGNABLE_ROLES = new Set(['TEAM_MEMBER', 'TL']);
 
 // Helper to require Manager, Super Manager, Admin or CEO role in server actions
 async function requireManagerOrAdmin() {
@@ -12,11 +17,64 @@ async function requireManagerOrAdmin() {
   if (!session) {
     throw new Error('Unauthorized: Authentication required');
   }
-  const allowedRoles = ['ADMIN', 'CEO', 'SUPER_MANAGER', 'DEPARTMENT_MANAGER'];
+  const allowedRoles = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'SUPER_MANAGER', 'DEPARTMENT_MANAGER'];
   if (!allowedRoles.includes(session.role)) {
     throw new Error('Unauthorized: Manager or Admin access required');
   }
   return session;
+}
+
+async function getManagerAllowedDepartmentIds(session: TokenPayload): Promise<Set<string>> {
+  const allowed = new Set<string>();
+  if (session.departmentId) {
+    allowed.add(session.departmentId);
+  }
+  if (session.role === 'SUPER_MANAGER') {
+    const managed = await prisma.userDepartment.findMany({
+      where: { userId: session.userId },
+      select: { departmentId: true },
+    });
+    for (const row of managed) {
+      if (row.departmentId) allowed.add(row.departmentId);
+    }
+  }
+  return allowed;
+}
+
+async function isDepartmentWithinScope(departmentId: string | null | undefined, allowedDeptIds: Set<string>): Promise<boolean> {
+  if (!departmentId) return false;
+  if (allowedDeptIds.has(departmentId)) return true;
+  const dept = await prisma.department.findUnique({
+    where: { id: departmentId },
+    select: { parentId: true },
+  });
+  return Boolean(dept?.parentId && allowedDeptIds.has(dept.parentId));
+}
+
+async function assertManagerCanMutateTarget(
+  session: TokenPayload,
+  targetUser: {
+    id: string;
+    role: { name: string } | null;
+    departmentId: string | null;
+    department?: { id: string; parentId: string | null } | null;
+  }
+): Promise<string | null> {
+  if (GLOBAL_ADMIN_ROLES.has(session.role)) {
+    return null;
+  }
+  const targetRoleName = targetUser.role?.name || '';
+  if (!MANAGER_ASSIGNABLE_ROLES.has(targetRoleName)) {
+    return 'Managers can only manage Team Members or Team Leads.';
+  }
+  const allowedDeptIds = await getManagerAllowedDepartmentIds(session);
+  const inScope =
+    (targetUser.departmentId && allowedDeptIds.has(targetUser.departmentId)) ||
+    (targetUser.department?.parentId && allowedDeptIds.has(targetUser.department.parentId));
+  if (!inScope) {
+    return 'Unauthorized: You can only manage users in your assigned department(s).';
+  }
+  return null;
 }
 
 export async function createUser(data: { 
@@ -42,15 +100,16 @@ export async function createUser(data: {
       return { success: false, error: 'User with this email already exists' };
     }
 
-    if (!data.password || data.password.length < 6) {
-      return { success: false, error: 'Password is required and must be at least 6 characters' };
+    const passwordError = validateStrongPassword(data.password || '');
+    if (passwordError) {
+      return { success: false, error: passwordError };
     }
 
-    const passwordHash = await bcrypt.hash(data.password, 10);
+    const passwordHash = await bcrypt.hash(data.password!, 10);
 
     const roleObj = await prisma.role.findUnique({ where: { id: data.roleId } });
-    if (session.role === 'DEPARTMENT_MANAGER' || session.role === 'SUPER_MANAGER') {
-      if (!roleObj || (roleObj.name !== 'TEAM_MEMBER' && roleObj.name !== 'TL')) {
+    if (!GLOBAL_ADMIN_ROLES.has(session.role)) {
+      if (!roleObj || !MANAGER_ASSIGNABLE_ROLES.has(roleObj.name)) {
         return { success: false, error: 'Managers can only create Team Members or Team Leads.' };
       }
     }
@@ -83,6 +142,13 @@ export async function createUser(data: {
 
     if (!isGlobalRole && !targetDeptId) {
       return { success: false, error: 'Department is required for this role.' };
+    }
+
+    if (!GLOBAL_ADMIN_ROLES.has(session.role)) {
+      const allowedDeptIds = await getManagerAllowedDepartmentIds(session);
+      if (!(await isDepartmentWithinScope(targetDeptId, allowedDeptIds))) {
+        return { success: false, error: 'Unauthorized: You can only create users in your assigned department(s).' };
+      }
     }
 
     // Auto-generate next MTT-xxx ID
@@ -133,17 +199,35 @@ export async function createUser(data: {
 
 export async function updateUserStatus(userId: string, newStatus: string) {
   try {
-    await requireManagerOrAdmin();
+    const session = await requireManagerOrAdmin();
+
+    if (userId === session.userId) {
+      return { success: false, error: 'Cannot change your own account status' };
+    }
 
     const validStatuses = ['ACTIVE', 'INACTIVE', 'SUSPENDED'];
     if (!validStatuses.includes(newStatus)) {
       return { success: false, error: 'Invalid status value' };
     }
 
+    const targetUser = await prisma.user.findUnique({
+      where: { id: userId },
+      include: { role: true, department: { select: { id: true, parentId: true } } },
+    });
+    if (!targetUser) {
+      return { success: false, error: 'User not found' };
+    }
+
+    const scopeError = await assertManagerCanMutateTarget(session, targetUser);
+    if (scopeError) {
+      return { success: false, error: scopeError };
+    }
+
     await prisma.user.update({
       where: { id: userId },
       data: { status: newStatus }
     });
+    invalidateUsersCache();
     revalidatePath('/settings');
     return { success: true };
   } catch (error: any) {
@@ -159,9 +243,23 @@ export async function deleteUser(userId: string) {
       return { success: false, error: 'Cannot delete your own account' };
     }
 
+    const targetUser = await prisma.user.findUnique({
+      where: { id: userId },
+      include: { role: true, department: { select: { id: true, parentId: true } } },
+    });
+    if (!targetUser) {
+      return { success: false, error: 'User not found' };
+    }
+
+    const scopeError = await assertManagerCanMutateTarget(session, targetUser);
+    if (scopeError) {
+      return { success: false, error: scopeError };
+    }
+
     await prisma.user.delete({
       where: { id: userId }
     });
+    invalidateUsersCache();
     revalidatePath('/settings');
     return { success: true };
   } catch (error: any) {
@@ -186,20 +284,22 @@ export async function updateUser(userId: string, data: {
 
     const existingUser = await prisma.user.findUnique({
       where: { id: userId },
-      include: { role: true }
+      include: { role: true, department: { select: { id: true, parentId: true } } }
     });
 
     if (!existingUser) {
       return { success: false, error: 'User not found' };
     }
 
+    const scopeError = await assertManagerCanMutateTarget(session, existingUser);
+    if (scopeError) {
+      return { success: false, error: scopeError };
+    }
+
     const targetRole = await prisma.role.findUnique({ where: { id: data.roleId } });
-    if (session.role === 'DEPARTMENT_MANAGER' || session.role === 'SUPER_MANAGER') {
-      // If role is being changed to a different role, Managers can only assign Team Members or Team Leads
-      if (existingUser.roleId !== data.roleId) {
-        if (!targetRole || (targetRole.name !== 'TEAM_MEMBER' && targetRole.name !== 'TL')) {
-          return { success: false, error: 'Managers can only assign Team Members or Team Leads.' };
-        }
+    if (!GLOBAL_ADMIN_ROLES.has(session.role)) {
+      if (!targetRole || !MANAGER_ASSIGNABLE_ROLES.has(targetRole.name)) {
+        return { success: false, error: 'Managers can only assign Team Members or Team Leads.' };
       }
     }
 
@@ -230,6 +330,13 @@ export async function updateUser(userId: string, data: {
 
     if (!isGlobalTarget && !targetDeptId) {
       return { success: false, error: 'Department is required for this role.' };
+    }
+
+    if (!GLOBAL_ADMIN_ROLES.has(session.role)) {
+      const allowedDeptIds = await getManagerAllowedDepartmentIds(session);
+      if (!(await isDepartmentWithinScope(targetDeptId, allowedDeptIds))) {
+        return { success: false, error: 'Unauthorized: You cannot move users outside your assigned department(s).' };
+      }
     }
 
     const updateData: any = {
@@ -269,10 +376,12 @@ export async function updateUser(userId: string, data: {
     }
 
     if (data.password && data.password.trim()) {
-      if (data.password.length < 6) {
-        return { success: false, error: 'Password must be at least 6 characters' };
+      const passwordError = validateStrongPassword(data.password);
+      if (passwordError) {
+        return { success: false, error: passwordError };
       }
       updateData.passwordHash = await bcrypt.hash(data.password, 10);
+      await clearLoginAttemptsByEmail(updateData.email || existingUser.email);
     }
 
     const user = await prisma.$transaction(async (tx) => {
@@ -317,8 +426,9 @@ export async function changeMyPassword(data: {
       return { success: false, error: 'Please enter your current password.' };
     }
 
-    if (!data.newPassword || data.newPassword.length < 6) {
-      return { success: false, error: 'New password must be at least 6 characters long.' };
+    const passwordError = validateStrongPassword(data.newPassword || '');
+    if (passwordError) {
+      return { success: false, error: passwordError };
     }
 
     if (data.newPassword !== data.confirmPassword) {
@@ -330,10 +440,11 @@ export async function changeMyPassword(data: {
     }
 
     const user = await prisma.user.findUnique({
-      where: { id: session.userId }
+      where: { id: session.userId },
+      include: { role: true }
     });
 
-    if (!user) {
+    if (!user || user.status !== 'ACTIVE') {
       return { success: false, error: 'User not found.' };
     }
 
@@ -343,10 +454,20 @@ export async function changeMyPassword(data: {
     }
 
     const passwordHash = await bcrypt.hash(data.newPassword, 10);
-    await prisma.user.update({
+    const updated = await prisma.user.update({
       where: { id: user.id },
-      data: { passwordHash }
+      data: { passwordHash },
+      include: { role: true },
     });
+
+    await clearLoginAttemptsByEmail(user.email);
+    const refreshedToken = signToken({
+      userId: updated.id,
+      role: updated.role.name,
+      departmentId: updated.departmentId,
+      sv: computeSessionVersion(updated),
+    });
+    await setSession(refreshedToken);
 
     revalidatePath('/settings');
     return { success: true, message: 'Password has been changed successfully!' };

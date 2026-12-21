@@ -16,6 +16,7 @@ import {
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { cropImageToSquareJpeg } from '@/lib/image-resize';
 import { changeMyPassword } from './actions';
+import { validateStrongPassword, PASSWORD_POLICY_HINT } from '@/lib/auth/password-policy';
 import DepartmentsClient from '../admin/departments/DepartmentsClient';
 import UsersClient from './UsersClient';
 import ForSettings from './ForSettings';
@@ -79,8 +80,9 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
       setPasswordError('Please enter your new password.');
       return;
     }
-    if (newPassword.length < 6) {
-      setPasswordError('New password must be at least 6 characters long.');
+    const strengthError = validateStrongPassword(newPassword);
+    if (strengthError) {
+      setPasswordError(strengthError);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -808,7 +810,7 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
             <div className="space-y-1.5">
               <Label className="text-xs font-bold text-black flex items-center justify-between">
                 <span>New Password <span className="text-red-500">*</span></span>
-                <span className="text-[10px] text-gray-600 font-semibold">(Min. 6 characters)</span>
+                <span className="text-[10px] text-gray-600 font-semibold">({PASSWORD_POLICY_HINT})</span>
               </Label>
               <div className="relative">
                 <Input

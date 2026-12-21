@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/jwt';
+import { computeSessionVersion, getSession, setSession, signToken } from '@/lib/auth/jwt';
+import { validateStrongPassword } from '@/lib/auth/password-policy';
+import { clearLoginAttemptsByEmail } from '@/lib/auth/login-rate-limit';
 import { prisma } from '@/lib/db/prisma';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 
 const changePasswordSchema = z.object({
   oldPassword: z.string().min(1, 'Please enter your current password'),
-  newPassword: z.string().min(6, 'New password must be at least 6 characters long'),
+  newPassword: z.string().min(1, 'Please enter your new password'),
   confirmPassword: z.string().min(1, 'Please confirm your new password'),
 });
 
@@ -26,6 +28,11 @@ export async function POST(request: Request) {
 
     const { oldPassword, newPassword, confirmPassword } = result.data;
 
+    const strengthError = validateStrongPassword(newPassword);
+    if (strengthError) {
+      return NextResponse.json({ error: strengthError }, { status: 400 });
+    }
+
     if (newPassword !== confirmPassword) {
       return NextResponse.json({ error: 'New password and confirm password do not match.' }, { status: 400 });
     }
@@ -36,9 +43,10 @@ export async function POST(request: Request) {
 
     const user = await prisma.user.findUnique({
       where: { id: session.userId },
+      include: { role: true },
     });
 
-    if (!user) {
+    if (!user || user.status !== 'ACTIVE') {
       return NextResponse.json({ error: 'User not found.' }, { status: 404 });
     }
 
@@ -48,10 +56,20 @@ export async function POST(request: Request) {
     }
 
     const passwordHash = await bcrypt.hash(newPassword, 10);
-    await prisma.user.update({
+    const updated = await prisma.user.update({
       where: { id: user.id },
       data: { passwordHash },
+      include: { role: true },
     });
+
+    await clearLoginAttemptsByEmail(user.email);
+    const refreshedToken = signToken({
+      userId: updated.id,
+      role: updated.role.name,
+      departmentId: updated.departmentId,
+      sv: computeSessionVersion(updated),
+    });
+    await setSession(refreshedToken);
 
     return NextResponse.json({ success: true, message: 'Password changed successfully!' });
   } catch (error: any) {

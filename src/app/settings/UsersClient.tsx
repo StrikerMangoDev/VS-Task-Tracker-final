@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { User as UserIcon, Building2, ShieldCheck, Mail, Search, Users, UserPlus, Power, PowerOff, Trash2, Edit, KeyRound, Eye, EyeOff, Cake, Upload, Check } from 'lucide-react';
 import { createUser, updateUserStatus, deleteUser, updateUser } from './actions';
+import { validateStrongPassword, PASSWORD_POLICY_HINT } from '@/lib/auth/password-policy';
 import { useRouter } from 'next/navigation';
 import { cropImageToSquareJpeg } from '@/lib/image-resize';
 
@@ -253,9 +254,12 @@ export default function UsersClient({
       alert("Please enter a valid Email ID.");
       return;
     }
-    if (editPassword.trim() && editPassword.trim().length < 6) {
-      alert("Password must be at least 6 characters");
-      return;
+    if (editPassword.trim()) {
+      const passwordError = validateStrongPassword(editPassword);
+      if (passwordError) {
+        alert(passwordError);
+        return;
+      }
     }
     setEditLoading(true);
     const finalDeptId = isEditSuperManagerRole
@@ -383,6 +387,11 @@ export default function UsersClient({
 
   const handleCreateUser = async () => {
     if (isFormDisabled) return;
+    const passwordError = validateStrongPassword(password);
+    if (passwordError) {
+      alert(passwordError);
+      return;
+    }
     setLoading(true);
     
     const finalDeptId = isSuperManagerRole
@@ -727,7 +736,8 @@ export default function UsersClient({
 
             <div className="space-y-2">
               <label className="text-sm font-medium">Password *</label>
-              <Input type="password" placeholder="Temporary password" value={password} onChange={e => setPassword(e.target.value)} className="glass-input text-gray-800" />
+              <Input type="password" placeholder="Strong temporary password" value={password} onChange={e => setPassword(e.target.value)} className="glass-input text-gray-800" />
+              <p className="text-[11px] text-gray-500">{PASSWORD_POLICY_HINT}</p>
             </div>
 
             <div className={`grid gap-4 ${isSuperManagerRole ? 'grid-cols-1' : 'grid-cols-2'}`}>
@@ -1057,7 +1067,7 @@ export default function UsersClient({
               <div className="relative">
                 <Input 
                   type={showEditPassword ? "text" : "password"} 
-                  placeholder="Enter new password (min. 6 characters)" 
+                  placeholder="Leave blank to keep unchanged" 
                   value={editPassword} 
                   onChange={e => setEditPassword(e.target.value)} 
                   className="glass-input text-gray-800 pr-10" 
@@ -1071,8 +1081,8 @@ export default function UsersClient({
                   {showEditPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
-              {editPassword && editPassword.length < 6 && (
-                <p className="text-[11px] text-red-600 font-medium">Password must be at least 6 characters</p>
+              {editPassword && validateStrongPassword(editPassword) && (
+                <p className="text-[11px] text-red-600 font-medium">{validateStrongPassword(editPassword)}</p>
               )}
             </div>
 
@@ -1269,7 +1279,7 @@ export default function UsersClient({
             <Button 
               className="bg-brand-primary hover:bg-brand-hover text-white" 
               onClick={handleSaveEdit}
-              disabled={editLoading || !editName.trim() || !editRoleId || (isEditSuperManagerRole && editDepartmentIds.length === 0) || (Boolean(editPassword) && editPassword.length < 6)}
+              disabled={editLoading || !editName.trim() || !editRoleId || (isEditSuperManagerRole && editDepartmentIds.length === 0) || (Boolean(editPassword) && Boolean(validateStrongPassword(editPassword)))}
             >
               {editLoading ? 'Saving...' : 'Save Changes'}
             </Button>

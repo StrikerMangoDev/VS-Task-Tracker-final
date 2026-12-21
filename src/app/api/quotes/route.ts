@@ -1,7 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/prisma';
-import { cookies } from 'next/headers';
-import { verifyToken } from '@/lib/auth/jwt';
+import { getSession } from '@/lib/auth/jwt';
+
+const QUOTE_ADMIN_ROLES = new Set(['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO']);
+
+async function requireQuoteAdmin() {
+  const session = await getSession();
+  if (!session) {
+    return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
+  }
+  if (!QUOTE_ADMIN_ROLES.has(session.role)) {
+    return { error: NextResponse.json({ error: 'Forbidden' }, { status: 403 }) };
+  }
+  return { session };
+}
 
 const DEFAULT_QUOTES = [
   {
@@ -47,6 +59,11 @@ async function ensureDefaultQuotes() {
 // GET /api/quotes
 export async function GET(req: NextRequest) {
   try {
+    const session = await getSession();
+    if (!session) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
     const isDaily = searchParams.get('daily') === 'true';
 
@@ -114,9 +131,8 @@ export async function GET(req: NextRequest) {
 // POST /api/quotes (Create quote)
 export async function POST(req: NextRequest) {
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get('auth_token')?.value;
-    const payload = token ? verifyToken(token) : null;
+    const auth = await requireQuoteAdmin();
+    if ('error' in auth) return auth.error;
 
     const body = await req.json();
     const { text, isActive = true } = body;
@@ -130,7 +146,7 @@ export async function POST(req: NextRequest) {
         text: text.trim(),
         author: 'Mango Tree Technology',
         isActive: Boolean(isActive),
-        createdById: payload?.userId || null,
+        createdById: auth.session.userId,
       }
     });
 
@@ -144,6 +160,9 @@ export async function POST(req: NextRequest) {
 // PUT /api/quotes (Update quote)
 export async function PUT(req: NextRequest) {
   try {
+    const auth = await requireQuoteAdmin();
+    if ('error' in auth) return auth.error;
+
     const body = await req.json();
     const { id, text, isActive } = body;
 
@@ -172,6 +191,9 @@ export async function PUT(req: NextRequest) {
 // DELETE /api/quotes?id=... (Delete quote)
 export async function DELETE(req: NextRequest) {
   try {
+    const auth = await requireQuoteAdmin();
+    if ('error' in auth) return auth.error;
+
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
 

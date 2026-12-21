@@ -13,8 +13,40 @@ export type UploadFolder = 'avatars' | 'chat' | 'mail' | 'department-hub';
 const MiB = 1024 * 1024;
 const imageTypes: Record<string, string> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
-  webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml',
+  webp: 'image/webp', gif: 'image/gif',
 };
+
+function validateImageMagicBytes(extension: string, header: Buffer): boolean {
+  switch (extension.toLowerCase()) {
+    case 'jpg':
+    case 'jpeg':
+      return header.length >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
+    case 'png':
+      return (
+        header.length >= 8 &&
+        header[0] === 0x89 &&
+        header[1] === 0x50 &&
+        header[2] === 0x4e &&
+        header[3] === 0x47 &&
+        header[4] === 0x0d &&
+        header[5] === 0x0a &&
+        header[6] === 0x1a &&
+        header[7] === 0x0a
+      );
+    case 'gif': {
+      const sig = header.subarray(0, 6).toString('ascii');
+      return sig === 'GIF87a' || sig === 'GIF89a';
+    }
+    case 'webp':
+      return (
+        header.length >= 12 &&
+        header.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        header.subarray(8, 12).toString('ascii') === 'WEBP'
+      );
+    default:
+      return false;
+  }
+}
 const documentExtensions = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'zip', 'rar']);
 
 export class UploadError extends Error {
@@ -175,7 +207,11 @@ export async function receiveUpload(request: Request, folder: UploadFolder) {
   }
 
   if (!useMemoryBuffer) await mkdir(uploadPath(folder, ''), { recursive: true, mode: 0o700 });
-  const received: { name?: string; key?: string; bytes: number; error?: Error } = { bytes: 0 };
+  const received: { name?: string; key?: string; extension?: string; bytes: number; headChunks: Buffer[]; headBytes: number; error?: Error } = {
+    bytes: 0,
+    headChunks: [],
+    headBytes: 0,
+  };
   const chunks: Buffer[] = [];
   let temporaryPath: string | undefined;
   let writing: Promise<void> | undefined;
@@ -188,8 +224,8 @@ export async function receiveUpload(request: Request, folder: UploadFolder) {
     const extension = extname(name).slice(1).toLowerCase();
     const type = uploadContentType(name.toLowerCase());
     const allowed = folder === 'avatars'
-      ? type && type !== 'image/svg+xml' && (info.mimeType === type || info.mimeType === 'application/octet-stream')
-      : type || documentExtensions.has(extension);
+      ? Boolean(type) && (info.mimeType === type || info.mimeType === 'application/octet-stream')
+      : Boolean(type) || documentExtensions.has(extension);
 
     if (field !== 'file' || !allowed) {
       received.error ??= field !== 'file' ? invalidForm : new UploadError(400, 'Unsupported file type');
@@ -202,7 +238,16 @@ export async function receiveUpload(request: Request, folder: UploadFolder) {
     const key = `${randomUUID()}-${baseName || 'file'}.${extension}`;
     received.name = name;
     received.key = key;
-    file.on('data', (chunk: Buffer) => { received.bytes += chunk.length; });
+    received.extension = extension;
+    file.on('data', (chunk: Buffer) => {
+      received.bytes += chunk.length;
+      if (received.headBytes < 16) {
+        const needed = 16 - received.headBytes;
+        const slice = chunk.subarray(0, needed);
+        received.headChunks.push(slice);
+        received.headBytes += slice.length;
+      }
+    });
     file.on('limit', () => { received.error = tooLarge; });
 
     let target: Writable;
@@ -236,6 +281,12 @@ export async function receiveUpload(request: Request, folder: UploadFolder) {
     if (!received.name || !received.key || !received.bytes) throw invalidForm;
 
     const mimeType = uploadContentType(received.key);
+    if (mimeType && received.extension) {
+      const header = Buffer.concat(received.headChunks);
+      if (!validateImageMagicBytes(received.extension, header)) {
+        throw new UploadError(400, 'File content does not match the image format');
+      }
+    }
     let savedPath: string | undefined;
     let uploadedToAzure = false;
     let fileUrl: string;

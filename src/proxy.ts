@@ -24,6 +24,7 @@ function attachRefreshedCookie(
     userId: payload.userId,
     role: payload.role,
     departmentId: payload.departmentId ?? null,
+    ...(payload.sv ? { sv: payload.sv } : {}),
   });
   response.cookies.set('auth_token', freshToken, getAuthCookieOptions(isHttps));
   return response;

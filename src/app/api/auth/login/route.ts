@@ -1,7 +1,12 @@
 import { NextResponse } from 'next/server';
 import { prisma, withDbRetry } from '@/lib/db/prisma';
 import bcrypt from 'bcryptjs';
-import { signToken, setSession } from '@/lib/auth/jwt';
+import { computeSessionVersion, signToken, setSession } from '@/lib/auth/jwt';
+import {
+  clearLoginAttempts,
+  isLoginRateLimited,
+  recordFailedLoginAttempt,
+} from '@/lib/auth/login-rate-limit';
 import { z } from 'zod';
 
 const loginSchema = z.object({
@@ -9,43 +14,26 @@ const loginSchema = z.object({
   password: z.string().min(1)
 });
 
-// SECURITY: Simple in-memory rate limiter for login attempts
-const loginAttempts = new Map<string, { count: number; resetAt: number }>();
-const MAX_ATTEMPTS = 5;
-const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
-
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const record = loginAttempts.get(ip);
-  
-  if (!record || now > record.resetAt) {
-    loginAttempts.set(ip, { count: 1, resetAt: now + WINDOW_MS });
-    return false;
-  }
-  
-  record.count++;
-  if (record.count > MAX_ATTEMPTS) {
-    return true;
-  }
-  return false;
+function extractClientIp(request: Request): string {
+  return (
+    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    request.headers.get('x-real-ip')?.trim() ||
+    'unknown'
+  );
 }
 
 export async function POST(request: Request) {
   try {
-    // SECURITY: Rate limiting — extract IP from headers
-    const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 
-               request.headers.get('x-real-ip') || 
-               'unknown';
-    
-    if (isRateLimited(ip)) {
+    const ip = extractClientIp(request);
+    const body = await request.json();
+    const { email, password } = loginSchema.parse(body);
+
+    if (await isLoginRateLimited(ip, email)) {
       return NextResponse.json(
-        { error: 'Too many login attempts. Please try again in 15 minutes.' }, 
+        { error: 'Too many login attempts. Please try again in 15 minutes.' },
         { status: 429 }
       );
     }
-
-    const body = await request.json();
-    const { email, password } = loginSchema.parse(body);
 
     const user = await withDbRetry(() =>
       prisma.user.findFirst({
@@ -55,21 +43,35 @@ export async function POST(request: Request) {
     );
 
     if (!user || user.status !== 'ACTIVE') {
+      const { locked } = await recordFailedLoginAttempt(ip, email);
+      if (locked) {
+        return NextResponse.json(
+          { error: 'Too many login attempts. Please try again in 15 minutes.' },
+          { status: 429 }
+        );
+      }
       return NextResponse.json({ error: 'Invalid credentials or inactive user' }, { status: 401 });
     }
 
     const isValid = await bcrypt.compare(password, user.passwordHash);
     if (!isValid) {
+      const { locked } = await recordFailedLoginAttempt(ip, email);
+      if (locked) {
+        return NextResponse.json(
+          { error: 'Too many login attempts. Please try again in 15 minutes.' },
+          { status: 429 }
+        );
+      }
       return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
     }
 
-    // Reset rate limit on successful login
-    loginAttempts.delete(ip);
+    await clearLoginAttempts(ip, email);
 
     const token = signToken({
       userId: user.id,
       role: user.role.name,
-      departmentId: user.departmentId
+      departmentId: user.departmentId,
+      sv: computeSessionVersion(user),
     });
 
     await setSession(token);
