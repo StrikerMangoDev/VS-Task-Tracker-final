@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   addMonths,
@@ -26,6 +26,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Star,
   Trash2,
   User,
   Video,
@@ -52,6 +53,7 @@ import type {
 interface WebinarCalendarClientProps {
   initialEvents: WebinarCalendarEventRecord[];
   initialChecklists?: AutomationChecklistRecord[];
+  initialUnseenIds?: string[];
   canEdit: boolean;
   canTickAutomation?: boolean;
   allowedScope?: WebinarAccessScope;
@@ -157,6 +159,7 @@ function formatDateRangeLabel(ev: Pick<WebinarCalendarEventRecord, 'eventDate' |
 export default function WebinarCalendarClient({
   initialEvents,
   initialChecklists = [],
+  initialUnseenIds = [],
   canEdit,
   canTickAutomation,
   allowedSections = ['WEBINAR', 'ADVANCE_CLASS', 'AUTOMATION'],
@@ -170,6 +173,76 @@ export default function WebinarCalendarClient({
 
   const [events, setEvents] = useState<WebinarCalendarEventRecord[]>(initialEvents);
   const [checklists, setChecklists] = useState<AutomationChecklistRecord[]>(initialChecklists);
+  const [unseenIds, setUnseenIds] = useState<Set<string>>(() => new Set(initialUnseenIds));
+
+  useEffect(() => {
+    setUnseenIds(new Set(initialUnseenIds));
+  }, [initialUnseenIds]);
+
+  useEffect(() => {
+    const syncUnseen = () => {
+      fetch('/api/webinar-calendar/unseen', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && Array.isArray(data.entityIds)) {
+            setUnseenIds(new Set(data.entityIds));
+          }
+        })
+        .catch(() => {});
+    };
+    const handleEvent = (e: Event) => {
+      const custom = e as CustomEvent<{ count?: number }>;
+      if (custom.detail?.count === undefined) {
+        syncUnseen();
+      }
+    };
+    window.addEventListener('mtt:webinar-unseen-updated', handleEvent);
+    return () => window.removeEventListener('mtt:webinar-unseen-updated', handleEvent);
+  }, []);
+
+  const markEntitySeen = useCallback((entityId: string) => {
+    setUnseenIds((prev) => {
+      if (!prev.has(entityId)) return prev;
+      const next = new Set(prev);
+      next.delete(entityId);
+      window.dispatchEvent(
+        new CustomEvent('mtt:webinar-unseen-updated', { detail: { count: next.size } })
+      );
+      return next;
+    });
+
+    fetch('/api/webinar-calendar/unseen', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entityId }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && Array.isArray(data.entityIds)) {
+          setUnseenIds(new Set(data.entityIds));
+          window.dispatchEvent(
+            new CustomEvent('mtt:webinar-unseen-updated', { detail: { count: data.count } })
+          );
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const openEventDetails = useCallback(
+    (ev: WebinarCalendarEventRecord) => {
+      markEntitySeen(ev.id);
+      setViewingEvent(ev);
+    },
+    [markEntitySeen]
+  );
+
+  const openChecklistModal = useCallback(
+    (checklistId: string) => {
+      markEntitySeen(checklistId);
+      setActiveChecklistId(checklistId);
+    },
+    [markEntitySeen]
+  );
   const [viewMode, setViewMode] = useState<'CALENDAR' | 'LIST'>('CALENDAR');
   const [typeFilter, setTypeFilter] = useState<'ALL' | WebinarSection>(() => {
     if (allowedCount > 1) return 'ALL';
@@ -1019,10 +1092,10 @@ export default function WebinarCalendarClient({
                   >
                     <div className="flex items-center justify-between px-1 mb-1">
                       <span
-                        className={`text-xs font-black ${
+                        className={`text-sm font-black leading-none ${
                           isToday
-                            ? 'px-1.5 py-0.5 rounded-md bg-[#DE5B49] text-white'
-                            : 'text-black/85'
+                            ? 'px-2 py-0.5 rounded-md bg-[#DE5B49] text-white shadow-xs'
+                            : 'text-black/90'
                         }`}
                       >
                         {dayNum}
@@ -1046,6 +1119,7 @@ export default function WebinarCalendarClient({
                     <div className="space-y-1 flex-1 overflow-hidden">
                       {dayEvents.slice(0, 3).map(({ event: ev, dayIndex, totalDays }) => {
                         const meta = TYPE_META[ev.eventType];
+                        const isUnseen = unseenIds.has(ev.id);
                         return (
                           <button
                             key={`${ev.id}-${dayIndex}`}
@@ -1053,15 +1127,22 @@ export default function WebinarCalendarClient({
                             onClick={(e) => {
                               e.stopPropagation();
                               setSelectedDate(dateStr);
-                              setViewingEvent(ev);
+                              openEventDetails(ev);
                             }}
                             title={`${meta.label}: ${ev.title}`}
                             className={`w-full text-left px-1.5 py-1 rounded-md border text-[10px] leading-tight transition-colors cursor-pointer ${
                               meta.pillClass
-                            } ${ev.status === 'CANCELLED' ? 'opacity-55 line-through' : ''}`}
+                            } ${ev.status === 'CANCELLED' ? 'opacity-55 line-through' : ''} ${
+                              isUnseen ? 'ring-1 ring-amber-400' : ''
+                            }`}
                           >
                             <div className="font-extrabold flex items-center justify-between gap-1">
-                              <span>{meta.label}</span>
+                              <span className="inline-flex items-center gap-1 truncate">
+                                {isUnseen && (
+                                  <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-500 shrink-0" />
+                                )}
+                                <span>{meta.label}</span>
+                              </span>
                               {totalDays > 1 && <span className="text-[9px] opacity-80">D{dayIndex}</span>}
                             </div>
                             <div className="font-semibold truncate opacity-90">
@@ -1076,6 +1157,7 @@ export default function WebinarCalendarClient({
                         const done = cl.items.filter((i) => i.isCompleted).length;
                         const total = cl.items.length;
                         const shortLabel = cl.title.replace(/\s*Automation$/i, '');
+                        const isUnseen = unseenIds.has(cl.id);
                         return (
                           <button
                             key={cl.id}
@@ -1083,13 +1165,20 @@ export default function WebinarCalendarClient({
                             onClick={(e) => {
                               e.stopPropagation();
                               setSelectedDate(dateStr);
-                              setActiveChecklistId(cl.id);
+                              openChecklistModal(cl.id);
                             }}
                             title={`Automation: ${cl.title} (${formatTimeRange(cl.scheduledTime)})`}
-                            className="w-full text-left px-1.5 py-1 rounded-md border text-[10px] leading-tight transition-colors cursor-pointer bg-emerald-100/95 text-emerald-950 border-emerald-300/80 hover:bg-emerald-200/80"
+                            className={`w-full text-left px-1.5 py-1 rounded-md border text-[10px] leading-tight transition-colors cursor-pointer bg-emerald-100/95 text-emerald-950 border-emerald-300/80 hover:bg-emerald-200/80 ${
+                              isUnseen ? 'ring-1 ring-amber-400' : ''
+                            }`}
                           >
                             <div className="font-extrabold flex items-center justify-between gap-1">
-                              <span>Automation</span>
+                              <span className="inline-flex items-center gap-1 truncate">
+                                {isUnseen && (
+                                  <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-500 shrink-0" />
+                                )}
+                                <span>Automation</span>
+                              </span>
                               <span className="text-[9px] opacity-80">{done}/{total}</span>
                             </div>
                             <div className="font-semibold truncate opacity-90">
@@ -1163,11 +1252,16 @@ export default function WebinarCalendarClient({
                   <div className="space-y-2.5">
                 {panelEvents.map(({ event: ev, dayIndex, totalDays }) => {
                   const meta = TYPE_META[ev.eventType];
+                  const isUnseen = unseenIds.has(ev.id);
                   return (
                     <div
                       key={`${ev.id}-detail-${dayIndex}`}
-                      onClick={() => setViewingEvent(ev)}
-                      className="p-3 rounded-xl bg-white/85 border border-black/10 hover:border-[#DE5B49]/50 transition-all cursor-pointer space-y-2"
+                      onClick={() => openEventDetails(ev)}
+                      className={`p-3 rounded-xl bg-white/85 border transition-all cursor-pointer space-y-2 ${
+                        isUnseen
+                          ? 'border-amber-400 ring-2 ring-amber-400/35 shadow-sm'
+                          : 'border-black/10 hover:border-[#DE5B49]/50'
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 flex-wrap">
@@ -1183,27 +1277,43 @@ export default function WebinarCalendarClient({
                             </span>
                           )}
                         </div>
+                        {isUnseen && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 shrink-0">
+                            <Star className="h-3 w-3 fill-amber-400 text-amber-500 animate-pulse" />
+                            New
+                          </span>
+                        )}
                       </div>
 
-                      <h4 className="font-extrabold text-sm text-black leading-snug">
+                      <h4 className="font-extrabold text-[15px] text-black leading-snug">
                         {ev.title}
                       </h4>
 
-                      <div className="space-y-1.5 text-xs text-black/75 font-semibold">
-                        {!selectedDate && totalDays === 1 && (
-                          <div className="flex items-center gap-1.5">
-                            <CalendarDays className="h-3.5 w-3.5 text-[#A47148] shrink-0" />
-                            <span>
-                              {format(new Date(`${ev.eventDate}T00:00:00`), 'EEE, dd MMM yyyy')}
+                      <div className="space-y-2 text-xs text-black/85 font-semibold">
+                        {totalDays === 1 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {!selectedDate && (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200/90 text-xs font-extrabold text-amber-950">
+                                <CalendarDays className="h-3.5 w-3.5 text-[#A47148] shrink-0" />
+                                <span>
+                                  {format(new Date(`${ev.eventDate}T00:00:00`), 'EEE, dd MMM yyyy')}
+                                </span>
+                              </span>
+                            )}
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/[0.04] border border-black/10 text-xs font-extrabold text-black/85">
+                              <Clock className="h-3.5 w-3.5 text-[#A47148] shrink-0" />
+                              <span>{formatTimeRange(ev.startTime, ev.endTime)}</span>
                             </span>
                           </div>
                         )}
-                        <div className="flex items-center gap-1.5">
-                          <Clock className="h-3.5 w-3.5 text-[#A47148] shrink-0" />
-                          <span>{formatTimeRange(ev.startTime, ev.endTime)}</span>
-                        </div>
+                        {totalDays > 1 && (
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/[0.04] border border-black/10 text-xs font-extrabold text-black/85">
+                            <Clock className="h-3.5 w-3.5 text-[#A47148] shrink-0" />
+                            <span>{formatTimeRange(ev.startTime, ev.endTime)}</span>
+                          </div>
+                        )}
                         {ev.trainerName && (
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-black/80">
                             <User className="h-3.5 w-3.5 text-[#A47148] shrink-0" />
                             <span>
                               {ev.eventType === 'ADVANCE_CLASS' ? `Host: ${ev.trainerName}` : ev.trainerName}
@@ -1211,21 +1321,21 @@ export default function WebinarCalendarClient({
                           </div>
                         )}
                         {totalDays > 1 && (
-                          <div className="pt-1">
-                            <div className="grid grid-cols-1 gap-1 p-2 rounded-lg bg-amber-50/85 border border-amber-200/80">
+                          <div className="pt-0.5">
+                            <div className="grid grid-cols-1 gap-1.5 p-2.5 rounded-xl bg-amber-50/90 border border-amber-200/90">
                               {expandEventDates(ev).map((day) => {
                                 const isCurrentDay = Boolean(selectedDate && day.dateStr === selectedDate);
                                 return (
                                   <div
                                     key={`${ev.id}-sched-${day.dayIndex}`}
-                                    className={`flex items-center justify-between text-[11px] px-2 py-0.5 rounded-md ${
+                                    className={`flex items-center justify-between gap-2 text-xs px-2.5 py-1 rounded-lg ${
                                       isCurrentDay
-                                        ? 'bg-amber-600 text-white font-extrabold'
-                                        : 'text-amber-950 font-bold'
+                                        ? 'bg-amber-600 text-white font-extrabold shadow-xs'
+                                        : 'text-amber-950 font-extrabold'
                                     }`}
                                   >
-                                    <span>Day {day.dayIndex} Date</span>
-                                    <span>
+                                    <span className="shrink-0">Day {day.dayIndex} Date</span>
+                                    <span className="text-right">
                                       {format(new Date(`${day.dateStr}T00:00:00`), 'EEE, dd MMM yyyy')}
                                     </span>
                                   </div>
@@ -1299,25 +1409,32 @@ export default function WebinarCalendarClient({
                 {panelChecklists.map((cl) => {
                   const done = cl.items.filter((i) => i.isCompleted).length;
                   const total = cl.items.length;
+                  const isUnseen = unseenIds.has(cl.id);
                   return (
                     <div
                       key={cl.id}
-                      className="p-3 rounded-xl bg-emerald-50/75 border border-emerald-200 space-y-2.5"
+                      onClick={() => markEntitySeen(cl.id)}
+                      className={`p-3 rounded-xl bg-emerald-50/75 border space-y-2.5 transition-all ${
+                        isUnseen
+                          ? 'border-amber-400 ring-2 ring-amber-400/35 shadow-sm cursor-pointer'
+                          : 'border-emerald-200'
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border bg-emerald-100 text-emerald-900 border-emerald-200">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border bg-emerald-100 text-emerald-900 border-emerald-200 whitespace-nowrap shrink-0">
                             <Bot className="h-3 w-3" />
                             Automation
                           </span>
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-white text-emerald-950 border border-emerald-200">
-                            {!selectedDate && cl.targetDate
-                              ? `${format(new Date(`${cl.targetDate}T00:00:00`), 'dd MMM')} • ${formatTimeRange(cl.scheduledTime)}`
-                              : formatTimeRange(cl.scheduledTime)}
-                          </span>
+                          {isUnseen && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 shrink-0">
+                              <Star className="h-3 w-3 fill-amber-400 text-amber-500 animate-pulse" />
+                              New
+                            </span>
+                          )}
                         </div>
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border whitespace-nowrap shrink-0 ${
                             total > 0 && done === total
                               ? 'bg-emerald-600 text-white border-emerald-600'
                               : 'bg-amber-100 text-amber-900 border-amber-200'
@@ -1327,14 +1444,26 @@ export default function WebinarCalendarClient({
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2">
-                        <h4 className="font-extrabold text-sm text-black leading-snug">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-emerald-200/90 text-xs font-extrabold text-emerald-950 shadow-2xs">
+                        <CalendarDays className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                        <span>
+                          {!selectedDate && cl.targetDate
+                            ? `${format(new Date(`${cl.targetDate}T00:00:00`), 'EEE, dd MMM yyyy')} • ${formatTimeRange(cl.scheduledTime)}`
+                            : formatTimeRange(cl.scheduledTime)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <h4 className="font-extrabold text-[15px] text-black leading-snug">
                           {cl.title}
                         </h4>
                         <button
                           type="button"
-                          onClick={() => setActiveChecklistId(cl.id)}
-                          className="text-[11px] font-extrabold text-emerald-800 hover:underline cursor-pointer shrink-0"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openChecklistModal(cl.id);
+                          }}
+                          className="text-xs font-extrabold text-emerald-800 hover:underline cursor-pointer shrink-0"
                         >
                           {canEdit ? '+ Add / Manage' : 'View All'}
                         </button>
@@ -1508,8 +1637,16 @@ export default function WebinarCalendarClient({
                       const total = cl.items.length;
                       const allDone = total > 0 && done === total;
 
+                      const isUnseen = unseenIds.has(cl.id);
+
                       return (
-                        <tr key={`auto-${cl.id}`} className="hover:bg-white transition-colors">
+                        <tr
+                          key={`auto-${cl.id}`}
+                          onClick={() => openChecklistModal(cl.id)}
+                          className={`transition-colors cursor-pointer ${
+                            isUnseen ? 'bg-amber-50/60 hover:bg-amber-50' : 'hover:bg-white'
+                          }`}
+                        >
                           <td className="py-3 px-4 whitespace-nowrap">
                             <div className="font-extrabold">
                               {cl.targetDate
@@ -1529,10 +1666,16 @@ export default function WebinarCalendarClient({
                           <td className="py-3 px-4 max-w-xs">
                             <button
                               type="button"
-                              onClick={() => setActiveChecklistId(cl.id)}
-                              className="font-extrabold text-left hover:text-emerald-700 cursor-pointer"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openChecklistModal(cl.id);
+                              }}
+                              className="font-extrabold text-left hover:text-emerald-700 cursor-pointer inline-flex items-center gap-1.5"
                             >
-                              {cl.title}
+                              {isUnseen && (
+                                <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500 shrink-0 animate-pulse" />
+                              )}
+                              <span>{cl.title}</span>
                             </button>
                             <p className="text-[11px] text-black/60 truncate max-w-xs mt-0.5">
                               {cl.webinarEventId ? 'Auto Day 1 (2:00 PM) Webinar Checklist' : 'Custom Automation Checklist'}
@@ -1556,7 +1699,10 @@ export default function WebinarCalendarClient({
                             <div className="inline-flex items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => setActiveChecklistId(cl.id)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openChecklistModal(cl.id);
+                                }}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100 cursor-pointer"
                               >
                                 <CheckCircle2 className="h-3 w-3" />
@@ -1565,7 +1711,10 @@ export default function WebinarCalendarClient({
                               {canEdit && !cl.webinarEventId && (
                                 <button
                                   type="button"
-                                  onClick={() => handleDeleteChecklist(cl)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteChecklist(cl);
+                                  }}
                                   className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600 cursor-pointer"
                                   title="Delete"
                                 >
@@ -1580,8 +1729,15 @@ export default function WebinarCalendarClient({
 
                     const ev = row.event;
                     const meta = TYPE_META[ev.eventType];
+                    const isUnseen = unseenIds.has(ev.id);
                     return (
-                      <tr key={ev.id} className="hover:bg-white transition-colors">
+                      <tr
+                        key={ev.id}
+                        onClick={() => openEventDetails(ev)}
+                        className={`transition-colors cursor-pointer ${
+                          isUnseen ? 'bg-amber-50/60 hover:bg-amber-50' : 'hover:bg-white'
+                        }`}
+                      >
                         <td className="py-3 px-4 whitespace-nowrap">
                           <div className="font-extrabold">
                             {formatDateRangeLabel(ev)}
@@ -1601,10 +1757,16 @@ export default function WebinarCalendarClient({
                         <td className="py-3 px-4 max-w-xs">
                           <button
                             type="button"
-                            onClick={() => setViewingEvent(ev)}
-                            className="font-extrabold text-left hover:text-[#DE5B49] cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEventDetails(ev);
+                            }}
+                            className="font-extrabold text-left hover:text-[#DE5B49] cursor-pointer inline-flex items-center gap-1.5"
                           >
-                            {ev.title}
+                            {isUnseen && (
+                              <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500 shrink-0 animate-pulse" />
+                            )}
+                            <span>{ev.title}</span>
                           </button>
                           {ev.notes && (
                             <p className="text-[11px] text-black/60 truncate max-w-xs mt-0.5">
@@ -1621,12 +1783,16 @@ export default function WebinarCalendarClient({
                           </span>
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap text-right">
-                          <div className="inline-flex items-center gap-1.5">
+                          <div
+                            className="inline-flex items-center gap-1.5"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             {ev.meetingLink && (
                               <a
                                 href={ev.meetingLink}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                onClick={() => markEntitySeen(ev.id)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
                               >
                                 <ExternalLink className="h-3 w-3" />
@@ -1638,6 +1804,7 @@ export default function WebinarCalendarClient({
                                 href={ev.recordingLink}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                onClick={() => markEntitySeen(ev.id)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-50 border border-violet-200 text-[11px] font-bold text-violet-900 hover:bg-violet-100"
                               >
                                 <Video className="h-3 w-3" />
@@ -1648,7 +1815,10 @@ export default function WebinarCalendarClient({
                               <>
                                 <button
                                   type="button"
-                                  onClick={() => openEditModal(ev)}
+                                  onClick={() => {
+                                    markEntitySeen(ev.id);
+                                    openEditModal(ev);
+                                  }}
                                   className="p-1.5 rounded-lg hover:bg-black/5 text-black/70 hover:text-black cursor-pointer"
                                   title="Edit"
                                 >
@@ -1863,7 +2033,7 @@ export default function WebinarCalendarClient({
 
       {/* View Event Detail Dialog */}
       <Dialog open={Boolean(viewingEvent)} onOpenChange={(open) => !open && setViewingEvent(null)}>
-        <DialogContent className="max-w-md w-[95vw] p-6 rounded-3xl !bg-white/95 backdrop-blur-2xl border-2 border-white/80 text-black">
+        <DialogContent className="max-w-lg w-[95vw] p-6 rounded-3xl !bg-white/95 backdrop-blur-2xl border-2 border-white/80 text-black">
           {viewingEvent && (
             <>
               <DialogHeader className="pb-3 border-b border-black/10">
@@ -1879,40 +2049,143 @@ export default function WebinarCalendarClient({
                 </DialogTitle>
               </DialogHeader>
 
-              <div className="space-y-3 py-2 text-xs font-semibold text-black/80">
-                <div className="flex items-center gap-2">
-                  <CalendarDays className="h-4 w-4 text-[#A47148]" />
-                  <span>{formatDateRangeLabel(viewingEvent)}</span>
-                </div>
-                {expandEventDates(viewingEvent).length > 1 && (
-                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200/80 space-y-1">
-                    {expandEventDates(viewingEvent).map((day) => (
-                      <div
-                        key={`modal-sched-${day.dayIndex}`}
-                        className="flex items-center justify-between text-[11px] font-bold text-amber-950"
-                      >
-                        <span>Day {day.dayIndex} Date</span>
-                        <span>{format(new Date(`${day.dateStr}T00:00:00`), 'EEEE, dd MMM yyyy')}</span>
+              {viewingEvent.eventType === 'ADVANCE_CLASS' ? (
+                <div className="space-y-3 py-2 text-xs font-semibold text-black/80">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="p-3 rounded-xl bg-violet-50/70 border border-violet-200/70">
+                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-violet-700 mb-1">
+                        Batch Name
                       </div>
-                    ))}
+                      <div className="text-xs font-bold text-black break-words">
+                        {viewingEvent.title || '—'}
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/70">
+                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#A47148] mb-1 flex items-center gap-1">
+                        <CalendarDays className="h-3 w-3" />
+                        <span>Advance Class Date</span>
+                      </div>
+                      <div className="text-xs font-bold text-black">
+                        {formatDateRangeLabel(viewingEvent)}
+                      </div>
+                      <div className="text-[11px] text-black/65 mt-0.5 flex items-center gap-1">
+                        <Clock className="h-3 w-3 text-[#A47148]" />
+                        <span>{formatTimeRange(viewingEvent.startTime, viewingEvent.endTime)}</span>
+                      </div>
+                    </div>
                   </div>
-                )}
-                <div className="flex items-center gap-2">
-                  <Clock className="h-4 w-4 text-[#A47148]" />
-                  <span>{formatTimeRange(viewingEvent.startTime, viewingEvent.endTime)}</span>
+
+                  <div className="p-3 rounded-xl bg-black/[0.025] border border-black/10">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-black/55 mb-1 flex items-center gap-1">
+                      <User className="h-3 w-3 text-[#A47148]" />
+                      <span>Host Name</span>
+                    </div>
+                    <div className={`text-xs font-bold ${viewingEvent.trainerName ? 'text-black' : 'text-black/40 italic'}`}>
+                      {viewingEvent.trainerName || 'Not specified'}
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-black/[0.025] border border-black/10 space-y-1.5">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-black/55 flex items-center gap-1">
+                      <ExternalLink className="h-3 w-3 text-[#A47148]" />
+                      <span>Meeting Link</span>
+                    </div>
+                    {viewingEvent.meetingLink ? (
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <a
+                          href={viewingEvent.meetingLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs font-bold text-amber-800 hover:underline break-all"
+                        >
+                          {viewingEvent.meetingLink}
+                        </a>
+                        <a
+                          href={viewingEvent.meetingLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-bold hover:bg-amber-100 shrink-0"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          Open
+                        </a>
+                      </div>
+                    ) : (
+                      <div className="text-xs font-semibold text-black/40 italic">Not added yet</div>
+                    )}
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-black/[0.025] border border-black/10 space-y-1.5">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-black/55 flex items-center gap-1">
+                      <Video className="h-3 w-3 text-violet-600" />
+                      <span>Recording Link</span>
+                    </div>
+                    {viewingEvent.recordingLink ? (
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <a
+                          href={viewingEvent.recordingLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs font-bold text-violet-800 hover:underline break-all"
+                        >
+                          {viewingEvent.recordingLink}
+                        </a>
+                        <a
+                          href={viewingEvent.recordingLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-50 border border-violet-200 text-violet-900 text-[11px] font-bold hover:bg-violet-100 shrink-0"
+                        >
+                          <Video className="h-3 w-3" />
+                          Open
+                        </a>
+                      </div>
+                    ) : (
+                      <div className="text-xs font-semibold text-black/40 italic">Not added yet</div>
+                    )}
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-black/[0.025] border border-black/10">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-black/55 mb-1">
+                      Notes / Batch Details
+                    </div>
+                    <div className={`text-xs whitespace-pre-wrap break-words ${viewingEvent.notes ? 'text-black/85 font-semibold' : 'text-black/40 italic'}`}>
+                      {viewingEvent.notes || 'No notes / batch details added'}
+                    </div>
+                  </div>
                 </div>
-                {viewingEvent.trainerName && (
+              ) : (
+                <div className="space-y-3 py-2 text-xs font-semibold text-black/80">
                   <div className="flex items-center gap-2">
-                    <User className="h-4 w-4 text-[#A47148]" />
-                    <span>
-                      {viewingEvent.eventType === 'ADVANCE_CLASS' ? 'Host Name' : 'Trainer / Host'}:{' '}
-                      {viewingEvent.trainerName}
-                    </span>
+                    <CalendarDays className="h-4 w-4 text-[#A47148]" />
+                    <span>{formatDateRangeLabel(viewingEvent)}</span>
                   </div>
-                )}
-                {(viewingEvent.meetingLink || viewingEvent.recordingLink) && (
-                  <div className="pt-1 flex flex-wrap gap-2">
-                    {viewingEvent.meetingLink && (
+                  {expandEventDates(viewingEvent).length > 1 && (
+                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200/80 space-y-1">
+                      {expandEventDates(viewingEvent).map((day) => (
+                        <div
+                          key={`modal-sched-${day.dayIndex}`}
+                          className="flex items-center justify-between text-[11px] font-bold text-amber-950"
+                        >
+                          <span>Day {day.dayIndex} Date</span>
+                          <span>{format(new Date(`${day.dateStr}T00:00:00`), 'EEEE, dd MMM yyyy')}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <Clock className="h-4 w-4 text-[#A47148]" />
+                    <span>{formatTimeRange(viewingEvent.startTime, viewingEvent.endTime)}</span>
+                  </div>
+                  {viewingEvent.trainerName && (
+                    <div className="flex items-center gap-2">
+                      <User className="h-4 w-4 text-[#A47148]" />
+                      <span>Trainer / Host: {viewingEvent.trainerName}</span>
+                    </div>
+                  )}
+                  {viewingEvent.meetingLink && (
+                    <div className="pt-1 flex flex-wrap gap-2">
                       <a
                         href={viewingEvent.meetingLink}
                         target="_blank"
@@ -1922,26 +2195,15 @@ export default function WebinarCalendarClient({
                         <ExternalLink className="h-3.5 w-3.5" />
                         Open Session / Meeting Link
                       </a>
-                    )}
-                    {viewingEvent.recordingLink && (
-                      <a
-                        href={viewingEvent.recordingLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-50 border border-violet-200 text-violet-900 font-bold hover:bg-violet-100"
-                      >
-                        <Video className="h-3.5 w-3.5" />
-                        Open Recording Link
-                      </a>
-                    )}
-                  </div>
-                )}
-                {viewingEvent.notes && (
-                  <div className="p-3 rounded-xl bg-black/[0.03] border border-black/10 text-xs whitespace-pre-wrap">
-                    {viewingEvent.notes}
-                  </div>
-                )}
-              </div>
+                    </div>
+                  )}
+                  {viewingEvent.notes && (
+                    <div className="p-3 rounded-xl bg-black/[0.03] border border-black/10 text-xs whitespace-pre-wrap">
+                      {viewingEvent.notes}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <DialogFooter className="gap-2">
                 {canEdit && (

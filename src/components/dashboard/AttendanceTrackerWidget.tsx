@@ -90,6 +90,8 @@ interface AttendanceTrackerWidgetProps {
   userRole?: string;
   userDepartment?: string | null;
   userAvatar?: string | null;
+  autoBreakEnabled?: boolean;
+  checkInRequired?: boolean;
 }
 
 const getStorageKey = (uid?: string) => uid ? `vastu_attendance_live_session_${uid}` : 'vastu_attendance_live_session';
@@ -121,7 +123,9 @@ export function AttendanceTrackerWidget({
   userName,
   userRole,
   userDepartment,
-  userAvatar
+  userAvatar,
+  autoBreakEnabled = true,
+  checkInRequired = true,
 }: AttendanceTrackerWidgetProps) {
   const { isSimple, isSunrise } = useTheme();
   const router = useRouter();
@@ -132,7 +136,13 @@ export function AttendanceTrackerWidget({
   const [isStartingBreak, setIsStartingBreak] = useState(false);
   const [isResuming, setIsResuming] = useState(false);
   const [sundayDismissed, setSundayDismissed] = useState(false);
-  const [modalDismissed, setModalDismissed] = useState(false);
+  const [modalDismissed, setModalDismissed] = useState(!checkInRequired);
+
+  useEffect(() => {
+    if (!checkInRequired) {
+      setModalDismissed(true);
+    }
+  }, [checkInRequired]);
   const [checkInError, setCheckInError] = useState<string | null>(null);
   const [checkOutError, setCheckOutError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
@@ -667,6 +677,7 @@ export function AttendanceTrackerWidget({
         (sleepDrift >= AUTO_BREAK_DELAY_MS || (!wasBackgrounded && !isHidden && hasFocus));
 
       if (
+        autoBreakEnabled &&
         sessionRef.current.status === 'WORKING' &&
         sessionRef.current.checkInTime &&
         detectedSystemSleep &&
@@ -683,6 +694,7 @@ export function AttendanceTrackerWidget({
       // Foreground mouse/keyboard inactivity fallback ONLY when Chrome is visible AND focused & OS IdleDetector isn't active.
       // (When working in Excel or other apps, hasFocus is false so OS IdleDetector tracks mouse/keyboard across all apps safely.)
       if (
+        autoBreakEnabled &&
         !isHidden &&
         hasFocus &&
         !idleDetectorActiveRef.current &&
@@ -704,7 +716,7 @@ export function AttendanceTrackerWidget({
 
       if (idleConfirmPromptRef.current) {
         const pendingPrompt = idleConfirmPromptRef.current;
-        if (sessionRef.current.status !== 'WORKING') {
+        if (!autoBreakEnabled || sessionRef.current.status !== 'WORKING') {
           clearIdleConfirmPromptRef.current();
         } else {
           const remaining = Math.max(0, Math.ceil((pendingPrompt.deadlineAt - now) / 1000));
@@ -842,7 +854,7 @@ export function AttendanceTrackerWidget({
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [mounted, session]);
+  }, [mounted, session, autoBreakEnabled]);
 
   // Format seconds into HH:MM:SS
   const formatTime = (totalSec: number) => {
@@ -855,6 +867,12 @@ export function AttendanceTrackerWidget({
 
   const startScreenLockDetector = useCallback(async (requestPromptIfNeeded: boolean) => {
     if (typeof window === 'undefined') return;
+    if (!autoBreakEnabled) {
+      idleAbortRef.current?.abort();
+      idleAbortRef.current = null;
+      idleDetectorActiveRef.current = false;
+      return;
+    }
     const IdleDetectorCtor = (window as unknown as { IdleDetector?: BrowserIdleDetectorConstructor }).IdleDetector;
     if (!IdleDetectorCtor) {
       setIdleSensorStatus('unsupported');
@@ -1010,7 +1028,7 @@ export function AttendanceTrackerWidget({
         setIsEnablingSensor(false);
       }
     }
-  }, []);
+  }, [autoBreakEnabled]);
 
   // Actions
   const handleCheckIn = async () => {
@@ -1018,7 +1036,7 @@ export function AttendanceTrackerWidget({
     isCheckingInRef.current = true;
     setIsCheckingIn(true);
     setCheckInError(null);
-    if (!idleDetectorActiveRef.current) {
+    if (autoBreakEnabled && !idleDetectorActiveRef.current) {
       void startScreenLockDetector(false);
     }
     try {
@@ -1118,6 +1136,7 @@ export function AttendanceTrackerWidget({
   const triggerAutoBreak = async (offTimestampMs: number, reasonText: string) => {
     const cur = sessionRef.current;
     if (
+      !autoBreakEnabled ||
       cur.status !== 'WORKING' ||
       !cur.checkInTime ||
       isBreakActionRef.current ||
@@ -1416,9 +1435,11 @@ export function AttendanceTrackerWidget({
       idleAbortRef.current = null;
       idleDetectorActiveRef.current = false;
       prevIdleUserStateRef.current = null;
-      void startScreenLockDetector(false);
+      if (autoBreakEnabled) {
+        void startScreenLockDetector(false);
+      }
     }
-  }, [clearIdleConfirmPrompt, startScreenLockDetector]);
+  }, [autoBreakEnabled, clearIdleConfirmPrompt, startScreenLockDetector]);
 
   const handleIdleConfirmNo = useCallback((skipBroadcast = false) => {
     const backdated =
@@ -1449,6 +1470,7 @@ export function AttendanceTrackerWidget({
   const openIdleConfirmPrompt = useCallback((backdatedIdleStart: number) => {
     const cur = sessionRef.current;
     if (
+      !autoBreakEnabled ||
       cur.status !== 'WORKING' ||
       !cur.checkInTime ||
       idleConfirmPromptRef.current ||
@@ -1569,7 +1591,14 @@ export function AttendanceTrackerWidget({
 
   // Start OS Screen Lock (3 min) & OS-wide 4-min Mouse/Keyboard Idle listener; minimizing or working in Excel never triggers a break if OS input is active.
   useEffect(() => {
-    if (!mounted || !userId) return;
+    if (!mounted || !userId || !autoBreakEnabled) {
+      idleAbortRef.current?.abort();
+      idleAbortRef.current = null;
+      idleDetectorActiveRef.current = false;
+      screenLockedAtRef.current = null;
+      clearIdleConfirmPromptRef.current();
+      return;
+    }
     void startScreenLockDetector(false);
 
     const recordActivity = () => {
@@ -1620,7 +1649,7 @@ export function AttendanceTrackerWidget({
       idleDetectorActiveRef.current = false;
       screenLockedAtRef.current = null;
     };
-  }, [mounted, userId, startScreenLockDetector]);
+  }, [mounted, userId, autoBreakEnabled, startScreenLockDetector]);
 
   const handleStartBreak = async (breakLabel: string, now: number) => {
     if (session.status !== 'WORKING' || isBreakActionRef.current) return;
@@ -1910,7 +1939,12 @@ export function AttendanceTrackerWidget({
 
   const isSunday = new Date().getDay() === 0;
   const isHolidayModeActive = isSunday && sundayDismissed;
-  const shouldShowCheckInModal = mounted && initialCheckDone && session.status === 'IDLE' && !isHolidayModeActive && (!modalDismissed || !isSunday);
+  const shouldShowCheckInModal =
+    mounted &&
+    initialCheckDone &&
+    session.status === 'IDLE' &&
+    !isHolidayModeActive &&
+    (!modalDismissed || (checkInRequired && !isSunday));
 
   const renderContent = () => {
     // 1. STATE: IDLE (Not Checked In)
@@ -1948,7 +1982,7 @@ export function AttendanceTrackerWidget({
           {shouldShowCheckInModal && mounted && typeof document !== 'undefined' && createPortal(
             <div
               className="fixed inset-0 z-[9999] overflow-y-auto bg-slate-950/45 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-300"
-              onClick={isSunday ? () => setModalDismissed(true) : undefined}
+              onClick={(isSunday || !checkInRequired) ? () => setModalDismissed(true) : undefined}
             >
               <div
                 className={cn(
@@ -2085,7 +2119,7 @@ export function AttendanceTrackerWidget({
                     )}
                   </button>
 
-                  {isSunday && (
+                  {isSunday ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -2096,7 +2130,15 @@ export function AttendanceTrackerWidget({
                     >
                       🏖️ Continue in Holiday Mode (View Only)
                     </button>
-                  )}
+                  ) : !checkInRequired ? (
+                    <button
+                      type="button"
+                      onClick={() => setModalDismissed(true)}
+                      className="w-full py-2.5 px-4 rounded-xl text-xs font-bold text-gray-700 hover:text-gray-900 bg-black/5 hover:bg-black/10 border border-black/5 transition-colors cursor-pointer"
+                    >
+                      Continue Without Check-In
+                    </button>
+                  ) : null}
                 </div>
 
                 {/* Logout / Switch Account */}
@@ -2144,7 +2186,7 @@ export function AttendanceTrackerWidget({
           </div>
 
           {/* 1-click Idle / Mouse Sensor Activation Pill (shown only if Chrome IdleDetector permission not yet granted) */}
-          {idleSensorStatus !== 'checking' && idleSensorStatus !== 'granted' && idleSensorStatus !== 'unsupported' && (
+          {autoBreakEnabled && idleSensorStatus !== 'checking' && idleSensorStatus !== 'granted' && idleSensorStatus !== 'unsupported' && (
             <button
               type="button"
               onClick={() => void startScreenLockDetector(true)}
@@ -2697,12 +2739,13 @@ export function AttendanceTrackerWidget({
     return null;
   };
 
-  const needsIdleSensor = idleSensorStatus !== 'granted';
-  const needsDesktopNotification = notificationStatus !== 'granted' && notificationStatus !== 'unsupported';
-  const isAnyPermissionDenied = idleSensorStatus === 'denied' || notificationStatus === 'denied';
+  const needsIdleSensor = autoBreakEnabled && idleSensorStatus !== 'granted';
+  const needsDesktopNotification = autoBreakEnabled && notificationStatus !== 'granted' && notificationStatus !== 'unsupported';
+  const isAnyPermissionDenied = autoBreakEnabled && (idleSensorStatus === 'denied' || notificationStatus === 'denied');
   const shouldShowMandatorySensorPopup =
     mounted &&
     initialCheckDone &&
+    autoBreakEnabled &&
     idleSensorStatus !== 'checking' &&
     notificationStatus !== 'checking' &&
     (needsIdleSensor || needsDesktopNotification) &&

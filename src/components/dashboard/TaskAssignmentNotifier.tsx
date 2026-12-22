@@ -2,13 +2,13 @@
 
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { Bell, BellRing, Briefcase, Mail, MessageSquare, X } from 'lucide-react';
+import { Bell, BellRing, Briefcase, CalendarDays, Mail, MessageSquare, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTheme } from '@/lib/theme';
 
 const subscribeNoop = () => () => { };
 
-type AlertKind = 'TASK' | 'MAIL' | 'CHAT';
+type AlertKind = 'TASK' | 'MAIL' | 'CHAT' | 'WEBINAR';
 
 interface PortalAlertItem {
   id: string;
@@ -79,6 +79,9 @@ function formatAlertSummary(alert: PortalAlertItem): string {
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
+  if (alert.kind === 'WEBINAR') {
+    return lines[0] || 'New Webinar Calendar entry added.';
+  }
   if (alert.kind === 'MAIL') {
     const preview = lines[0]?.slice(0, 120) || 'New internal mail received.';
     return alert.senderName ? `From ${alert.senderName}: ${preview}` : preview;
@@ -216,7 +219,7 @@ export default function TaskAssignmentNotifier({ userId, userRole }: TaskAssignm
   }, [storageKey]);
 
   const getAlertRoute = useCallback(
-    (_alert?: PortalAlertItem) => tasksPath,
+    (alert?: PortalAlertItem) => (alert?.kind === 'WEBINAR' ? '/webinar-calendar' : tasksPath),
     [tasksPath]
   );
 
@@ -287,6 +290,10 @@ export default function TaskAssignmentNotifier({ userId, userRole }: TaskAssignm
       });
 
       if (toNotify.length === 0) return;
+
+      if (toNotify.some((a) => a.kind === 'WEBINAR')) {
+        window.dispatchEvent(new CustomEvent('mtt:webinar-unseen-updated'));
+      }
 
       playAlertChime();
 
@@ -396,14 +403,25 @@ export default function TaskAssignmentNotifier({ userId, userRole }: TaskAssignm
           {toasts.map((toast) => {
             const isChat = toast.kind === 'CHAT';
             const isMail = toast.kind === 'MAIL';
-            const badgeText = isChat ? 'New Chat Message' : isMail ? 'New Mail' : 'New Task Assigned';
-            const headingText = isChat
-              ? toast.title
+            const isWebinar = toast.kind === 'WEBINAR';
+            const badgeText = isChat
+              ? 'New Chat Message'
               : isMail
-                ? toast.title
-                : toast.title.replace(/^New Task Assigned:\s*/i, '');
+                ? 'New Mail'
+                : isWebinar
+                  ? 'Webinar & Advance Calendar'
+                  : 'New Task Assigned';
+            const headingText = isChat || isMail || isWebinar
+              ? toast.title
+              : toast.title.replace(/^New Task Assigned:\s*/i, '');
             const primaryTarget = getAlertRoute(toast);
-            const primaryLabel = isChat ? 'Open Chat' : isMail ? 'Open Mail' : 'View Task';
+            const primaryLabel = isChat
+              ? 'Open Chat'
+              : isMail
+                ? 'Open Mail'
+                : isWebinar
+                  ? 'Open Calendar'
+                  : 'View Task';
 
             return (
               <div
@@ -424,13 +442,17 @@ export default function TaskAssignmentNotifier({ userId, userRole }: TaskAssignm
                           ? 'bg-emerald-100 text-emerald-700'
                           : isMail
                             ? 'bg-indigo-100 text-indigo-700'
-                            : 'bg-amber-100 text-amber-700'
+                            : isWebinar
+                              ? 'bg-orange-100 text-orange-700'
+                              : 'bg-amber-100 text-amber-700'
                       )}
                     >
                       {isChat ? (
                         <MessageSquare className="h-4 w-4 animate-pulse" />
                       ) : isMail ? (
                         <Mail className="h-4 w-4 animate-pulse" />
+                      ) : isWebinar ? (
+                        <CalendarDays className="h-4 w-4 animate-pulse" />
                       ) : (
                         <BellRing className="h-4 w-4 animate-pulse" />
                       )}
@@ -464,10 +486,12 @@ export default function TaskAssignmentNotifier({ userId, userRole }: TaskAssignm
                   >
                     {isChat ? (
                       <MessageSquare className="h-3.5 w-3.5" />
+                    ) : isWebinar ? (
+                      <CalendarDays className="h-3.5 w-3.5" />
                     ) : (
                       <Briefcase className="h-3.5 w-3.5" />
                     )}
-                    <span>{isChat ? 'Open Chat' : 'View Task'}</span>
+                    <span>{primaryLabel}</span>
                   </button>
                 </div>
               </div>

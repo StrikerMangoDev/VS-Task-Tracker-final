@@ -7,6 +7,10 @@ import bcrypt from 'bcryptjs';
 import { computeSessionVersion, getSession, setSession, signToken, type TokenPayload } from '@/lib/auth/jwt';
 import { validateStrongPassword } from '@/lib/auth/password-policy';
 import { clearLoginAttemptsByEmail } from '@/lib/auth/login-rate-limit';
+import {
+  deleteUserAttendanceSettings,
+  upsertUserAttendanceSettings,
+} from '@/lib/user-attendance-settings';
 
 const GLOBAL_ADMIN_ROLES = new Set(['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO']);
 const MANAGER_ASSIGNABLE_ROLES = new Set(['TEAM_MEMBER', 'TL']);
@@ -88,6 +92,8 @@ export async function createUser(data: {
   departmentId?: string | null;
   departmentIds?: string[];
   managerId?: string | null;
+  autoBreakEnabled?: boolean;
+  checkInRequired?: boolean;
 }) {
   try {
     const session = await requireManagerOrAdmin();
@@ -186,12 +192,25 @@ export async function createUser(data: {
       }
     });
 
+    const savedSettings = await upsertUserAttendanceSettings(user.id, {
+      autoBreakEnabled: data.autoBreakEnabled ?? true,
+      checkInRequired: data.checkInRequired ?? true,
+      updatedById: session.userId,
+    });
+
     invalidateUsersCache();
     revalidatePath('/settings');
     revalidatePath('/admin/departments');
     revalidatePath('/attendance');
     revalidatePath('/points');
-    return { success: true, user };
+    return {
+      success: true,
+      user: {
+        ...user,
+        autoBreakEnabled: savedSettings.autoBreakEnabled,
+        checkInRequired: savedSettings.checkInRequired,
+      },
+    };
   } catch (error: any) {
     return { success: false, error: error.message };
   }
@@ -259,6 +278,7 @@ export async function deleteUser(userId: string) {
     await prisma.user.delete({
       where: { id: userId }
     });
+    await deleteUserAttendanceSettings(userId).catch(() => {});
     invalidateUsersCache();
     revalidatePath('/settings');
     return { success: true };
@@ -278,6 +298,8 @@ export async function updateUser(userId: string, data: {
   departmentIds?: string[];
   password?: string;
   managerId?: string | null;
+  autoBreakEnabled?: boolean;
+  checkInRequired?: boolean;
 }) {
   try {
     const session = await requireManagerOrAdmin();
@@ -399,13 +421,26 @@ export async function updateUser(userId: string, data: {
       return updatedUser;
     });
 
+    const savedSettings = await upsertUserAttendanceSettings(userId, {
+      autoBreakEnabled: data.autoBreakEnabled,
+      checkInRequired: data.checkInRequired,
+      updatedById: session.userId,
+    });
+
     invalidateUsersCache();
     revalidatePath('/settings');
     revalidatePath('/admin/departments');
     revalidatePath('/attendance');
     revalidatePath('/points');
     revalidatePath('/department-hub');
-    return { success: true, user };
+    return {
+      success: true,
+      user: {
+        ...user,
+        autoBreakEnabled: savedSettings.autoBreakEnabled,
+        checkInRequired: savedSettings.checkInRequired,
+      },
+    };
   } catch (error: any) {
     return { success: false, error: error.message };
   }

@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import MangoLogo from '@/components/dashboard/MangoLogo';
 import { usePathname } from 'next/navigation';
@@ -45,14 +45,52 @@ const adminNavigation = [
 export default function Sidebar({
   role,
   showWebinarCalendar = false,
+  webinarUnseenCount = 0,
 }: {
   role: string;
   departments?: SidebarDepartment[];
   showWebinarCalendar?: boolean;
+  webinarUnseenCount?: number;
 }) {
   const pathname = usePathname();
   const { isSimple, isLuxury, isSunrise } = useTheme();
   const { isCollapsed, setIsCollapsed } = useSidebar();
+  const [liveWebinarUnseen, setLiveWebinarUnseen] = useState(webinarUnseenCount);
+
+  useEffect(() => {
+    setLiveWebinarUnseen(webinarUnseenCount);
+  }, [webinarUnseenCount]);
+
+  useEffect(() => {
+    if (!showWebinarCalendar) return;
+
+    const refreshCount = () => {
+      fetch('/api/webinar-calendar/unseen', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && typeof data.count === 'number') {
+            setLiveWebinarUnseen(data.count);
+          }
+        })
+        .catch(() => {});
+    };
+
+    const handleUnseenEvent = (e: Event) => {
+      const custom = e as CustomEvent<{ count?: number }>;
+      if (typeof custom.detail?.count === 'number') {
+        setLiveWebinarUnseen(custom.detail.count);
+      } else {
+        refreshCount();
+      }
+    };
+
+    window.addEventListener('mtt:webinar-unseen-updated', handleUnseenEvent);
+    window.addEventListener('focus', refreshCount);
+    return () => {
+      window.removeEventListener('mtt:webinar-unseen-updated', handleUnseenEvent);
+      window.removeEventListener('focus', refreshCount);
+    };
+  }, [showWebinarCalendar]);
 
   const baseNavigation =
     role === 'ADMIN' || role === 'CEO' || role === 'SUPER_ADMIN' || role === 'DATA_ANALYST' || role === 'SUPER_MANAGER'
@@ -168,6 +206,18 @@ export default function Sidebar({
                     />
                     <span className="leading-snug">{item.name}</span>
                   </div>
+                  {item.href === '/webinar-calendar' && liveWebinarUnseen > 0 && (
+                    <span
+                      className={cn(
+                        'ml-2 inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded-full text-[11px] font-black shrink-0 shadow-xs',
+                        isActive
+                          ? 'bg-white text-[#DE5B49]'
+                          : 'bg-[#DE5B49] text-white'
+                      )}
+                    >
+                      {liveWebinarUnseen > 99 ? '99+' : liveWebinarUnseen}
+                    </span>
+                  )}
                 </Link>
               );
             })}

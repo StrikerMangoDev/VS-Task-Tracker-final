@@ -19,6 +19,8 @@ interface HeaderProps {
     role: string;
     department?: string | null;
     avatarUrl?: string | null;
+    autoBreakEnabled?: boolean;
+    checkInRequired?: boolean;
   };
 }
 
@@ -120,6 +122,8 @@ export default function DashboardHeader({ user }: HeaderProps) {
           userRole={user.role}
           userDepartment={user.department}
           userAvatar={user.avatarUrl}
+          autoBreakEnabled={user.autoBreakEnabled ?? true}
+          checkInRequired={user.checkInRequired ?? true}
         />
 
         {/* Monthly Performance Points Badge (100/100) */}

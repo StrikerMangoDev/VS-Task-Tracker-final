@@ -438,7 +438,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
 
         {/* Live Timer Box & Status Controls */}
         <div className="flex items-center gap-4 flex-wrap">
-          {!isSalesTodayReport && (
+          {!isSalesTodayReport && !isWebinarCalTask && (
             <div className="flex items-center gap-3 bg-gray-900 text-white px-5 py-2.5 rounded-2xl shadow-md border border-gray-800">
               <span className="text-xs font-bold uppercase tracking-wider text-gray-400">Time Taken</span>
               <span className={`font-mono text-2xl font-black tracking-widest ${currentStatus === 'IN_PROGRESS' ? 'text-amber-400 animate-pulse' : 'text-white'}`}>
@@ -450,7 +450,8 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
           {(() => {
             const desc = task.description || '';
             const tMatch = desc.match(/TIMELINE:([^|]+)/);
-            const tType = tMatch ? tMatch[1].trim() : (task.frequency || 'DAILY');
+            const rawTType = (tMatch ? tMatch[1].trim() : (task.frequency || 'DAILY')).toUpperCase();
+            const tType = rawTType === 'ONE_TIME' ? 'CUSTOM' : rawTType;
             const wMatch = desc.match(/WEEK_DAYS:([^|]+)/);
             const mMatch = desc.match(/MONTH_DAY:(\d+)/);
             let display = 'Daily';
@@ -611,7 +612,27 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
                 </span>
               )}
             </div>
-          ) : isFutureTask ? (
+          ) : isWebinarCalTask ? (() => {
+            const clItems = parseChecklistFromDesc(task.description || '');
+            const clDone = clItems.filter((it) => it.completed).length;
+            const isAllDone =
+              currentStatus === 'COMPLETED' ||
+              currentStatus === 'VERIFIED' ||
+              (clItems.length > 0 && clDone === clItems.length);
+            return (
+              <div className="flex items-center gap-2">
+                {isAllDone ? (
+                  <span className="bg-green-100 text-green-800 px-5 py-2.5 rounded-2xl text-sm font-extrabold flex items-center border border-green-300">
+                    <CheckCircle className="w-5 h-5 mr-2 text-green-600" /> Checklist Completed ({clDone}/{clItems.length})
+                  </span>
+                ) : (
+                  <span className="bg-amber-100 text-amber-900 px-5 py-2.5 rounded-2xl text-sm font-extrabold flex items-center border border-amber-300">
+                    ☑️ Checklist ({clDone}/{clItems.length} Done)
+                  </span>
+                )}
+              </div>
+            );
+          })() : isFutureTask ? (
             <span className="bg-amber-100 text-amber-900 px-5 py-3 rounded-2xl text-sm font-extrabold border border-amber-200 shadow-sm flex items-center gap-2">
               📅 Scheduled for {format(new Date(task.dueDate), 'dd MMM yyyy')}
             </span>
@@ -723,6 +744,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
       )}
 
       {/* Main Form Inputs Section: Spacious Grid with Large Inputs */}
+      {!isWebinarCalTask && (
       <div className="bg-gray-50/90 p-6 rounded-2xl border border-gray-200/90">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <h4 className="text-xs font-black text-gray-600 uppercase tracking-widest flex items-center gap-2">
@@ -1026,6 +1048,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
           </div>
         </div>
       </div>
+      )}
 
       {/* Task Dependency & Blocker Section */}
       <TaskBlockersSection

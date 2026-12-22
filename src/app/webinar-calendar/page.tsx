@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation';
 import { getSession } from '@/lib/auth/jwt';
 import {
   listAutomationChecklists,
+  listUserUnseenWebinarIds,
   listWebinarEvents,
   resolveUserWebinarPermission,
 } from '@/lib/webinar-calendar';
@@ -39,15 +40,17 @@ export default async function WebinarCalendarPage() {
     permission.allowedSections.includes('ADVANCE_CLASS');
   const hasAutomation = permission.allowedSections.includes('AUTOMATION');
 
-  const [initialEvents, initialChecklists] = await Promise.all([
+  const [initialEvents, initialChecklists, unseenInfo] = await Promise.all([
     hasEventSections ? listWebinarEvents(permission.allowedSections) : Promise.resolve([]),
     hasAutomation ? listAutomationChecklists() : Promise.resolve([]),
+    listUserUnseenWebinarIds(session.userId).catch(() => ({ entityIds: [], count: 0 })),
   ]);
 
   return (
     <WebinarCalendarClient
       initialEvents={initialEvents}
       initialChecklists={initialChecklists}
+      initialUnseenIds={unseenInfo.entityIds}
       canEdit={permission.accessLevel === 'EDIT'}
       canTickAutomation={permission.canTickAutomation}
       allowedScope={permission.allowedScope}

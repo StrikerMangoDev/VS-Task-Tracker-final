@@ -3,6 +3,7 @@ import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { TASK_ASSIGNED_TITLE_PREFIX } from '@/lib/task-notifications';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
+import { listRecentUnseenWebinarAlerts } from '@/lib/webinar-calendar';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -85,8 +86,10 @@ export async function GET() {
       };
     });
 
+    const webinarAlerts = await listRecentUnseenWebinarAlerts(session.userId, recentChatCutoff).catch(() => []);
+
     return NextResponse.json(
-      { alerts, chatAlerts: [] },
+      { alerts: [...alerts, ...webinarAlerts], chatAlerts: [] },
       { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate' } }
     );
   } catch (error) {

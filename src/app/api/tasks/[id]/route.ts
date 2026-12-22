@@ -131,6 +131,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
             ...(it.completedAt ? { completedAt: it.completedAt } : {}),
           }));
         updateData.description = encodeChecklistIntoDesc(oldTask.description || '', syncedChecklist);
+        if (syncedChecklist.length > 0 && syncedChecklist.every((it) => it.completed)) {
+          updateData.status = 'COMPLETED';
+          updateData.completedAt = oldTask.completedAt || new Date();
+        } else if (oldTask.status === 'COMPLETED' && updateData.status === undefined) {
+          updateData.status = 'ASSIGNED';
+          updateData.completedAt = null;
+        }
       }
     }
 

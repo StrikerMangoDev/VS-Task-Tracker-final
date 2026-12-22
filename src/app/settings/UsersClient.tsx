@@ -12,6 +12,80 @@ import { validateStrongPassword, PASSWORD_POLICY_HINT } from '@/lib/auth/passwor
 import { useRouter } from 'next/navigation';
 import { cropImageToSquareJpeg } from '@/lib/image-resize';
 
+function AttendanceSlideControls({
+  autoBreakEnabled,
+  onChangeAutoBreak,
+  checkInRequired,
+  onChangeCheckIn,
+}: {
+  autoBreakEnabled: boolean;
+  onChangeAutoBreak: (next: boolean) => void;
+  checkInRequired: boolean;
+  onChangeCheckIn: (next: boolean) => void;
+}) {
+  return (
+    <div className="space-y-2.5 rounded-2xl border border-[#CC9630]/35 bg-[#FBF5EA]/70 p-3.5">
+      <div className="text-xs font-bold uppercase tracking-wider text-[#8B6508]">
+        Attendance &amp; Activity Controls
+      </div>
+
+      <div className="flex items-center justify-between gap-3 rounded-xl bg-white/80 px-3 py-2.5 border border-[#CC9630]/20">
+        <div className="min-w-0">
+          <div className="text-xs font-bold text-gray-900">Auto Break</div>
+          <p className="text-[11px] text-gray-600 leading-snug">
+            {autoBreakEnabled
+              ? 'ON — Auto break applies on laptop lock / sleep or inactivity.'
+              : 'OFF — Laptop lock ya off hone par bhi auto break nahi lagega.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={autoBreakEnabled}
+          aria-label="Toggle Auto Break"
+          onClick={() => onChangeAutoBreak(!autoBreakEnabled)}
+          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 ${
+            autoBreakEnabled ? 'bg-emerald-600' : 'bg-gray-300'
+          }`}
+        >
+          <span
+            className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform duration-200 ${
+              autoBreakEnabled ? 'translate-x-5' : 'translate-x-0.5'
+            }`}
+          />
+        </button>
+      </div>
+
+      <div className="flex items-center justify-between gap-3 rounded-xl bg-white/80 px-3 py-2.5 border border-[#CC9630]/20">
+        <div className="min-w-0">
+          <div className="text-xs font-bold text-gray-900">Check In</div>
+          <p className="text-[11px] text-gray-600 leading-snug">
+            {checkInRequired
+              ? 'ON — Portal use karne ke liye daily Check In zaroori hai.'
+              : 'OFF — Bina Check In kiye bhi portal me work kar sakte hain.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={checkInRequired}
+          aria-label="Toggle Check In Requirement"
+          onClick={() => onChangeCheckIn(!checkInRequired)}
+          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 ${
+            checkInRequired ? 'bg-emerald-600' : 'bg-gray-300'
+          }`}
+        >
+          <span
+            className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform duration-200 ${
+              checkInRequired ? 'translate-x-5' : 'translate-x-0.5'
+            }`}
+          />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function UsersClient({ 
   initialUsers, 
   departments, 
@@ -61,6 +135,8 @@ export default function UsersClient({
   const [editDepartmentIds, setEditDepartmentIds] = useState<string[]>([]);
   const [editSubDepartmentId, setEditSubDepartmentId] = useState('unassigned');
   const [editManagerId, setEditManagerId] = useState('unassigned');
+  const [editAutoBreakEnabled, setEditAutoBreakEnabled] = useState(true);
+  const [editCheckInRequired, setEditCheckInRequired] = useState(true);
 
   const handleToggleStatus = async (user: any) => {
     const newStatus = user.status === 'ACTIVE' || !user.status ? 'INACTIVE' : 'ACTIVE';
@@ -89,6 +165,8 @@ export default function UsersClient({
   const [departmentIds, setDepartmentIds] = useState<string[]>([]);
   const [subDepartmentId, setSubDepartmentId] = useState('unassigned');
   const [managerId, setManagerId] = useState('unassigned');
+  const [autoBreakEnabled, setAutoBreakEnabled] = useState(true);
+  const [checkInRequired, setCheckInRequired] = useState(true);
   
   const isDeptManager = currentUserRole === 'DEPARTMENT_MANAGER' || currentUserRole === 'MANAGER' || currentUserRole === 'SUPER_MANAGER';
 
@@ -198,6 +276,8 @@ export default function UsersClient({
       }
     }
     setEditManagerId(initialMgrId);
+    setEditAutoBreakEnabled(user.autoBreakEnabled !== false);
+    setEditCheckInRequired(user.checkInRequired !== false);
 
     if (isUserDeptManager) {
       setEditDepartmentId(user.department?.parentId || user.departmentId || 'unassigned');
@@ -280,6 +360,8 @@ export default function UsersClient({
       departmentIds: isEditSuperManagerRole ? editDepartmentIds : undefined,
       password: editPassword.trim() || undefined,
       managerId: editManagerId === 'unassigned' ? null : editManagerId,
+      autoBreakEnabled: editAutoBreakEnabled,
+      checkInRequired: editCheckInRequired,
     });
 
     if (res.success) {
@@ -294,6 +376,8 @@ export default function UsersClient({
       setShowEditPassword(false);
       setEditDepartmentIds([]);
       setEditManagerId('unassigned');
+      setEditAutoBreakEnabled(true);
+      setEditCheckInRequired(true);
       window.dispatchEvent(new Event('birthdays-updated'));
       router.refresh();
     } else {
@@ -412,6 +496,8 @@ export default function UsersClient({
       departmentId: finalDeptId,
       departmentIds: isSuperManagerRole ? departmentIds : undefined,
       managerId: managerId === 'unassigned' ? null : managerId,
+      autoBreakEnabled,
+      checkInRequired,
     });
     
     if (res.success) {
@@ -442,6 +528,8 @@ export default function UsersClient({
       setDepartmentIds([]);
       setSubDepartmentId('unassigned');
       setManagerId('unassigned');
+      setAutoBreakEnabled(true);
+      setCheckInRequired(true);
       window.dispatchEvent(new Event('birthdays-updated'));
       router.refresh();
     } else {
@@ -578,13 +666,29 @@ export default function UsersClient({
                         </div>
                       </td>
                       <td className="px-6 py-3">
-                        <span className="glass-pill inline-flex items-center px-3 py-1.5 rounded-full text-xs font-bold text-black" style={{ 
-                          background: u.status === 'ACTIVE' || !u.status ? '#D1F4D9' : '#FDE8E8',
-                          boxShadow: u.status === 'ACTIVE' || !u.status ? '0 0 10px rgba(74, 222, 128, 0.4), inset 0 0 6px 1px rgba(255, 255, 255, 0.9)' : '0 0 10px rgba(248, 113, 113, 0.4), inset 0 0 6px 1px rgba(255, 255, 255, 0.9)'
-                        }}>
-                          <span className={`w-2 h-2 rounded-full mr-2 ${u.status === 'ACTIVE' || !u.status ? 'bg-green-500 shadow-[0_0_5px_#22c55e]' : 'bg-red-500 shadow-[0_0_5px_#ef4444]'}`}></span>
-                          {u.status || 'ACTIVE'}
-                        </span>
+                        <div className="flex flex-col gap-1">
+                          <span className="glass-pill inline-flex items-center px-3 py-1.5 rounded-full text-xs font-bold text-black w-fit" style={{ 
+                            background: u.status === 'ACTIVE' || !u.status ? '#D1F4D9' : '#FDE8E8',
+                            boxShadow: u.status === 'ACTIVE' || !u.status ? '0 0 10px rgba(74, 222, 128, 0.4), inset 0 0 6px 1px rgba(255, 255, 255, 0.9)' : '0 0 10px rgba(248, 113, 113, 0.4), inset 0 0 6px 1px rgba(255, 255, 255, 0.9)'
+                          }}>
+                            <span className={`w-2 h-2 rounded-full mr-2 ${u.status === 'ACTIVE' || !u.status ? 'bg-green-500 shadow-[0_0_5px_#22c55e]' : 'bg-red-500 shadow-[0_0_5px_#ef4444]'}`}></span>
+                            {u.status || 'ACTIVE'}
+                          </span>
+                          {(u.checkInRequired === false || u.autoBreakEnabled === false) && (
+                            <div className="flex flex-wrap gap-1">
+                              {u.checkInRequired === false && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 border border-sky-200">
+                                  Check-In Off
+                                </span>
+                              )}
+                              {u.autoBreakEnabled === false && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                                  Auto Break Off
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </td>
                       <td className="px-6 py-3 text-right rounded-r-2xl">
                         <div className="flex justify-end gap-2">
@@ -926,6 +1030,13 @@ export default function UsersClient({
                   : 'Team member ka reporting manager unke department ka Department Manager ya TL hota hai.'}
               </p>
             </div>
+
+            <AttendanceSlideControls
+              autoBreakEnabled={autoBreakEnabled}
+              onChangeAutoBreak={setAutoBreakEnabled}
+              checkInRequired={checkInRequired}
+              onChangeCheckIn={setCheckInRequired}
+            />
           </div>
           
           <DialogFooter>
@@ -1272,6 +1383,13 @@ export default function UsersClient({
                   : 'Team member ka reporting manager unke department ka Department Manager ya TL hota hai.'}
               </p>
             </div>
+
+            <AttendanceSlideControls
+              autoBreakEnabled={editAutoBreakEnabled}
+              onChangeAutoBreak={setEditAutoBreakEnabled}
+              checkInRequired={editCheckInRequired}
+              onChangeCheckIn={setEditCheckInRequired}
+            />
           </div>
           
           <DialogFooter>

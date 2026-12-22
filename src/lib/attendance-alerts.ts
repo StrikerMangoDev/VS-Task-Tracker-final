@@ -5,6 +5,7 @@ import {
   sendCheckInReminderOutlookEmail,
 } from '@/lib/microsoft-graph';
 import { getOutlookMailTemplate, renderMailTemplateString } from '@/lib/outlook-mail-templates';
+import { listUserAttendanceSettingsMap } from '@/lib/user-attendance-settings';
 
 const SENDER_NAME = 'VS_TASK_TRACER MANAGMENT';
 const CHECKIN_DEADLINE_HOUR = 10;
@@ -221,8 +222,10 @@ export async function syncPendingCheckInOutlookRemindersForToday(options?: {
           const checkedInIds = new Set(checkedInRecords.map((a) => a.userId));
           const approvedLeaveIds = new Set(approvedLeaves.map((l) => l.userId));
           const remindedIds = new Set(existingLogs.map((l) => l.userId).filter(Boolean));
+          const settingsMap = await listUserAttendanceSettingsMap(activeUsers.map((u) => u.id));
 
           const candidates = activeUsers.filter((u) => {
+            if (settingsMap.get(u.id)?.checkInRequired === false) return false;
             if (checkedInIds.has(u.id)) return false;
             if (approvedLeaveIds.has(u.id)) return false;
             if (!force && remindedIds.has(u.id)) return false;

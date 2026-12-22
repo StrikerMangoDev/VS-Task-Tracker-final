@@ -18,6 +18,7 @@ import { sendMeetingMomOutlookEmail, isDeliverableWorkEmail, type GraphMailResul
 import { getOutlookMailTemplate, renderMailTemplateString } from '@/lib/outlook-mail-templates';
 import { isValidCoordinatePair } from '@/lib/location';
 import { reverseGeocodeLocation } from '@/lib/server-location';
+import { getUserAttendanceSettings } from '@/lib/user-attendance-settings';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -467,6 +468,17 @@ export async function POST(request: Request) {
         updateData.breaks = cleanExistingBreaks;
       }
     } else if (action === 'START_BREAK') {
+      const requestedTypeLower =
+        typeof currentBreakType === 'string' ? currentBreakType.trim().toLowerCase() : '';
+      if (requestedTypeLower === 'auto break') {
+        const userSettings = await getUserAttendanceSettings(session.userId);
+        if (!userSettings.autoBreakEnabled) {
+          return NextResponse.json(
+            { error: 'Auto Break is disabled for this user.' },
+            { status: 403 }
+          );
+        }
+      }
       const serverNow = new Date();
       createData.status = 'PRESENT';
       updateData.status = 'PRESENT';

@@ -5,6 +5,7 @@ import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departm
 import { ensureHrDepartment } from '@/lib/departments/hr';
 import { listDepartmentTaskTypeConfigs } from '@/lib/task-types';
 import { ensureSalesTodayReportTasksForToday } from '@/lib/sales-today-report';
+import { listUserAttendanceSettingsMap } from '@/lib/user-attendance-settings';
 import SettingsPageClient from './SettingsPageClient';
 
 export default async function SettingsPage() {
@@ -129,14 +130,26 @@ export default async function SettingsPage() {
   const activeScopedDepts = departments
     .filter((d) => d.isActive)
     .map((d) => ({ id: d.id, name: d.name }));
-  const initialTaskTypeConfigs = await listDepartmentTaskTypeConfigs(activeScopedDepts);
+  const [initialTaskTypeConfigs, attendanceSettingsMap] = await Promise.all([
+    listDepartmentTaskTypeConfigs(activeScopedDepts),
+    listUserAttendanceSettingsMap(allUsers.map((u) => u.id)).catch(() => new Map()),
+  ]);
+
+  const usersWithAttendanceSettings = allUsers.map((u) => {
+    const s = attendanceSettingsMap.get(u.id);
+    return {
+      ...u,
+      autoBreakEnabled: s ? s.autoBreakEnabled : true,
+      checkInRequired: s ? s.checkInRequired : true,
+    };
+  });
 
   return <SettingsPageClient 
     user={user} 
     modules={modules} 
     initialDepartments={departments} 
     availableManagers={managers}
-    initialUsers={allUsers}
+    initialUsers={usersWithAttendanceSettings}
     roles={roles}
     hasGlobalAccess={hasGlobalAccess}
     initialTaskTypeConfigs={initialTaskTypeConfigs}

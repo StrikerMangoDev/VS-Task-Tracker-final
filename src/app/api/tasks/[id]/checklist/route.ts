@@ -9,6 +9,7 @@ import {
   TaskChecklistItem 
 } from '@/lib/task-checklist';
 import { syncTaskChecklistBackToAutomation } from '@/lib/webinar-calendar';
+import { isWebinarCalendarTask } from '@/lib/webinar-task-helpers';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -78,6 +79,8 @@ export async function POST(
     const taskGroupMatch = (task.description || '').match(/TASK_GROUP:([^|\s]+)/);
     const taskGroupId = taskGroupMatch ? taskGroupMatch[1] : null;
 
+    const isWebinarCalTask = isWebinarCalendarTask(task);
+
     const syncChecklistAcrossGroup = async (updatedChecklist: TaskChecklistItem[]) => {
       const siblingTasks = taskGroupId
         ? await prisma.task.findMany({
@@ -85,26 +88,41 @@ export async function POST(
               departmentId: task.departmentId,
               description: { contains: `TASK_GROUP:${taskGroupId}` }
             },
-            select: { id: true, description: true }
+            select: { id: true, description: true, status: true, completedAt: true }
           })
-        : [{ id: taskId, description: task.description }];
+        : [{ id: taskId, description: task.description, status: task.status, completedAt: task.completedAt }];
 
       const targetIds = siblingTasks.some((t) => t.id === taskId)
         ? siblingTasks
-        : [{ id: taskId, description: task.description }, ...siblingTasks];
+        : [{ id: taskId, description: task.description, status: task.status, completedAt: task.completedAt }, ...siblingTasks];
+
+      const allChecklistDone =
+        isWebinarCalTask &&
+        updatedChecklist.length > 0 &&
+        updatedChecklist.every((it) => Boolean(it.completed));
 
       const updatedList = await withDbRetry(() =>
         prisma.$transaction(
-          targetIds.map((t) =>
-            prisma.task.update({
+          targetIds.map((t) => {
+            const nextStatusData = isWebinarCalTask
+              ? allChecklistDone
+                ? { status: 'COMPLETED', completedAt: t.completedAt || new Date(), startedAt: null }
+                : t.status === 'COMPLETED'
+                  ? { status: 'ASSIGNED', completedAt: null }
+                  : {}
+              : {};
+            return prisma.task.update({
               where: { id: t.id },
-              data: { description: encodeChecklistIntoDesc(t.description || '', updatedChecklist) },
+              data: {
+                description: encodeChecklistIntoDesc(t.description || '', updatedChecklist),
+                ...nextStatusData,
+              },
               include: {
                 assignedTo: true,
                 createdBy: true
               }
-            })
-          )
+            });
+          })
         )
       );
 

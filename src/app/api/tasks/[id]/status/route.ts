@@ -4,6 +4,7 @@ import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { recordTaskHistory } from '@/lib/task-history';
 import { isPermanentSalesTodayReportTask } from '@/lib/sales-today-report';
+import { isWebinarCalendarTask } from '@/lib/webinar-task-helpers';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -59,6 +60,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const userRole = currentUser?.role?.name || session.role;
 
     const isSalesTodayReport = isPermanentSalesTodayReportTask(task);
+    const isWebinarCalTask = isWebinarCalendarTask(task);
 
     if (action === 'SAVE_ACHIEVED') {
       const currentDesc = task.description || '';
@@ -148,6 +150,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     else if (isSalesTodayReport && (action === 'START' || action === 'PAUSE' || action === 'COMPLETE')) {
       return NextResponse.json(
         { error: 'Timer start/stop is disabled for the permanent "Today Report" task. Please fill Call Reached, Amount Reached & Remark and click Save.' },
+        { status: 400 }
+      );
+    }
+    else if (isWebinarCalTask && (action === 'START' || action === 'PAUSE' || action === 'COMPLETE')) {
+      return NextResponse.json(
+        { error: 'Timer start/stop is not needed for System (Webinar Calendar) tasks. Complete the checklist items directly.' },
         { status: 400 }
       );
     }

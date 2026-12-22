@@ -10,7 +10,8 @@ import PendingApprovalsFloatingWidget from '@/components/dashboard/PendingApprov
 import BirthdayRobotWidget from '@/components/dashboard/BirthdayRobotWidget';
 import TaskAssignmentNotifier from '@/components/dashboard/TaskAssignmentNotifier';
 import SalesTodayReportPrompt from '@/components/dashboard/SalesTodayReportPrompt';
-import { resolveUserWebinarAccess } from '@/lib/webinar-calendar';
+import { listUserUnseenWebinarIds, resolveUserWebinarAccess } from '@/lib/webinar-calendar';
+import { getUserAttendanceSettings } from '@/lib/user-attendance-settings';
 
 export default async function DashboardLayout({
   children,
@@ -79,11 +80,25 @@ export default async function DashboardLayout({
 
   const isSuperAdminUser = ['ADMIN', 'CEO', 'SUPER_ADMIN'].includes(user.role.name) || user.name.toLowerCase().includes('admin');
   const webinarAccess = await resolveUserWebinarAccess(user.id).catch(() => 'NONE' as const);
+  const [webinarUnseen, attendanceSettings] = await Promise.all([
+    webinarAccess !== 'NONE'
+      ? listUserUnseenWebinarIds(user.id).catch(() => ({ entityIds: [], count: 0 }))
+      : Promise.resolve({ entityIds: [], count: 0 }),
+    getUserAttendanceSettings(user.id).catch(() => ({
+      autoBreakEnabled: true,
+      checkInRequired: true,
+    })),
+  ]);
 
   return (
     <DashboardLayoutClient>
       <Suspense fallback={<div className="flex w-64 flex-col sidebar-bg border-r border-t border-b border-white/20 rounded-r-[2.5rem] z-50 shrink-0" />}>
-        <Sidebar role={user.role.name} departments={departments} showWebinarCalendar={webinarAccess !== 'NONE'} />
+        <Sidebar
+          role={user.role.name}
+          departments={departments}
+          showWebinarCalendar={webinarAccess !== 'NONE'}
+          webinarUnseenCount={webinarUnseen.count}
+        />
       </Suspense>
       <div className="flex flex-1 flex-col overflow-hidden">
         <DashboardHeader 
@@ -92,7 +107,9 @@ export default async function DashboardLayout({
             name: user.name,
             role: user.role.name,
             department: user.department?.name,
-            avatarUrl: user.avatarUrl
+            avatarUrl: user.avatarUrl,
+            autoBreakEnabled: attendanceSettings.autoBreakEnabled,
+            checkInRequired: attendanceSettings.checkInRequired,
           }} 
         />
         <main className="flex-1 overflow-y-auto p-3 md:p-4 lg:p-5">
