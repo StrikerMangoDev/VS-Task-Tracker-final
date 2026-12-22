@@ -15,6 +15,7 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -41,6 +42,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import type {
   AutomationChecklistRecord,
   WebinarAccessScope,
@@ -253,6 +255,9 @@ export default function WebinarCalendarClient({
   const [listScope, setListScope] = useState<'UPCOMING' | 'ALL'>('UPCOMING');
   const [listDateFrom, setListDateFrom] = useState<string>('');
   const [listDateTo, setListDateTo] = useState<string>('');
+  const [listDatePopoverOpen, setListDatePopoverOpen] = useState(false);
+  const [awaitingListEndPick, setAwaitingListEndPick] = useState(false);
+  const [listPickerMonth, setListPickerMonth] = useState<Date>(() => startOfMonth(new Date()));
   const [searchQuery, setSearchQuery] = useState('');
   const [currentMonth, setCurrentMonth] = useState<Date>(() => startOfMonth(new Date()));
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -273,6 +278,8 @@ export default function WebinarCalendarClient({
   const [formTrainer, setFormTrainer] = useState('');
   const [formHostMode, setFormHostMode] = useState<'Acharya Pankaj Ji' | 'BY_TEAM_MEMBER'>('Acharya Pankaj Ji');
   const [formCustomHost, setFormCustomHost] = useState('');
+  const [formLeadSourceMode, setFormLeadSourceMode] = useState<'Ad Data' | 'Old Lead'>('Ad Data');
+  const [formCustomLeadSource, setFormCustomLeadSource] = useState('');
   const [formStatus, setFormStatus] = useState<WebinarEventStatus>('SCHEDULED');
   const [formLink, setFormLink] = useState('');
   const [formRecordingLink, setFormRecordingLink] = useState('');
@@ -474,6 +481,8 @@ export default function WebinarCalendarClient({
     setFormTrainer('');
     setFormHostMode('Acharya Pankaj Ji');
     setFormCustomHost('');
+    setFormLeadSourceMode('Ad Data');
+    setFormCustomLeadSource('');
     setFormStatus('SCHEDULED');
     setFormLink('');
     setFormRecordingLink('');
@@ -521,6 +530,24 @@ export default function WebinarCalendarClient({
       setFormHostMode('Acharya Pankaj Ji');
       setFormCustomHost('');
       setFormRecordingLink('');
+    }
+    if (ev.eventType === 'WEBINAR' && ev.leadSource) {
+      if (ev.leadSource.startsWith('Old Lead:')) {
+        setFormLeadSourceMode('Old Lead');
+        setFormCustomLeadSource(ev.leadSource.slice('Old Lead:'.length).trim());
+      } else if (ev.leadSource === 'Old Lead') {
+        setFormLeadSourceMode('Old Lead');
+        setFormCustomLeadSource('');
+      } else if (ev.leadSource === 'Ad Data') {
+        setFormLeadSourceMode('Ad Data');
+        setFormCustomLeadSource('');
+      } else {
+        setFormLeadSourceMode('Old Lead');
+        setFormCustomLeadSource(ev.leadSource);
+      }
+    } else {
+      setFormLeadSourceMode('Ad Data');
+      setFormCustomLeadSource('');
     }
     setFormStatus(ev.status);
     setFormLink(ev.meetingLink || '');
@@ -608,6 +635,15 @@ export default function WebinarCalendarClient({
           : formCustomHost.trim() || null
         : formTrainer.trim() || null;
 
+    const resolvedLeadSource =
+      formType === 'WEBINAR'
+        ? formLeadSourceMode === 'Old Lead'
+          ? formCustomLeadSource.trim()
+            ? `Old Lead: ${formCustomLeadSource.trim()}`
+            : 'Old Lead'
+          : 'Ad Data'
+        : null;
+
     setSaving(true);
     try {
       const payload = {
@@ -622,6 +658,7 @@ export default function WebinarCalendarClient({
         status: formStatus,
         meetingLink: formLink.trim() || null,
         recordingLink: formType === 'ADVANCE_CLASS' ? formRecordingLink.trim() || null : null,
+        leadSource: resolvedLeadSource,
         notes: formNotes.trim() || null,
       };
 
@@ -1320,6 +1357,16 @@ export default function WebinarCalendarClient({
                             </span>
                           </div>
                         )}
+                        {ev.eventType === 'WEBINAR' && ev.leadSource && (
+                          <div className="p-2.5 rounded-xl bg-orange-50/90 border border-orange-200/90">
+                            <div className="text-[10px] font-extrabold uppercase tracking-wider text-orange-700 mb-0.5">
+                              Lead Source
+                            </div>
+                            <div className="text-xs font-extrabold text-orange-950 break-words">
+                              {ev.leadSource}
+                            </div>
+                          </div>
+                        )}
                         {totalDays > 1 && (
                           <div className="pt-0.5">
                             <div className="grid grid-cols-1 gap-1.5 p-2.5 rounded-xl bg-amber-50/90 border border-amber-200/90">
@@ -1531,33 +1578,205 @@ export default function WebinarCalendarClient({
             </h2>
 
             <div className="flex flex-wrap items-center gap-2">
-              {/* Date Range Filter */}
-              <div className="flex flex-wrap items-center gap-1.5 bg-white/80 border border-black/15 rounded-xl px-2.5 py-1">
-                <span className="text-[11px] font-extrabold text-black/60">Date:</span>
-                <input
-                  type="date"
-                  value={listDateFrom}
-                  onChange={(e) => setListDateFrom(e.target.value)}
-                  className="bg-transparent text-xs font-bold text-black focus:outline-none"
-                  aria-label="Filter from date"
-                />
-                <span className="text-xs font-bold text-black/45">–</span>
-                <input
-                  type="date"
-                  min={listDateFrom || undefined}
-                  value={listDateTo}
-                  onChange={(e) => setListDateTo(e.target.value)}
-                  className="bg-transparent text-xs font-bold text-black focus:outline-none"
-                  aria-label="Filter to date"
-                />
+              {/* Single Date Range Filter (From – To in one picker) */}
+              <div className="flex items-center gap-1.5">
+                <Popover
+                  open={listDatePopoverOpen}
+                  onOpenChange={(open) => {
+                    setListDatePopoverOpen(open);
+                    if (!open) setAwaitingListEndPick(false);
+                  }}
+                >
+                  <PopoverTrigger
+                    type="button"
+                    className="h-8 px-3 rounded-xl bg-white/85 border border-black/15 text-xs font-bold text-black flex items-center gap-2 hover:bg-amber-50/70 transition-colors cursor-pointer"
+                  >
+                    <CalendarDays className="h-3.5 w-3.5 text-[#A47148] shrink-0" />
+                    <span className="whitespace-nowrap">
+                      {listDateFrom && listDateTo
+                        ? listDateFrom === listDateTo
+                          ? format(new Date(`${listDateFrom}T00:00:00`), 'dd MMM yyyy')
+                          : `${format(new Date(`${listDateFrom}T00:00:00`), 'dd MMM')} – ${format(new Date(`${listDateTo}T00:00:00`), 'dd MMM yyyy')}`
+                        : listDateFrom
+                          ? `From ${format(new Date(`${listDateFrom}T00:00:00`), 'dd MMM yyyy')}`
+                          : 'Filter by Date'}
+                    </span>
+                    <ChevronDown className="h-3.5 w-3.5 text-black/50 shrink-0" />
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="end"
+                    className="w-72 p-4 bg-[#FFFDF8] border border-[#D4AF37]/40 shadow-2xl rounded-2xl z-[120]"
+                  >
+                    <div className="flex flex-wrap gap-1.5 mb-3 pb-3 border-b border-amber-100">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setListDateFrom(todayStr);
+                          setListDateTo(todayStr);
+                          setAwaitingListEndPick(false);
+                          setListDatePopoverOpen(false);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                          listDateFrom === todayStr && listDateTo === todayStr
+                            ? 'bg-[#A47148] text-white'
+                            : 'bg-amber-50 text-amber-900 hover:bg-amber-100'
+                        }`}
+                      >
+                        Today
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setListDateFrom(todayStr);
+                          setListDateTo(addDaysToDateStr(todayStr, 6));
+                          setAwaitingListEndPick(false);
+                          setListDatePopoverOpen(false);
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-900 hover:bg-amber-100 cursor-pointer transition-colors"
+                      >
+                        Next 7 Days
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const monthStart = `${todayStr.slice(0, 7)}-01`;
+                          const dInM = getDaysInMonth(new Date(`${todayStr}T00:00:00`));
+                          const monthEnd = `${todayStr.slice(0, 7)}-${String(dInM).padStart(2, '0')}`;
+                          setListDateFrom(monthStart);
+                          setListDateTo(monthEnd);
+                          setAwaitingListEndPick(false);
+                          setListDatePopoverOpen(false);
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-900 hover:bg-amber-100 cursor-pointer transition-colors"
+                      >
+                        This Month
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setListDateFrom('');
+                          setListDateTo('');
+                          setAwaitingListEndPick(false);
+                          setListDatePopoverOpen(false);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                          !listDateFrom && !listDateTo
+                            ? 'bg-[#2A2B2E] text-white'
+                            : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                        }`}
+                      >
+                        All Dates
+                      </button>
+                    </div>
+
+                    <div className="select-none">
+                      <div className="flex justify-between items-center mb-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setListPickerMonth((m) => subMonths(m, 1))}
+                          className="w-7 h-7 flex items-center justify-center hover:bg-amber-50 rounded-full text-gray-600 cursor-pointer"
+                        >
+                          <ChevronLeft className="h-4 w-4" />
+                        </button>
+                        <span className="text-xs font-extrabold text-gray-900">
+                          {format(listPickerMonth, 'MMMM yyyy')}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setListPickerMonth((m) => addMonths(m, 1))}
+                          className="w-7 h-7 flex items-center justify-center hover:bg-amber-50 rounded-full text-gray-600 cursor-pointer"
+                        >
+                          <ChevronRight className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-gray-400 mb-1 uppercase">
+                        <div>Su</div><div>Mo</div><div>Tu</div><div>We</div><div>Th</div><div>Fr</div><div>Sa</div>
+                      </div>
+                      <div className="grid grid-cols-7 gap-1 place-items-center">
+                        {(() => {
+                          const pYear = listPickerMonth.getFullYear();
+                          const pMonth = listPickerMonth.getMonth();
+                          const offset = getDay(startOfMonth(listPickerMonth));
+                          const totalDays = getDaysInMonth(listPickerMonth);
+                          const cells: React.ReactNode[] = [];
+                          for (let i = 0; i < offset; i++) {
+                            cells.push(<div key={`lp-empty-${i}`} className="w-8 h-8" />);
+                          }
+                          for (let d = 1; d <= totalDays; d++) {
+                            const dayStr = `${pYear}-${String(pMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                            const isFrom = Boolean(listDateFrom && dayStr === listDateFrom);
+                            const isTo = Boolean(listDateTo && dayStr === listDateTo);
+                            const isSelected = isFrom || isTo;
+                            const isBetween = Boolean(listDateFrom && listDateTo && dayStr > listDateFrom && dayStr < listDateTo);
+                            const isTodayCell = dayStr === todayStr;
+                            cells.push(
+                              <button
+                                key={`lp-${dayStr}`}
+                                type="button"
+                                onClick={() => {
+                                  if (!awaitingListEndPick || !listDateFrom) {
+                                    setListDateFrom(dayStr);
+                                    setListDateTo(dayStr);
+                                    setAwaitingListEndPick(true);
+                                  } else {
+                                    if (dayStr < listDateFrom) {
+                                      setListDateTo(listDateFrom);
+                                      setListDateFrom(dayStr);
+                                    } else {
+                                      setListDateTo(dayStr);
+                                    }
+                                    setAwaitingListEndPick(false);
+                                    setListDatePopoverOpen(false);
+                                  }
+                                }}
+                                className={`w-8 h-8 rounded-full text-xs font-bold flex items-center justify-center transition-all cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-[#DE5B49] text-white shadow-xs font-black'
+                                    : isBetween
+                                      ? 'bg-amber-100 text-amber-950 font-extrabold'
+                                      : isTodayCell
+                                        ? 'border border-[#DE5B49] text-[#DE5B49] hover:bg-amber-50'
+                                        : 'text-gray-800 hover:bg-amber-50'
+                                }`}
+                              >
+                                {d}
+                              </button>
+                            );
+                          }
+                          return cells;
+                        })()}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 pt-2.5 border-t border-amber-100 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="text-gray-600 font-semibold truncate">
+                        {awaitingListEndPick && listDateFrom
+                          ? `From ${format(new Date(`${listDateFrom}T00:00:00`), 'dd MMM')} → select end date`
+                          : listDateFrom && listDateTo
+                            ? `${format(new Date(`${listDateFrom}T00:00:00`), 'dd MMM')} → ${format(new Date(`${listDateTo}T00:00:00`), 'dd MMM yyyy')}`
+                            : 'Click start & end date'}
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setListDatePopoverOpen(false)}
+                        className="h-6 px-2 text-[11px] font-bold cursor-pointer"
+                      >
+                        Done
+                      </Button>
+                    </div>
+                  </PopoverContent>
+                </Popover>
                 {(listDateFrom || listDateTo) && (
                   <button
                     type="button"
                     onClick={() => {
                       setListDateFrom('');
                       setListDateTo('');
+                      setAwaitingListEndPick(false);
                     }}
-                    className="ml-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 hover:bg-rose-100 text-[10px] font-extrabold cursor-pointer"
+                    className="h-8 px-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-[11px] font-extrabold cursor-pointer"
                   >
                     Clear
                   </button>
@@ -1624,6 +1843,7 @@ export default function WebinarCalendarClient({
                           ? 'Batch Name'
                           : 'Webinar / Batch / Automation'}
                     </th>
+                    {hasWebinar && <th className="py-3 px-4">Lead Source</th>}
                     <th className="py-3 px-4">Owner / Trainer</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4 text-right">Actions</th>
@@ -1681,6 +1901,9 @@ export default function WebinarCalendarClient({
                               {cl.webinarEventId ? 'Auto Day 1 (2:00 PM) Webinar Checklist' : 'Custom Automation Checklist'}
                             </p>
                           </td>
+                          {hasWebinar && (
+                            <td className="py-3 px-4 whitespace-nowrap text-black/40">—</td>
+                          )}
                           <td className="py-3 px-4 whitespace-nowrap text-black/75">
                             Automation Team
                           </td>
@@ -1761,7 +1984,7 @@ export default function WebinarCalendarClient({
                               e.stopPropagation();
                               openEventDetails(ev);
                             }}
-                            className="font-extrabold text-left hover:text-[#DE5B49] cursor-pointer inline-flex items-center gap-1.5"
+                            className="font-extrabold text-sm text-left hover:text-[#DE5B49] cursor-pointer inline-flex items-center gap-1.5"
                           >
                             {isUnseen && (
                               <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500 shrink-0 animate-pulse" />
@@ -1774,6 +1997,17 @@ export default function WebinarCalendarClient({
                             </p>
                           )}
                         </td>
+                        {hasWebinar && (
+                          <td className="py-3 px-4">
+                            {ev.eventType === 'WEBINAR' && ev.leadSource ? (
+                              <span className="inline-flex items-center px-3 py-1 rounded-xl bg-orange-50 border border-orange-200 text-xs font-extrabold text-orange-950 whitespace-nowrap">
+                                {ev.leadSource}
+                              </span>
+                            ) : (
+                              <span className="text-black/40">—</span>
+                            )}
+                          </td>
+                        )}
                         <td className="py-3 px-4 whitespace-nowrap">
                           {ev.trainerName || <span className="text-black/40">—</span>}
                         </td>
@@ -2184,6 +2418,16 @@ export default function WebinarCalendarClient({
                       <span>Trainer / Host: {viewingEvent.trainerName}</span>
                     </div>
                   )}
+                  {viewingEvent.leadSource && (
+                    <div className="p-3 rounded-xl bg-orange-50/90 border border-orange-200/90">
+                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-orange-700 mb-0.5">
+                        Lead Source
+                      </div>
+                      <div className="text-sm font-black text-orange-950 break-words">
+                        {viewingEvent.leadSource}
+                      </div>
+                    </div>
+                  )}
                   {viewingEvent.meetingLink && (
                     <div className="pt-1 flex flex-wrap gap-2">
                       <a
@@ -2338,20 +2582,48 @@ export default function WebinarCalendarClient({
             </div>
 
             {formType === 'WEBINAR' ? (
-              <div className="space-y-1.5">
-                <label className="text-xs font-extrabold text-black">Webinar *</label>
-                <select
-                  value={formTitle}
-                  onChange={(e) => setFormTitle(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl bg-white border border-black/20 text-xs font-bold text-black focus:outline-none"
-                  required
-                >
-                  <option value="Vastu">Vastu</option>
-                  <option value="Astro">Astro</option>
-                  {formTitle && formTitle !== 'Vastu' && formTitle !== 'Astro' && (
-                    <option value={formTitle}>{formTitle}</option>
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-extrabold text-black">Webinar *</label>
+                  <select
+                    value={formTitle}
+                    onChange={(e) => setFormTitle(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-white border border-black/20 text-xs font-bold text-black focus:outline-none"
+                    required
+                  >
+                    <option value="Vastu">Vastu</option>
+                    <option value="Astro">Astro</option>
+                    {formTitle && formTitle !== 'Vastu' && formTitle !== 'Astro' && (
+                      <option value={formTitle}>{formTitle}</option>
+                    )}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-extrabold text-black">Lead Source</label>
+                  <select
+                    value={formLeadSourceMode}
+                    onChange={(e) => {
+                      const mode = e.target.value === 'Old Lead' ? 'Old Lead' : 'Ad Data';
+                      setFormLeadSourceMode(mode);
+                      if (mode !== 'Old Lead') {
+                        setFormCustomLeadSource('');
+                      }
+                    }}
+                    className="w-full h-10 px-3 rounded-xl bg-white border border-black/20 text-xs font-bold text-black focus:outline-none"
+                  >
+                    <option value="Ad Data">Ad Data</option>
+                    <option value="Old Lead">Old Lead</option>
+                  </select>
+                  {formLeadSourceMode === 'Old Lead' && (
+                    <Input
+                      value={formCustomLeadSource}
+                      onChange={(e) => setFormCustomLeadSource(e.target.value)}
+                      placeholder="e.g. Old Vastu Jan-Jun data"
+                      className="rounded-xl bg-white border-black/20 font-semibold text-black"
+                    />
                   )}
-                </select>
+                </div>
               </div>
             ) : formType === 'ADVANCE_CLASS' ? (
               <div className="space-y-1.5">

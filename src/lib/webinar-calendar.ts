@@ -78,6 +78,7 @@ export interface WebinarCalendarEventRecord {
   status: WebinarEventStatus;
   meetingLink: string | null;
   recordingLink: string | null;
+  leadSource: string | null;
   notes: string | null;
   departmentId: string | null;
   createdById: string;
@@ -180,6 +181,9 @@ export async function ensureWebinarCalendarTables(): Promise<void> {
       `);
       await prisma.$executeRawUnsafe(`
         ALTER TABLE "WebinarCalendarEvent" ADD COLUMN IF NOT EXISTS "recordingLink" TEXT
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarCalendarEvent" ADD COLUMN IF NOT EXISTS "leadSource" TEXT
       `);
       await prisma.$executeRawUnsafe(`
         CREATE INDEX IF NOT EXISTS "WebinarCalendarEvent_eventDate_idx"
@@ -704,6 +708,7 @@ export async function listWebinarEvents(
       status: string;
       meetingLink: string | null;
       recordingLink: string | null;
+      leadSource: string | null;
       notes: string | null;
       departmentId: string | null;
       createdById: string;
@@ -714,7 +719,7 @@ export async function listWebinarEvents(
     }>
   >(
     `SELECT "id", "eventType", "title", "eventDate", "endDate", "startTime", "endTime",
-            "trainerName", "status", "meetingLink", "recordingLink", "notes", "departmentId",
+            "trainerName", "status", "meetingLink", "recordingLink", "leadSource", "notes", "departmentId",
             "createdById", "createdByName", "updatedById", "createdAt", "updatedAt"
      FROM "WebinarCalendarEvent"
      ${filterClause}
@@ -735,6 +740,7 @@ export async function listWebinarEvents(
       : 'SCHEDULED',
     meetingLink: r.meetingLink,
     recordingLink: r.recordingLink || null,
+    leadSource: r.leadSource || null,
     notes: r.notes,
     departmentId: r.departmentId,
     createdById: r.createdById,
@@ -756,6 +762,7 @@ export async function createWebinarEvent(input: {
   status?: WebinarEventStatus;
   meetingLink?: string | null;
   recordingLink?: string | null;
+  leadSource?: string | null;
   notes?: string | null;
   departmentId?: string | null;
   createdById: string;
@@ -768,9 +775,9 @@ export async function createWebinarEvent(input: {
   await prisma.$executeRawUnsafe(
     `INSERT INTO "WebinarCalendarEvent" (
        "id", "eventType", "title", "eventDate", "endDate", "startTime", "endTime",
-       "trainerName", "status", "meetingLink", "recordingLink", "notes", "departmentId",
+       "trainerName", "status", "meetingLink", "recordingLink", "leadSource", "notes", "departmentId",
        "createdById", "createdByName", "updatedById", "createdAt", "updatedAt"
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $14, NOW(), NOW())`,
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $15, NOW(), NOW())`,
     id,
     input.eventType,
     input.title,
@@ -782,6 +789,7 @@ export async function createWebinarEvent(input: {
     status,
     input.meetingLink || null,
     input.recordingLink || null,
+    input.leadSource || null,
     input.notes || null,
     input.departmentId || null,
     input.createdById,
@@ -821,6 +829,7 @@ export async function updateWebinarEvent(
     status: WebinarEventStatus;
     meetingLink?: string | null;
     recordingLink?: string | null;
+    leadSource?: string | null;
     notes?: string | null;
     updatedById: string;
   }
@@ -838,8 +847,9 @@ export async function updateWebinarEvent(
          "status" = $9,
          "meetingLink" = $10,
          "recordingLink" = $11,
-         "notes" = $12,
-         "updatedById" = $13,
+         "leadSource" = $12,
+         "notes" = $13,
+         "updatedById" = $14,
          "updatedAt" = NOW()
      WHERE "id" = $1`,
     id,
@@ -853,6 +863,7 @@ export async function updateWebinarEvent(
     input.status,
     input.meetingLink || null,
     input.recordingLink || null,
+    input.leadSource || null,
     input.notes || null,
     input.updatedById
   );

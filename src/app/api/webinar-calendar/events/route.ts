@@ -56,6 +56,7 @@ const eventPayloadSchema = z.object({
   status: z.enum(WEBINAR_EVENT_STATUSES).default('SCHEDULED'),
   meetingLink: optionalUrlSchema,
   recordingLink: optionalUrlSchema,
+  leadSource: z.string().trim().max(220).nullable().optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
 });
 
@@ -134,6 +135,7 @@ export async function POST(request: Request) {
       trainerName: parsed.data.trainerName || null,
       meetingLink: parsed.data.meetingLink || null,
       recordingLink: parsed.data.eventType === 'ADVANCE_CLASS' ? parsed.data.recordingLink || null : null,
+      leadSource: parsed.data.eventType === 'WEBINAR' ? parsed.data.leadSource || null : null,
       notes: parsed.data.notes || null,
       departmentId: session.departmentId || null,
       createdById: session.userId,
@@ -210,6 +212,7 @@ export async function PUT(request: Request) {
       trainerName: parsed.data.trainerName || null,
       meetingLink: parsed.data.meetingLink || null,
       recordingLink: parsed.data.eventType === 'ADVANCE_CLASS' ? parsed.data.recordingLink || null : null,
+      leadSource: parsed.data.eventType === 'WEBINAR' ? parsed.data.leadSource || null : null,
       notes: parsed.data.notes || null,
       updatedById: session.userId,
     });
