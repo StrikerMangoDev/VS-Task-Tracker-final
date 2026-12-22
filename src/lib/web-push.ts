@@ -1,4 +1,4 @@
-import webpush from 'web-push';
+import { sendNotification, setVapidDetails } from 'web-push';
 import { prisma, withDbRetry } from '@/lib/db/prisma';
 
 export interface WebPushPayload {
@@ -25,7 +25,7 @@ function ensureVapidConfigured(): boolean {
   if (!publicKey || !privateKey) {
     return false;
   }
-  webpush.setVapidDetails(subject, publicKey, privateKey);
+  setVapidDetails(subject, publicKey, privateKey);
   vapidConfigured = true;
   return true;
 }
@@ -66,7 +66,7 @@ export async function sendWebPushToUsers(
     await Promise.allSettled(
       subscriptions.map(async (sub) => {
         try {
-          await webpush.sendNotification(
+          await sendNotification(
             {
               endpoint: sub.endpoint,
               keys: { p256dh: sub.p256dh, auth: sub.auth },
