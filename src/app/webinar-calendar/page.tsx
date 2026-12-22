@@ -1,10 +1,12 @@
 import { redirect } from 'next/navigation';
-import { getSession } from '@/lib/auth/jwt';
+import { getCachedUser, getSession } from '@/lib/auth/jwt';
+import { prisma } from '@/lib/db/prisma';
 import {
   listAutomationChecklists,
   listUserUnseenWebinarIds,
   listWebinarEvents,
   resolveUserWebinarPermission,
+  syncScheduledWebinarOwnerEmails,
 } from '@/lib/webinar-calendar';
 import WebinarCalendarClient from '@/components/webinar-calendar/WebinarCalendarClient';
 import { ShieldAlert } from 'lucide-react';
@@ -40,10 +42,18 @@ export default async function WebinarCalendarPage() {
     permission.allowedSections.includes('ADVANCE_CLASS');
   const hasAutomation = permission.allowedSections.includes('AUTOMATION');
 
-  const [initialEvents, initialChecklists, unseenInfo] = await Promise.all([
+  await syncScheduledWebinarOwnerEmails().catch(() => 0);
+
+  const [initialEvents, initialChecklists, unseenInfo, portalUsers, currentUser] = await Promise.all([
     hasEventSections ? listWebinarEvents(permission.allowedSections) : Promise.resolve([]),
     hasAutomation ? listAutomationChecklists() : Promise.resolve([]),
     listUserUnseenWebinarIds(session.userId).catch(() => ({ entityIds: [], count: 0 })),
+    prisma.user.findMany({
+      where: { status: 'ACTIVE' },
+      select: { id: true, name: true, email: true },
+      orderBy: { name: 'asc' },
+    }),
+    getCachedUser(session.userId),
   ]);
 
   return (
@@ -51,6 +61,8 @@ export default async function WebinarCalendarPage() {
       initialEvents={initialEvents}
       initialChecklists={initialChecklists}
       initialUnseenIds={unseenInfo.entityIds}
+      portalUsers={portalUsers}
+      currentUserEmail={currentUser?.email || null}
       canEdit={permission.accessLevel === 'EDIT'}
       canTickAutomation={permission.canTickAutomation}
       allowedScope={permission.allowedScope}

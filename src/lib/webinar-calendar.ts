@@ -3,6 +3,11 @@ import { prisma } from '@/lib/db/prisma';
 import { encodeChecklistIntoDesc, type TaskChecklistItem } from '@/lib/task-checklist';
 import { getIstDateString } from '@/lib/date/ist';
 import { sendWebPushToUsers } from '@/lib/web-push';
+import {
+  isDeliverableWorkEmail,
+  isMicrosoftGraphConfigured,
+  sendWebinarOwnerOutlookEmail,
+} from '@/lib/microsoft-graph';
 
 export const WEBINAR_ACCESS_LEVELS = ['NONE', 'VIEW', 'EDIT'] as const;
 export type WebinarAccessLevel = (typeof WEBINAR_ACCESS_LEVELS)[number];
@@ -46,6 +51,14 @@ export interface AutomationChecklistRecord {
   targetDate: string | null;
   scheduledTime: string;
   webinarEventId: string | null;
+  taskOwners: WebinarTaskOwner[];
+  mailSendMode: WebinarMailSendMode;
+  mailScheduleDate: string | null;
+  mailScheduleTime: string | null;
+  mailSenderEmail: string | null;
+  mailSenderName: string | null;
+  mailSentAt: string | null;
+  mailLastError: string | null;
   createdById: string;
   createdByName: string;
   createdAt: string;
@@ -58,6 +71,16 @@ export type WebinarEventType = (typeof WEBINAR_EVENT_TYPES)[number];
 
 export const WEBINAR_EVENT_STATUSES = ['SCHEDULED', 'LIVE', 'COMPLETED', 'CANCELLED'] as const;
 export type WebinarEventStatus = (typeof WEBINAR_EVENT_STATUSES)[number];
+
+export const WEBINAR_MAIL_SEND_MODES = ['IMMEDIATE', 'SCHEDULED', 'NONE'] as const;
+export type WebinarMailSendMode = (typeof WEBINAR_MAIL_SEND_MODES)[number];
+
+export interface WebinarTaskOwner {
+  type: 'USER' | 'EMAIL';
+  userId?: string | null;
+  name?: string | null;
+  email: string;
+}
 
 export const WEBINAR_GLOBAL_ADMIN_ROLES = new Set([
   'ADMIN',
@@ -80,6 +103,14 @@ export interface WebinarCalendarEventRecord {
   recordingLink: string | null;
   leadSource: string | null;
   notes: string | null;
+  taskOwners: WebinarTaskOwner[];
+  mailSendMode: WebinarMailSendMode;
+  mailScheduleDate: string | null;
+  mailScheduleTime: string | null;
+  mailSenderEmail: string | null;
+  mailSenderName: string | null;
+  mailSentAt: string | null;
+  mailLastError: string | null;
   departmentId: string | null;
   createdById: string;
   createdByName: string;
@@ -186,6 +217,30 @@ export async function ensureWebinarCalendarTables(): Promise<void> {
         ALTER TABLE "WebinarCalendarEvent" ADD COLUMN IF NOT EXISTS "leadSource" TEXT
       `);
       await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarCalendarEvent" ADD COLUMN IF NOT EXISTS "taskOwners" TEXT
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarCalendarEvent" ADD COLUMN IF NOT EXISTS "mailSendMode" TEXT NOT NULL DEFAULT 'IMMEDIATE'
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarCalendarEvent" ADD COLUMN IF NOT EXISTS "mailScheduleDate" TEXT
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarCalendarEvent" ADD COLUMN IF NOT EXISTS "mailScheduleTime" TEXT
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarCalendarEvent" ADD COLUMN IF NOT EXISTS "mailSenderEmail" TEXT
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarCalendarEvent" ADD COLUMN IF NOT EXISTS "mailSenderName" TEXT
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarCalendarEvent" ADD COLUMN IF NOT EXISTS "mailSentAt" TIMESTAMPTZ
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarCalendarEvent" ADD COLUMN IF NOT EXISTS "mailLastError" TEXT
+      `);
+      await prisma.$executeRawUnsafe(`
         CREATE INDEX IF NOT EXISTS "WebinarCalendarEvent_eventDate_idx"
         ON "WebinarCalendarEvent" ("eventDate" ASC)
       `);
@@ -210,6 +265,30 @@ export async function ensureWebinarCalendarTables(): Promise<void> {
       `);
       await prisma.$executeRawUnsafe(`
         ALTER TABLE "WebinarAutomationChecklist" ADD COLUMN IF NOT EXISTS "linkedTaskId" TEXT
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarAutomationChecklist" ADD COLUMN IF NOT EXISTS "taskOwners" TEXT
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarAutomationChecklist" ADD COLUMN IF NOT EXISTS "mailSendMode" TEXT NOT NULL DEFAULT 'NONE'
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarAutomationChecklist" ADD COLUMN IF NOT EXISTS "mailScheduleDate" TEXT
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarAutomationChecklist" ADD COLUMN IF NOT EXISTS "mailScheduleTime" TEXT DEFAULT '11:00'
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarAutomationChecklist" ADD COLUMN IF NOT EXISTS "mailSenderEmail" TEXT
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarAutomationChecklist" ADD COLUMN IF NOT EXISTS "mailSenderName" TEXT
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarAutomationChecklist" ADD COLUMN IF NOT EXISTS "mailSentAt" TIMESTAMPTZ
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarAutomationChecklist" ADD COLUMN IF NOT EXISTS "mailLastError" TEXT
       `);
       await prisma.$executeRawUnsafe(`
         CREATE TABLE IF NOT EXISTS "WebinarAutomationChecklistItem" (
@@ -681,6 +760,339 @@ export async function saveWebinarAccessRules(
   }
 }
 
+function parseTaskOwnersJson(raw: string | null | undefined): WebinarTaskOwner[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const result: WebinarTaskOwner[] = [];
+    for (const item of parsed) {
+      const email = typeof item?.email === 'string' ? item.email.trim() : '';
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) continue;
+      const key = email.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push({
+        type: item?.type === 'USER' ? 'USER' : 'EMAIL',
+        userId: typeof item?.userId === 'string' ? item.userId : null,
+        name: typeof item?.name === 'string' && item.name.trim() ? item.name.trim() : null,
+        email,
+      });
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+function normalizeMailSendMode(raw: string | null | undefined): WebinarMailSendMode {
+  const val = (raw || '').trim().toUpperCase();
+  if (val === 'SCHEDULED' || val === 'NONE' || val === 'IMMEDIATE') return val;
+  return 'IMMEDIATE';
+}
+
+function formatEventDateForEmail(ev: { eventType: WebinarEventType; eventDate: string; endDate: string | null }): string {
+  if (ev.eventType === 'WEBINAR' && ev.endDate && ev.endDate > ev.eventDate) {
+    return `${ev.eventDate} to ${ev.endDate} (3 Days)`;
+  }
+  return ev.eventDate;
+}
+
+function formatEventTimeForEmail(startTime: string | null, endTime: string | null): string {
+  if (!startTime && !endTime) return 'Time TBA';
+  if (startTime && endTime) return `${startTime} – ${endTime}`;
+  return startTime || endTime || 'Time TBA';
+}
+
+function resolveWebinarPortalUrl(): string {
+  const base =
+    process.env.APP_BASE_URL?.trim() ||
+    'https://ehroyg4sornspjktkmrelsol5a.apigateway.ap-mumbai-1.oci.customer-oci.com';
+  return `${base.replace(/\/+$/, '')}/webinar-calendar`;
+}
+
+async function deliverWebinarOwnerMailForEvent(ev: WebinarCalendarEventRecord): Promise<void> {
+  if (!ev.taskOwners || ev.taskOwners.length === 0) return;
+
+  const fallbackEmail = process.env.HR_REMINDER_EMAIL?.trim() || 'hr@mangotreetechnology.com';
+  const senderEmail =
+    ev.mailSenderEmail && isDeliverableWorkEmail(ev.mailSenderEmail)
+      ? ev.mailSenderEmail.trim()
+      : ev.mailSenderEmail?.trim() || fallbackEmail;
+  const senderName = ev.mailSenderName?.trim() || ev.createdByName || 'Portal Admin';
+
+  const result = await sendWebinarOwnerOutlookEmail({
+    senderEmail,
+    fallbackSenderEmail: fallbackEmail,
+    senderName,
+    recipientEmails: ev.taskOwners.map((o) => o.email),
+    ownerLabels: ev.taskOwners.map((o) => (o.name ? `${o.name} (${o.email})` : o.email)),
+    eventType: ev.eventType,
+    title: ev.title,
+    dateLabel: formatEventDateForEmail(ev),
+    timeLabel: formatEventTimeForEmail(ev.startTime, ev.endTime),
+    leadSource: ev.leadSource,
+    hostOrTrainer: ev.trainerName,
+    meetingLink: ev.meetingLink,
+    recordingLink: ev.recordingLink,
+    notes: ev.notes,
+    portalUrl: resolveWebinarPortalUrl(),
+  });
+
+  if (result.sent) {
+    await prisma.$executeRawUnsafe(
+      `UPDATE "WebinarCalendarEvent"
+       SET "mailSentAt" = NOW(), "mailLastError" = NULL
+       WHERE "id" = $1`,
+      ev.id
+    );
+  } else {
+    await prisma.$executeRawUnsafe(
+      `UPDATE "WebinarCalendarEvent"
+       SET "mailLastError" = $2
+       WHERE "id" = $1`,
+      ev.id,
+      result.error || 'Failed to send mail'
+    );
+  }
+}
+
+let scheduledMailSyncInFlight: Promise<number> | null = null;
+let lastScheduledMailCheckMs = 0;
+
+/**
+ * Triggers Outlook emails ONLY for scheduled Webinar/Advance Class events whose exact scheduled
+ * IST date matches TODAY (`mailScheduleDate === todayIst`) and whose scheduled IST time has arrived.
+ * Never triggers early (future date) or on later days (past date).
+ */
+export async function syncScheduledWebinarOwnerEmails(options?: { force?: boolean }): Promise<number> {
+  const nowMs = Date.now();
+  if (!options?.force && nowMs - lastScheduledMailCheckMs < 10_000) {
+    return 0;
+  }
+  if (!options?.force && scheduledMailSyncInFlight) {
+    return scheduledMailSyncInFlight;
+  }
+
+  const run = async (): Promise<number> => {
+    try {
+      await ensureWebinarCalendarTables();
+      if (!isMicrosoftGraphConfigured()) {
+        return 0;
+      }
+
+      const nowIst = new Date(Date.now() + 330 * 60_000);
+      const todayIst = nowIst.toISOString().slice(0, 10);
+      const nowIstHHmm = nowIst.toISOString().slice(11, 16);
+
+      const { claimedEvents, claimedAutomations } = await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('webinar_owner_scheduled_mail_sync'))`;
+
+        const dueRows = await tx.$queryRawUnsafe<
+          Array<{
+            id: string;
+            eventType: string;
+            title: string;
+            eventDate: string;
+            endDate: string | null;
+            startTime: string | null;
+            endTime: string | null;
+            trainerName: string | null;
+            status: string;
+            meetingLink: string | null;
+            recordingLink: string | null;
+            leadSource: string | null;
+            notes: string | null;
+            taskOwners: string | null;
+            mailSendMode: string | null;
+            mailScheduleDate: string | null;
+            mailScheduleTime: string | null;
+            mailSenderEmail: string | null;
+            mailSenderName: string | null;
+            mailSentAt: Date | null;
+            mailLastError: string | null;
+            departmentId: string | null;
+            createdById: string;
+            createdByName: string;
+            updatedById: string | null;
+            createdAt: Date;
+            updatedAt: Date;
+          }>
+        >(
+          `SELECT "id", "eventType", "title", "eventDate", "endDate", "startTime", "endTime",
+                  "trainerName", "status", "meetingLink", "recordingLink", "leadSource", "notes",
+                  "taskOwners", "mailSendMode", "mailScheduleDate", "mailScheduleTime",
+                  "mailSenderEmail", "mailSenderName", "mailSentAt", "mailLastError",
+                  "departmentId", "createdById", "createdByName", "updatedById", "createdAt", "updatedAt"
+           FROM "WebinarCalendarEvent"
+           WHERE "mailSendMode" = 'SCHEDULED'
+             AND "mailSentAt" IS NULL
+             AND "mailScheduleDate" = $1
+             AND COALESCE(NULLIF("mailScheduleTime", ''), '09:00') <= $2`,
+          todayIst,
+          nowIstHHmm
+        );
+
+        const validRows = dueRows.filter((r) => parseTaskOwnersJson(r.taskOwners).length > 0);
+        if (validRows.length > 0) {
+          await tx.$executeRawUnsafe(
+            `UPDATE "WebinarCalendarEvent"
+             SET "mailSentAt" = NOW(), "mailLastError" = NULL
+             WHERE "id" = ANY($1::text[])`,
+            validRows.map((r) => r.id)
+          );
+        }
+
+        const dueAutoRows = await tx.$queryRawUnsafe<
+          Array<{
+            id: string;
+            title: string;
+            targetDate: string | null;
+            scheduledTime: string | null;
+            taskOwners: string | null;
+            mailSendMode: string | null;
+            mailScheduleDate: string | null;
+            mailScheduleTime: string | null;
+            mailSenderEmail: string | null;
+            mailSenderName: string | null;
+            createdByName: string;
+          }>
+        >(
+          `SELECT "id", "title", "targetDate", "scheduledTime",
+                  "taskOwners", "mailSendMode", "mailScheduleDate", "mailScheduleTime",
+                  "mailSenderEmail", "mailSenderName", "createdByName"
+           FROM "WebinarAutomationChecklist"
+           WHERE "mailSendMode" = 'SCHEDULED'
+             AND "mailSentAt" IS NULL
+             AND "mailScheduleDate" = $1
+             AND COALESCE(NULLIF("mailScheduleTime", ''), '11:00') <= $2`,
+          todayIst,
+          nowIstHHmm
+        );
+
+        const validAutoRows = dueAutoRows.filter((r) => parseTaskOwnersJson(r.taskOwners).length > 0);
+        if (validAutoRows.length > 0) {
+          await tx.$executeRawUnsafe(
+            `UPDATE "WebinarAutomationChecklist"
+             SET "mailSentAt" = NOW(), "mailLastError" = NULL
+             WHERE "id" = ANY($1::text[])`,
+            validAutoRows.map((r) => r.id)
+          );
+        }
+
+        return { claimedEvents: validRows, claimedAutomations: validAutoRows };
+      });
+
+      let sentCount = 0;
+      const fallbackEmail = process.env.HR_REMINDER_EMAIL?.trim() || 'hr@mangotreetechnology.com';
+
+      for (const r of claimedEvents) {
+        const owners = parseTaskOwnersJson(r.taskOwners);
+        const senderEmail =
+          r.mailSenderEmail && isDeliverableWorkEmail(r.mailSenderEmail)
+            ? r.mailSenderEmail.trim()
+            : r.mailSenderEmail?.trim() || fallbackEmail;
+        const senderName = r.mailSenderName?.trim() || r.createdByName || 'Portal Admin';
+
+        const res = await sendWebinarOwnerOutlookEmail({
+          senderEmail,
+          fallbackSenderEmail: fallbackEmail,
+          senderName,
+          recipientEmails: owners.map((o) => o.email),
+          ownerLabels: owners.map((o) => (o.name ? `${o.name} (${o.email})` : o.email)),
+          eventType: r.eventType === 'ADVANCE_CLASS' ? 'ADVANCE_CLASS' : 'WEBINAR',
+          title: r.title,
+          dateLabel: formatEventDateForEmail({
+            eventType: r.eventType === 'ADVANCE_CLASS' ? 'ADVANCE_CLASS' : 'WEBINAR',
+            eventDate: r.eventDate,
+            endDate: r.endDate || null,
+          }),
+          timeLabel: formatEventTimeForEmail(r.startTime, r.endTime),
+          leadSource: r.leadSource || null,
+          hostOrTrainer: r.trainerName,
+          meetingLink: r.meetingLink,
+          recordingLink: r.recordingLink || null,
+          notes: r.notes,
+          portalUrl: resolveWebinarPortalUrl(),
+        });
+
+        if (res.sent) {
+          sentCount += 1;
+        } else {
+          await prisma.$executeRawUnsafe(
+            `UPDATE "WebinarCalendarEvent" SET "mailLastError" = $2 WHERE "id" = $1`,
+            r.id,
+            res.error || 'Scheduled mail dispatch failed'
+          );
+        }
+      }
+
+      if (claimedAutomations.length > 0) {
+        const autoItemRows = await prisma.$queryRawUnsafe<
+          Array<{ checklistId: string; label: string }>
+        >(
+          `SELECT "checklistId", "label"
+           FROM "WebinarAutomationChecklistItem"
+           WHERE "checklistId" = ANY($1::text[])
+           ORDER BY "sortOrder" ASC, "createdAt" ASC`,
+          claimedAutomations.map((a) => a.id)
+        );
+        const itemsByAuto = new Map<string, string[]>();
+        for (const item of autoItemRows) {
+          const list = itemsByAuto.get(item.checklistId) || [];
+          list.push(item.label);
+          itemsByAuto.set(item.checklistId, list);
+        }
+
+        for (const a of claimedAutomations) {
+          const owners = parseTaskOwnersJson(a.taskOwners);
+          const senderEmail =
+            a.mailSenderEmail && isDeliverableWorkEmail(a.mailSenderEmail)
+              ? a.mailSenderEmail.trim()
+              : a.mailSenderEmail?.trim() || fallbackEmail;
+          const senderName = a.mailSenderName?.trim() || a.createdByName || 'Portal Admin';
+
+          const res = await sendWebinarOwnerOutlookEmail({
+            senderEmail,
+            fallbackSenderEmail: fallbackEmail,
+            senderName,
+            recipientEmails: owners.map((o) => o.email),
+            ownerLabels: owners.map((o) => (o.name ? `${o.name} (${o.email})` : o.email)),
+            eventType: 'AUTOMATION',
+            title: a.title,
+            dateLabel: a.targetDate || todayIst,
+            timeLabel: formatEventTimeForEmail(a.scheduledTime || '14:00', null),
+            checklistItems: itemsByAuto.get(a.id) || [],
+            portalUrl: resolveWebinarPortalUrl(),
+          });
+
+          if (res.sent) {
+            sentCount += 1;
+          } else {
+            await prisma.$executeRawUnsafe(
+              `UPDATE "WebinarAutomationChecklist" SET "mailLastError" = $2 WHERE "id" = $1`,
+              a.id,
+              res.error || 'Scheduled mail dispatch failed'
+            );
+          }
+        }
+      }
+
+      lastScheduledMailCheckMs = Date.now();
+      return sentCount;
+    } catch (err) {
+      console.error('Error syncing scheduled webinar owner emails:', err);
+      return 0;
+    } finally {
+      scheduledMailSyncInFlight = null;
+    }
+  };
+
+  scheduledMailSyncInFlight = run();
+  return scheduledMailSyncInFlight;
+}
+
 export async function listWebinarEvents(
   sections: readonly WebinarSection[] = ['WEBINAR', 'ADVANCE_CLASS']
 ): Promise<WebinarCalendarEventRecord[]> {
@@ -710,6 +1122,14 @@ export async function listWebinarEvents(
       recordingLink: string | null;
       leadSource: string | null;
       notes: string | null;
+      taskOwners: string | null;
+      mailSendMode: string | null;
+      mailScheduleDate: string | null;
+      mailScheduleTime: string | null;
+      mailSenderEmail: string | null;
+      mailSenderName: string | null;
+      mailSentAt: Date | null;
+      mailLastError: string | null;
       departmentId: string | null;
       createdById: string;
       createdByName: string;
@@ -719,8 +1139,10 @@ export async function listWebinarEvents(
     }>
   >(
     `SELECT "id", "eventType", "title", "eventDate", "endDate", "startTime", "endTime",
-            "trainerName", "status", "meetingLink", "recordingLink", "leadSource", "notes", "departmentId",
-            "createdById", "createdByName", "updatedById", "createdAt", "updatedAt"
+            "trainerName", "status", "meetingLink", "recordingLink", "leadSource", "notes",
+            "taskOwners", "mailSendMode", "mailScheduleDate", "mailScheduleTime",
+            "mailSenderEmail", "mailSenderName", "mailSentAt", "mailLastError",
+            "departmentId", "createdById", "createdByName", "updatedById", "createdAt", "updatedAt"
      FROM "WebinarCalendarEvent"
      ${filterClause}
      ORDER BY "eventDate" ASC, COALESCE("startTime", '99:99') ASC, "createdAt" DESC`
@@ -742,6 +1164,14 @@ export async function listWebinarEvents(
     recordingLink: r.recordingLink || null,
     leadSource: r.leadSource || null,
     notes: r.notes,
+    taskOwners: parseTaskOwnersJson(r.taskOwners),
+    mailSendMode: normalizeMailSendMode(r.mailSendMode),
+    mailScheduleDate: r.mailScheduleDate || null,
+    mailScheduleTime: r.mailScheduleTime || null,
+    mailSenderEmail: r.mailSenderEmail || null,
+    mailSenderName: r.mailSenderName || null,
+    mailSentAt: r.mailSentAt ? new Date(r.mailSentAt).toISOString() : null,
+    mailLastError: r.mailLastError || null,
     departmentId: r.departmentId,
     createdById: r.createdById,
     createdByName: r.createdByName,
@@ -764,6 +1194,12 @@ export async function createWebinarEvent(input: {
   recordingLink?: string | null;
   leadSource?: string | null;
   notes?: string | null;
+  taskOwners?: WebinarTaskOwner[];
+  mailSendMode?: WebinarMailSendMode;
+  mailScheduleDate?: string | null;
+  mailScheduleTime?: string | null;
+  mailSenderEmail?: string | null;
+  mailSenderName?: string | null;
   departmentId?: string | null;
   createdById: string;
   createdByName: string;
@@ -771,13 +1207,18 @@ export async function createWebinarEvent(input: {
   await ensureWebinarCalendarTables();
   const id = randomUUID();
   const status = input.status || 'SCHEDULED';
+  const cleanOwners = parseTaskOwnersJson(JSON.stringify(input.taskOwners || []));
+  const mailSendMode: WebinarMailSendMode =
+    cleanOwners.length === 0 ? 'NONE' : normalizeMailSendMode(input.mailSendMode);
 
   await prisma.$executeRawUnsafe(
     `INSERT INTO "WebinarCalendarEvent" (
        "id", "eventType", "title", "eventDate", "endDate", "startTime", "endTime",
-       "trainerName", "status", "meetingLink", "recordingLink", "leadSource", "notes", "departmentId",
-       "createdById", "createdByName", "updatedById", "createdAt", "updatedAt"
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $15, NOW(), NOW())`,
+       "trainerName", "status", "meetingLink", "recordingLink", "leadSource", "notes",
+       "taskOwners", "mailSendMode", "mailScheduleDate", "mailScheduleTime",
+       "mailSenderEmail", "mailSenderName",
+       "departmentId", "createdById", "createdByName", "updatedById", "createdAt", "updatedAt"
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $21, NOW(), NOW())`,
     id,
     input.eventType,
     input.title,
@@ -791,17 +1232,35 @@ export async function createWebinarEvent(input: {
     input.recordingLink || null,
     input.leadSource || null,
     input.notes || null,
+    JSON.stringify(cleanOwners),
+    mailSendMode,
+    mailSendMode === 'SCHEDULED' ? input.mailScheduleDate || null : null,
+    mailSendMode === 'SCHEDULED' ? input.mailScheduleTime || '09:00' : null,
+    input.mailSenderEmail || null,
+    input.mailSenderName || input.createdByName || null,
     input.departmentId || null,
     input.createdById,
     input.createdByName
   );
 
-  const all = await listWebinarEvents();
-  const created = all.find((e) => e.id === id);
+  let all = await listWebinarEvents();
+  let created = all.find((e) => e.id === id);
   if (!created) throw new Error('Failed to load created calendar event');
 
   if (created.eventType === 'WEBINAR') {
     await syncAutomationForWebinar(created);
+  }
+
+  if (cleanOwners.length > 0) {
+    if (mailSendMode === 'IMMEDIATE') {
+      await deliverWebinarOwnerMailForEvent(created);
+      all = await listWebinarEvents();
+      created = all.find((e) => e.id === id) || created;
+    } else if (mailSendMode === 'SCHEDULED') {
+      await syncScheduledWebinarOwnerEmails({ force: true });
+      all = await listWebinarEvents();
+      created = all.find((e) => e.id === id) || created;
+    }
   }
 
   const label = created.eventType === 'ADVANCE_CLASS' ? 'Advance Class' : 'Webinar';
@@ -831,10 +1290,61 @@ export async function updateWebinarEvent(
     recordingLink?: string | null;
     leadSource?: string | null;
     notes?: string | null;
+    taskOwners?: WebinarTaskOwner[];
+    mailSendMode?: WebinarMailSendMode;
+    mailScheduleDate?: string | null;
+    mailScheduleTime?: string | null;
+    mailSenderEmail?: string | null;
+    mailSenderName?: string | null;
+    resendMail?: boolean;
     updatedById: string;
   }
 ): Promise<WebinarCalendarEventRecord | null> {
   await ensureWebinarCalendarTables();
+  const prevRows = await prisma.$queryRawUnsafe<
+    Array<{
+      taskOwners: string | null;
+      mailSendMode: string | null;
+      mailScheduleDate: string | null;
+      mailScheduleTime: string | null;
+      mailSentAt: Date | null;
+      mailSenderEmail: string | null;
+      mailSenderName: string | null;
+    }>
+  >(
+    `SELECT "taskOwners", "mailSendMode", "mailScheduleDate", "mailScheduleTime", "mailSentAt", "mailSenderEmail", "mailSenderName"
+     FROM "WebinarCalendarEvent"
+     WHERE "id" = $1`,
+    id
+  );
+  if (prevRows.length === 0) return null;
+  const prev = prevRows[0];
+
+  const cleanOwners =
+    input.taskOwners !== undefined
+      ? parseTaskOwnersJson(JSON.stringify(input.taskOwners))
+      : parseTaskOwnersJson(prev.taskOwners);
+  const mailSendMode: WebinarMailSendMode =
+    cleanOwners.length === 0
+      ? 'NONE'
+      : input.mailSendMode !== undefined
+        ? normalizeMailSendMode(input.mailSendMode)
+        : normalizeMailSendMode(prev.mailSendMode);
+  const nextScheduleDate = mailSendMode === 'SCHEDULED' ? (input.mailScheduleDate ?? prev.mailScheduleDate ?? null) : null;
+  const nextScheduleTime = mailSendMode === 'SCHEDULED' ? (input.mailScheduleTime ?? prev.mailScheduleTime ?? '09:00') : null;
+
+  const prevOwnersKey = JSON.stringify(parseTaskOwnersJson(prev.taskOwners).map((o) => o.email.toLowerCase()).sort());
+  const nextOwnersKey = JSON.stringify(cleanOwners.map((o) => o.email.toLowerCase()).sort());
+  const scheduleChanged =
+    mailSendMode !== normalizeMailSendMode(prev.mailSendMode) ||
+    (mailSendMode === 'SCHEDULED' &&
+      (nextScheduleDate !== (prev.mailScheduleDate || null) ||
+        nextScheduleTime !== (prev.mailScheduleTime || '09:00')));
+  const shouldResetSent =
+    Boolean(input.resendMail) ||
+    scheduleChanged ||
+    (prevOwnersKey !== nextOwnersKey && (!prev.mailSentAt || mailSendMode === 'IMMEDIATE' || mailSendMode === 'SCHEDULED'));
+
   const count = await prisma.$executeRawUnsafe(
     `UPDATE "WebinarCalendarEvent"
      SET "eventType" = $2,
@@ -849,7 +1359,15 @@ export async function updateWebinarEvent(
          "recordingLink" = $11,
          "leadSource" = $12,
          "notes" = $13,
-         "updatedById" = $14,
+         "taskOwners" = $14,
+         "mailSendMode" = $15,
+         "mailScheduleDate" = $16,
+         "mailScheduleTime" = $17,
+         "mailSenderEmail" = COALESCE($18, "mailSenderEmail"),
+         "mailSenderName" = COALESCE($19, "mailSenderName"),
+         "mailSentAt" = CASE WHEN $20 THEN NULL ELSE "mailSentAt" END,
+         "mailLastError" = CASE WHEN $20 THEN NULL ELSE "mailLastError" END,
+         "updatedById" = $21,
          "updatedAt" = NOW()
      WHERE "id" = $1`,
     id,
@@ -865,17 +1383,36 @@ export async function updateWebinarEvent(
     input.recordingLink || null,
     input.leadSource || null,
     input.notes || null,
+    JSON.stringify(cleanOwners),
+    mailSendMode,
+    nextScheduleDate,
+    nextScheduleTime,
+    input.mailSenderEmail || null,
+    input.mailSenderName || null,
+    shouldResetSent,
     input.updatedById
   );
 
   if (!count) return null;
-  const all = await listWebinarEvents();
-  const updated = all.find((e) => e.id === id) || null;
+  let all = await listWebinarEvents();
+  let updated = all.find((e) => e.id === id) || null;
   if (updated) {
     if (updated.eventType === 'WEBINAR') {
       await syncAutomationForWebinar(updated);
     } else {
       await deleteAutomationForWebinar(updated.id);
+    }
+
+    if (cleanOwners.length > 0 && !updated.mailSentAt) {
+      if (mailSendMode === 'IMMEDIATE') {
+        await deliverWebinarOwnerMailForEvent(updated);
+        all = await listWebinarEvents();
+        updated = all.find((e) => e.id === id) || updated;
+      } else if (mailSendMode === 'SCHEDULED') {
+        await syncScheduledWebinarOwnerEmails({ force: true });
+        all = await listWebinarEvents();
+        updated = all.find((e) => e.id === id) || updated;
+      }
     }
   }
   return updated;
@@ -900,23 +1437,38 @@ async function insertChecklistRow(input: {
   targetDate?: string | null;
   scheduledTime?: string | null;
   webinarEventId?: string | null;
+  taskOwners?: WebinarTaskOwner[];
+  mailSenderEmail?: string | null;
+  mailSenderName?: string | null;
   createdById: string;
   createdByName: string;
   items?: Array<{ label: string; isDefault?: boolean; isCompleted?: boolean }>;
 }): Promise<string> {
   const checklistId = randomUUID();
   const timeStr = input.scheduledTime?.trim() || '14:00';
+  const cleanOwners = parseTaskOwnersJson(JSON.stringify(input.taskOwners || []));
+  const targetDate = input.targetDate || null;
+  const hasScheduledMail = cleanOwners.length > 0 && Boolean(targetDate);
+  const mailSendMode: WebinarMailSendMode = hasScheduledMail ? 'SCHEDULED' : 'NONE';
 
   await prisma.$executeRawUnsafe(
     `INSERT INTO "WebinarAutomationChecklist" (
        "id", "title", "targetDate", "scheduledTime", "webinarEventId",
+       "taskOwners", "mailSendMode", "mailScheduleDate", "mailScheduleTime",
+       "mailSenderEmail", "mailSenderName",
        "createdById", "createdByName", "createdAt", "updatedAt"
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())`,
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW())`,
     checklistId,
     input.title,
-    input.targetDate || null,
+    targetDate,
     timeStr,
     input.webinarEventId || null,
+    JSON.stringify(cleanOwners),
+    mailSendMode,
+    hasScheduledMail ? targetDate : null,
+    '11:00',
+    input.mailSenderEmail || null,
+    input.mailSenderName || input.createdByName || null,
     input.createdById,
     input.createdByName
   );
@@ -1254,6 +1806,11 @@ async function syncAutomationForWebinar(webinar: {
        SET "title" = $2,
            "targetDate" = $3,
            "scheduledTime" = '14:00',
+           "mailScheduleDate" = CASE
+             WHEN "mailSendMode" = 'SCHEDULED' AND "mailSentAt" IS NULL THEN $3
+             ELSE "mailScheduleDate"
+           END,
+           "mailScheduleTime" = '11:00',
            "updatedAt" = NOW()
        WHERE "webinarEventId" = $1`,
       webinar.id,
@@ -1309,22 +1866,33 @@ export async function createAutomationChecklist(input: {
   title: string;
   targetDate?: string | null;
   scheduledTime?: string | null;
+  taskOwners?: WebinarTaskOwner[];
+  mailSenderEmail?: string | null;
+  mailSenderName?: string | null;
   createdById: string;
   createdByName: string;
   items?: Array<{ label: string; isDefault?: boolean; isCompleted?: boolean }>;
 }): Promise<AutomationChecklistRecord> {
   await ensureWebinarCalendarTables();
+  const cleanOwners = parseTaskOwnersJson(JSON.stringify(input.taskOwners || []));
   const checklistId = await insertChecklistRow({
     title: input.title,
     targetDate: input.targetDate || null,
     scheduledTime: input.scheduledTime || '14:00',
     webinarEventId: null,
+    taskOwners: cleanOwners,
+    mailSenderEmail: input.mailSenderEmail || null,
+    mailSenderName: input.mailSenderName || input.createdByName,
     createdById: input.createdById,
     createdByName: input.createdByName,
     items: input.items,
   });
 
   await syncAutomationChecklistToManagerTask(checklistId);
+
+  if (cleanOwners.length > 0 && input.targetDate) {
+    await syncScheduledWebinarOwnerEmails({ force: true });
+  }
 
   const all = await listAutomationChecklists();
   const created = all.find((c) => c.id === checklistId);
@@ -1339,6 +1907,82 @@ export async function createAutomationChecklist(input: {
   });
 
   return created;
+}
+
+export async function updateAutomationChecklistTaskOwners(input: {
+  checklistId: string;
+  taskOwners: WebinarTaskOwner[];
+  mailSenderEmail?: string | null;
+  mailSenderName?: string | null;
+}): Promise<AutomationChecklistRecord | null> {
+  await ensureWebinarCalendarTables();
+  const existingRows = await prisma.$queryRawUnsafe<
+    Array<{
+      id: string;
+      targetDate: string | null;
+      taskOwners: string | null;
+      mailSentAt: Date | null;
+      mailSenderEmail: string | null;
+      mailSenderName: string | null;
+    }>
+  >(
+    `SELECT "id", "targetDate", "taskOwners", "mailSentAt", "mailSenderEmail", "mailSenderName"
+     FROM "WebinarAutomationChecklist"
+     WHERE "id" = $1`,
+    input.checklistId
+  );
+  if (existingRows.length === 0) return null;
+  const current = existingRows[0];
+
+  const cleanOwners = parseTaskOwnersJson(JSON.stringify(input.taskOwners || []));
+  const prevEmails = parseTaskOwnersJson(current.taskOwners).map((o) => o.email.toLowerCase()).sort().join(',');
+  const nextEmails = cleanOwners.map((o) => o.email.toLowerCase()).sort().join(',');
+  const ownersChanged = prevEmails !== nextEmails;
+
+  if (cleanOwners.length === 0) {
+    await prisma.$executeRawUnsafe(
+      `UPDATE "WebinarAutomationChecklist"
+       SET "taskOwners" = '[]',
+           "mailSendMode" = 'NONE',
+           "mailScheduleDate" = NULL,
+           "mailScheduleTime" = '11:00',
+           "mailSentAt" = NULL,
+           "mailLastError" = NULL,
+           "updatedAt" = NOW()
+       WHERE "id" = $1`,
+      input.checklistId
+    );
+  } else {
+    const hasDate = Boolean(current.targetDate);
+    const shouldResetSent = ownersChanged;
+    await prisma.$executeRawUnsafe(
+      `UPDATE "WebinarAutomationChecklist"
+       SET "taskOwners" = $2,
+           "mailSendMode" = $3,
+           "mailScheduleDate" = $4,
+           "mailScheduleTime" = '11:00',
+           "mailSenderEmail" = $5,
+           "mailSenderName" = $6,
+           "mailSentAt" = CASE WHEN $7 THEN NULL ELSE "mailSentAt" END,
+           "mailLastError" = CASE WHEN $7 THEN NULL ELSE "mailLastError" END,
+           "updatedAt" = NOW()
+       WHERE "id" = $1`,
+      input.checklistId,
+      JSON.stringify(cleanOwners),
+      hasDate ? 'SCHEDULED' : 'NONE',
+      hasDate ? current.targetDate : null,
+      input.mailSenderEmail || current.mailSenderEmail || null,
+      input.mailSenderName || current.mailSenderName || null,
+      shouldResetSent
+    );
+
+    if (hasDate) {
+      await syncScheduledWebinarOwnerEmails({ force: true });
+    }
+  }
+
+  const all = await listAutomationChecklists();
+  return all.find((c) => c.id === input.checklistId) || null;
 }
 
 export async function listAutomationChecklists(): Promise<AutomationChecklistRecord[]> {
@@ -1386,13 +2030,24 @@ export async function listAutomationChecklists(): Promise<AutomationChecklistRec
       scheduledTime: string | null;
       webinarEventId: string | null;
       linkedTaskId: string | null;
+      taskOwners: string | null;
+      mailSendMode: string | null;
+      mailScheduleDate: string | null;
+      mailScheduleTime: string | null;
+      mailSenderEmail: string | null;
+      mailSenderName: string | null;
+      mailSentAt: Date | null;
+      mailLastError: string | null;
       createdById: string;
       createdByName: string;
       createdAt: Date;
       updatedAt: Date;
     }>
   >(
-    `SELECT "id", "title", "targetDate", "scheduledTime", "webinarEventId", "linkedTaskId", "createdById", "createdByName", "createdAt", "updatedAt"
+    `SELECT "id", "title", "targetDate", "scheduledTime", "webinarEventId", "linkedTaskId",
+            "taskOwners", "mailSendMode", "mailScheduleDate", "mailScheduleTime",
+            "mailSenderEmail", "mailSenderName", "mailSentAt", "mailLastError",
+            "createdById", "createdByName", "createdAt", "updatedAt"
      FROM "WebinarAutomationChecklist"
      ORDER BY COALESCE("targetDate", '9999-99-99') ASC, COALESCE("scheduledTime", '14:00') ASC, "createdAt" DESC`
   );
@@ -1454,6 +2109,14 @@ export async function listAutomationChecklists(): Promise<AutomationChecklistRec
     targetDate: c.targetDate,
     scheduledTime: c.scheduledTime || '14:00',
     webinarEventId: c.webinarEventId || null,
+    taskOwners: parseTaskOwnersJson(c.taskOwners),
+    mailSendMode: c.mailSendMode === 'SCHEDULED' ? 'SCHEDULED' : 'NONE',
+    mailScheduleDate: c.mailScheduleDate || null,
+    mailScheduleTime: c.mailScheduleTime || '11:00',
+    mailSenderEmail: c.mailSenderEmail || null,
+    mailSenderName: c.mailSenderName || null,
+    mailSentAt: c.mailSentAt ? new Date(c.mailSentAt).toISOString() : null,
+    mailLastError: c.mailLastError || null,
     createdById: c.createdById,
     createdByName: c.createdByName,
     createdAt: new Date(c.createdAt).toISOString(),

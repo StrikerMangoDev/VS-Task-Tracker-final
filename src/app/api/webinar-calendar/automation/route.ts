@@ -10,10 +10,19 @@ import {
   listAutomationChecklists,
   resetAutomationChecklist,
   resolveUserWebinarPermission,
+  syncScheduledWebinarOwnerEmails,
   toggleAutomationChecklistItem,
+  updateAutomationChecklistTaskOwners,
 } from '@/lib/webinar-calendar';
 
 export const dynamic = 'force-dynamic';
+
+const taskOwnerSchema = z.object({
+  type: z.enum(['USER', 'EMAIL']),
+  userId: z.string().trim().min(1).nullable().optional(),
+  name: z.string().trim().max(140).nullable().optional(),
+  email: z.string().trim().email('Invalid task owner email address').max(180),
+});
 
 const createChecklistSchema = z.object({
   action: z.literal('CREATE_CHECKLIST'),
@@ -28,6 +37,7 @@ const createChecklistSchema = z.object({
     .regex(/^(\d{2}:\d{2})?$/, 'Valid time (HH:mm) is required')
     .nullable()
     .optional(),
+  taskOwners: z.array(taskOwnerSchema).max(50).optional(),
   items: z
     .array(
       z.object({
@@ -38,6 +48,12 @@ const createChecklistSchema = z.object({
     )
     .max(50)
     .optional(),
+});
+
+const updateTaskOwnersSchema = z.object({
+  action: z.literal('UPDATE_TASK_OWNERS'),
+  checklistId: z.string().trim().min(1),
+  taskOwners: z.array(taskOwnerSchema).max(50),
 });
 
 const addItemSchema = z.object({
@@ -95,6 +111,7 @@ export async function GET() {
     const auth = await requireAutomationAccess('VIEW');
     if ('error' in auth) return auth.error;
 
+    await syncScheduledWebinarOwnerEmails();
     const checklists = await listAutomationChecklists();
     return NextResponse.json({
       checklists,
@@ -122,11 +139,29 @@ export async function POST(request: Request) {
           { status: 400 }
         );
       }
+      const taskOwners = (parsed.data.taskOwners || []).map((o) => ({
+        type: o.type,
+        userId: o.userId ?? null,
+        name: o.name ?? null,
+        email: o.email,
+      }));
+      if (taskOwners.length > 0) {
+        const todayIst = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+        if (parsed.data.targetDate < todayIst) {
+          return NextResponse.json(
+            { error: 'Automation date cannot be in the past when scheduling Task Owner Outlook mail.' },
+            { status: 400 }
+          );
+        }
+      }
       const user = await getCachedUser(auth.session.userId);
       const checklist = await createAutomationChecklist({
         title: parsed.data.title,
         targetDate: parsed.data.targetDate,
         scheduledTime: parsed.data.scheduledTime || '14:00',
+        taskOwners,
+        mailSenderEmail: user?.email || null,
+        mailSenderName: user?.name || 'Admin',
         createdById: auth.session.userId,
         createdByName: user?.name || 'Admin',
         items: parsed.data.items,
@@ -212,6 +247,36 @@ export async function PATCH(request: Request) {
       revalidatePath('/admin/departments');
       revalidatePath('/departments/my');
       return NextResponse.json({ success: true });
+    }
+
+    if (body?.action === 'UPDATE_TASK_OWNERS') {
+      const auth = await requireAutomationAccess('EDIT');
+      if ('error' in auth) return auth.error;
+
+      const parsed = updateTaskOwnersSchema.safeParse(body);
+      if (!parsed.success) {
+        return NextResponse.json(
+          { error: parsed.error.issues[0]?.message || 'Invalid task owners payload' },
+          { status: 400 }
+        );
+      }
+      const user = await getCachedUser(auth.session.userId);
+      const checklist = await updateAutomationChecklistTaskOwners({
+        checklistId: parsed.data.checklistId,
+        taskOwners: parsed.data.taskOwners.map((o) => ({
+          type: o.type,
+          userId: o.userId ?? null,
+          name: o.name ?? null,
+          email: o.email,
+        })),
+        mailSenderEmail: user?.email || null,
+        mailSenderName: user?.name || 'Admin',
+      });
+      if (!checklist) {
+        return NextResponse.json({ error: 'Checklist not found' }, { status: 404 });
+      }
+      revalidatePath('/webinar-calendar');
+      return NextResponse.json({ success: true, checklist });
     }
 
     return NextResponse.json({ error: 'Unsupported action' }, { status: 400 });

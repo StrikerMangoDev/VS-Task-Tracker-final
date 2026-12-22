@@ -23,14 +23,17 @@ import {
   Eye,
   GraduationCap,
   List,
+  Mail,
   Pencil,
   Plus,
   RotateCcw,
   Search,
+  Send,
   Star,
   Trash2,
   User,
   Video,
+  X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -49,13 +52,23 @@ import type {
   WebinarCalendarEventRecord,
   WebinarEventStatus,
   WebinarEventType,
+  WebinarMailSendMode,
   WebinarSection,
+  WebinarTaskOwner,
 } from '@/lib/webinar-calendar';
+
+interface PortalUserOption {
+  id: string;
+  name: string;
+  email: string;
+}
 
 interface WebinarCalendarClientProps {
   initialEvents: WebinarCalendarEventRecord[];
   initialChecklists?: AutomationChecklistRecord[];
   initialUnseenIds?: string[];
+  portalUsers?: PortalUserOption[];
+  currentUserEmail?: string | null;
   canEdit: boolean;
   canTickAutomation?: boolean;
   allowedScope?: WebinarAccessScope;
@@ -94,6 +107,31 @@ const TYPE_META: Record<
     dotClass: 'bg-violet-600',
   },
 };
+
+function mergeTaskOwnerEmails(
+  current: WebinarTaskOwner[],
+  rawInput: string,
+  portalUsers: PortalUserOption[]
+): { owners: WebinarTaskOwner[]; invalidEmail: string | null } {
+  const raw = rawInput.trim();
+  if (!raw) return { owners: current, invalidEmail: null };
+  const entries = raw.split(/[,\s;]+/).map((s) => s.trim()).filter(Boolean);
+  const invalid = entries.find((e) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+  if (invalid) return { owners: current, invalidEmail: invalid };
+  const next = [...current];
+  const seen = new Set(next.map((o) => o.email.toLowerCase()));
+  for (const email of entries) {
+    if (seen.has(email.toLowerCase())) continue;
+    seen.add(email.toLowerCase());
+    const matchedUser = portalUsers.find((u) => u.email.toLowerCase() === email.toLowerCase());
+    next.push(
+      matchedUser
+        ? { type: 'USER', userId: matchedUser.id, name: matchedUser.name, email: matchedUser.email }
+        : { type: 'EMAIL', userId: null, name: null, email }
+    );
+  }
+  return { owners: next, invalidEmail: null };
+}
 
 function formatTimeRange(startTime?: string | null, endTime?: string | null): string {
   const fmt = (t: string) => {
@@ -162,6 +200,8 @@ export default function WebinarCalendarClient({
   initialEvents,
   initialChecklists = [],
   initialUnseenIds = [],
+  portalUsers = [],
+  currentUserEmail = null,
   canEdit,
   canTickAutomation,
   allowedSections = ['WEBINAR', 'ADVANCE_CLASS', 'AUTOMATION'],
@@ -241,9 +281,14 @@ export default function WebinarCalendarClient({
   const openChecklistModal = useCallback(
     (checklistId: string) => {
       markEntitySeen(checklistId);
+      const found = checklists.find((c) => c.id === checklistId);
+      setChecklistOwners(Array.isArray(found?.taskOwners) ? found.taskOwners : []);
+      setChecklistPortalUserId('');
+      setChecklistCustomEmail('');
+      setChecklistOwnerError(null);
       setActiveChecklistId(checklistId);
     },
-    [markEntitySeen]
+    [markEntitySeen, checklists]
   );
   const [viewMode, setViewMode] = useState<'CALENDAR' | 'LIST'>('CALENDAR');
   const [typeFilter, setTypeFilter] = useState<'ALL' | WebinarSection>(() => {
@@ -284,6 +329,13 @@ export default function WebinarCalendarClient({
   const [formLink, setFormLink] = useState('');
   const [formRecordingLink, setFormRecordingLink] = useState('');
   const [formNotes, setFormNotes] = useState('');
+  const [formTaskOwners, setFormTaskOwners] = useState<WebinarTaskOwner[]>([]);
+  const [formSelectedPortalUserId, setFormSelectedPortalUserId] = useState('');
+  const [formCustomOwnerEmail, setFormCustomOwnerEmail] = useState('');
+  const [formMailSendMode, setFormMailSendMode] = useState<WebinarMailSendMode>('IMMEDIATE');
+  const [formMailScheduleDate, setFormMailScheduleDate] = useState(() => getTodayStr());
+  const [formMailScheduleTime, setFormMailScheduleTime] = useState('10:00');
+  const [formResendMail, setFormResendMail] = useState(false);
   const [formAutoItems, setFormAutoItems] = useState<
     Array<{ key: string; label: string; isDefault: boolean; isCompleted: boolean }>
   >(() =>
@@ -305,6 +357,11 @@ export default function WebinarCalendarClient({
   const [addingItem, setAddingItem] = useState(false);
   const [togglingItemId, setTogglingItemId] = useState<string | null>(null);
   const [resettingChecklist, setResettingChecklist] = useState(false);
+  const [checklistOwners, setChecklistOwners] = useState<WebinarTaskOwner[]>([]);
+  const [checklistPortalUserId, setChecklistPortalUserId] = useState('');
+  const [checklistCustomEmail, setChecklistCustomEmail] = useState('');
+  const [checklistOwnerError, setChecklistOwnerError] = useState<string | null>(null);
+  const [savingChecklistOwners, setSavingChecklistOwners] = useState(false);
 
   const todayStr = getTodayStr();
 
@@ -487,6 +544,13 @@ export default function WebinarCalendarClient({
     setFormLink('');
     setFormRecordingLink('');
     setFormNotes('');
+    setFormTaskOwners([]);
+    setFormSelectedPortalUserId('');
+    setFormCustomOwnerEmail('');
+    setFormMailSendMode('IMMEDIATE');
+    setFormMailScheduleDate(startDate || todayStr);
+    setFormMailScheduleTime('10:00');
+    setFormResendMail(false);
     setFormAutoItems(
       DEFAULT_AUTOMATION_ITEMS.map((label, idx) => ({
         key: `def-${idx}-${Date.now()}`,
@@ -552,13 +616,62 @@ export default function WebinarCalendarClient({
     setFormStatus(ev.status);
     setFormLink(ev.meetingLink || '');
     setFormNotes(ev.notes || '');
+    setFormTaskOwners(Array.isArray(ev.taskOwners) ? ev.taskOwners : []);
+    setFormSelectedPortalUserId('');
+    setFormCustomOwnerEmail('');
+    setFormMailSendMode(ev.mailSendMode === 'SCHEDULED' ? 'SCHEDULED' : 'IMMEDIATE');
+    setFormMailScheduleDate(ev.mailScheduleDate || ev.eventDate || todayStr);
+    setFormMailScheduleTime(ev.mailScheduleTime || '10:00');
+    setFormResendMail(false);
     setIsModalOpen(true);
+  };
+
+  const handleAddPortalTaskOwner = (userId: string) => {
+    setFormSelectedPortalUserId('');
+    const found = portalUsers.find((u) => u.id === userId);
+    if (!found || !found.email) return;
+    const emailLower = found.email.trim().toLowerCase();
+    setFormTaskOwners((prev) => {
+      if (prev.some((o) => o.email.toLowerCase() === emailLower)) return prev;
+      return [
+        ...prev,
+        {
+          type: 'USER',
+          userId: found.id,
+          name: found.name,
+          email: found.email.trim(),
+        },
+      ];
+    });
+  };
+
+  const handleAddCustomOwnerEmail = () => {
+    const merged = mergeTaskOwnerEmails(formTaskOwners, formCustomOwnerEmail, portalUsers);
+    if (merged.invalidEmail) {
+      setFormError(`Invalid email address: ${merged.invalidEmail}`);
+      return;
+    }
+    setFormError(null);
+    setFormTaskOwners(merged.owners);
+    setFormCustomOwnerEmail('');
+  };
+
+  const handleRemoveTaskOwner = (email: string) => {
+    const target = email.toLowerCase();
+    setFormTaskOwners((prev) => prev.filter((o) => o.email.toLowerCase() !== target));
   };
 
   const handleSaveEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
     setFormError(null);
+
+    const ownerMerge = mergeTaskOwnerEmails(formTaskOwners, formCustomOwnerEmail, portalUsers);
+    if (ownerMerge.invalidEmail) {
+      setFormError(`Invalid task owner email: ${ownerMerge.invalidEmail}`);
+      return;
+    }
+    const finalOwners = ownerMerge.owners;
 
     if (formType === 'AUTOMATION') {
       if (!formTitle.trim()) {
@@ -567,6 +680,10 @@ export default function WebinarCalendarClient({
       }
       if (!formDate) {
         setFormError('Date is required.');
+        return;
+      }
+      if (finalOwners.length > 0 && formDate < todayStr) {
+        setFormError('Automation date cannot be in the past when scheduling Task Owner Outlook mail.');
         return;
       }
       if (formAutoItems.length === 0) {
@@ -583,6 +700,7 @@ export default function WebinarCalendarClient({
             title: formTitle.trim(),
             targetDate: formDate,
             scheduledTime: formStartTime.trim() || '14:00',
+            taskOwners: finalOwners,
             items: formAutoItems.map((i) => ({
               label: i.label,
               isDefault: i.isDefault,
@@ -628,6 +746,17 @@ export default function WebinarCalendarClient({
       return;
     }
 
+    if (finalOwners.length > 0 && formMailSendMode === 'SCHEDULED') {
+      if (!formMailScheduleDate) {
+        setFormError('Please select a schedule date for Outlook mail.');
+        return;
+      }
+      if (formMailScheduleDate < todayStr) {
+        setFormError('Scheduled mail date cannot be in the past.');
+        return;
+      }
+    }
+
     const resolvedTrainerName =
       formType === 'ADVANCE_CLASS'
         ? formHostMode === 'Acharya Pankaj Ji'
@@ -660,6 +789,13 @@ export default function WebinarCalendarClient({
         recordingLink: formType === 'ADVANCE_CLASS' ? formRecordingLink.trim() || null : null,
         leadSource: resolvedLeadSource,
         notes: formNotes.trim() || null,
+        taskOwners: finalOwners,
+        mailSendMode: finalOwners.length > 0 ? formMailSendMode : 'NONE',
+        mailScheduleDate:
+          finalOwners.length > 0 && formMailSendMode === 'SCHEDULED' ? formMailScheduleDate : null,
+        mailScheduleTime:
+          finalOwners.length > 0 && formMailSendMode === 'SCHEDULED' ? (formMailScheduleTime || '10:00') : null,
+        ...(editingEvent && formResendMail ? { resendMail: true } : {}),
       };
 
       const res = await fetch('/api/webinar-calendar/events', {
@@ -860,6 +996,64 @@ export default function WebinarCalendarClient({
       router.refresh();
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Delete failed');
+    }
+  };
+
+  const handleAddChecklistPortalOwner = (userId: string) => {
+    setChecklistPortalUserId('');
+    const found = portalUsers.find((u) => u.id === userId);
+    if (!found || !found.email) return;
+    setChecklistOwnerError(null);
+    setChecklistOwners((prev) => {
+      const lower = found.email.trim().toLowerCase();
+      if (prev.some((o) => o.email.toLowerCase() === lower)) return prev;
+      return [...prev, { type: 'USER', userId: found.id, name: found.name, email: found.email.trim() }];
+    });
+  };
+
+  const handleAddChecklistCustomEmail = () => {
+    const merged = mergeTaskOwnerEmails(checklistOwners, checklistCustomEmail, portalUsers);
+    if (merged.invalidEmail) {
+      setChecklistOwnerError(`Invalid email address: ${merged.invalidEmail}`);
+      return;
+    }
+    setChecklistOwnerError(null);
+    setChecklistOwners(merged.owners);
+    setChecklistCustomEmail('');
+  };
+
+  const handleSaveChecklistOwners = async () => {
+    if (!canEdit || !activeChecklist) return;
+    const merged = mergeTaskOwnerEmails(checklistOwners, checklistCustomEmail, portalUsers);
+    if (merged.invalidEmail) {
+      setChecklistOwnerError(`Invalid email address: ${merged.invalidEmail}`);
+      return;
+    }
+    setChecklistOwnerError(null);
+    setSavingChecklistOwners(true);
+    try {
+      const res = await fetch('/api/webinar-calendar/automation', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'UPDATE_TASK_OWNERS',
+          checklistId: activeChecklist.id,
+          taskOwners: merged.owners,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to save task owners');
+
+      setChecklistOwners(data.checklist.taskOwners || []);
+      setChecklistCustomEmail('');
+      setChecklists((prev) =>
+        prev.map((c) => (c.id === activeChecklist.id ? data.checklist : c))
+      );
+      router.refresh();
+    } catch (err: unknown) {
+      setChecklistOwnerError(err instanceof Error ? err.message : 'Failed to save task owners');
+    } finally {
+      setSavingChecklistOwners(false);
     }
   };
 
@@ -1396,6 +1590,31 @@ export default function WebinarCalendarClient({
                             {ev.notes}
                           </p>
                         )}
+                        {ev.taskOwners && ev.taskOwners.length > 0 && (
+                          <div className="pt-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="text-[10px] font-extrabold uppercase tracking-wider text-black/55">
+                                Task Owners:
+                              </span>
+                              {ev.taskOwners.map((owner) => (
+                                <span
+                                  key={owner.email}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[10px] font-bold text-indigo-900"
+                                >
+                                  <Mail className="h-2.5 w-2.5 shrink-0" />
+                                  {owner.name || owner.email}
+                                </span>
+                              ))}
+                            </div>
+                            <div className="text-[10px] font-bold text-black/65">
+                              {ev.mailSentAt
+                                ? `Outlook Mail Sent (${format(new Date(ev.mailSentAt), 'dd MMM, hh:mm a')})`
+                                : ev.mailSendMode === 'SCHEDULED' && ev.mailScheduleDate
+                                  ? `Mail Scheduled: ${format(new Date(`${ev.mailScheduleDate}T00:00:00`), 'dd MMM yyyy')}, ${formatTimeRange(ev.mailScheduleTime)}`
+                                  : 'Outlook Mail Pending'}
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       {(ev.meetingLink || ev.recordingLink || canEdit) && (
@@ -1555,6 +1774,32 @@ export default function WebinarCalendarClient({
                           </button>
                         ))}
                       </div>
+
+                      {cl.taskOwners && cl.taskOwners.length > 0 && (
+                        <div className="pt-1 border-t border-emerald-200/80 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-950/65">
+                              Task Owners:
+                            </span>
+                            {cl.taskOwners.map((owner) => (
+                              <span
+                                key={owner.email}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[10px] font-bold text-indigo-900"
+                              >
+                                <Mail className="h-2.5 w-2.5 shrink-0" />
+                                {owner.name || owner.email}
+                              </span>
+                            ))}
+                          </div>
+                          <div className="text-[10px] font-bold text-emerald-900/75">
+                            {cl.mailSentAt
+                              ? `Outlook Mail Sent (${format(new Date(cl.mailSentAt), 'dd MMM, hh:mm a')})`
+                              : cl.mailScheduleDate
+                                ? `Mail Scheduled: ${format(new Date(`${cl.mailScheduleDate}T00:00:00`), 'dd MMM yyyy')}, 11:00 AM`
+                                : 'Mail Scheduled: 11:00 AM'}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1904,8 +2149,23 @@ export default function WebinarCalendarClient({
                           {hasWebinar && (
                             <td className="py-3 px-4 whitespace-nowrap text-black/40">—</td>
                           )}
-                          <td className="py-3 px-4 whitespace-nowrap text-black/75">
-                            Automation Team
+                          <td className="py-3 px-4 text-black/75">
+                            <div>Automation Team</div>
+                            {cl.taskOwners && cl.taskOwners.length > 0 && (
+                              <div className="flex flex-wrap gap-1 mt-1">
+                                {cl.taskOwners.map((o) => (
+                                  <span
+                                    key={o.email}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[10px] font-bold text-indigo-900"
+                                  >
+                                    {o.name || o.email}
+                                  </span>
+                                ))}
+                                <span className="text-[10px] font-semibold text-emerald-700 w-full">
+                                  {cl.mailSentAt ? 'Mail Sent' : 'Mail: 11:00 AM'}
+                                </span>
+                              </div>
+                            )}
                           </td>
                           <td className="py-3 px-4 whitespace-nowrap">
                             <span
@@ -2009,7 +2269,25 @@ export default function WebinarCalendarClient({
                           </td>
                         )}
                         <td className="py-3 px-4 whitespace-nowrap">
-                          {ev.trainerName || <span className="text-black/40">—</span>}
+                          <div>{ev.trainerName || <span className="text-black/40">—</span>}</div>
+                          {ev.taskOwners && ev.taskOwners.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {ev.taskOwners.slice(0, 2).map((o) => (
+                                <span
+                                  key={o.email}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[10px] font-bold text-indigo-900"
+                                >
+                                  <Mail className="h-2.5 w-2.5 shrink-0" />
+                                  {o.name || o.email}
+                                </span>
+                              ))}
+                              {ev.taskOwners.length > 2 && (
+                                <span className="text-[10px] font-bold text-indigo-800">
+                                  +{ev.taskOwners.length - 2} more
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
                           <span className="text-[11px] font-bold text-black/60">
@@ -2131,6 +2409,127 @@ export default function WebinarCalendarClient({
                         style={{ width: `${pct}%` }}
                       />
                     </div>
+                  </div>
+
+                  {/* Task Owners & Fixed 11:00 AM Outlook Mail */}
+                  <div className="p-3.5 rounded-2xl bg-indigo-50/75 border border-indigo-200/90 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5">
+                        <Mail className="h-3.5 w-3.5 text-indigo-700" />
+                        <span>Task Owners &amp; Outlook Mail</span>
+                      </span>
+                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-white border border-indigo-200 text-indigo-900">
+                        {activeChecklist.mailSentAt
+                          ? `Sent ${format(new Date(activeChecklist.mailSentAt), 'dd MMM, hh:mm a')}`
+                          : activeChecklist.targetDate
+                            ? `Auto-triggers ${format(new Date(`${activeChecklist.targetDate}T00:00:00`), 'dd MMM')} at 11:00 AM`
+                            : 'Auto-triggers at 11:00 AM'}
+                      </span>
+                    </div>
+
+                    {canEdit ? (
+                      <>
+                        <select
+                          value={checklistPortalUserId}
+                          onChange={(e) => handleAddChecklistPortalOwner(e.target.value)}
+                          className="w-full h-9 px-3 rounded-xl bg-white border border-indigo-200 text-xs font-bold text-black focus:outline-none"
+                        >
+                          <option value="">Select team member to add as Task Owner...</option>
+                          {portalUsers.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.name} ({u.email})
+                            </option>
+                          ))}
+                        </select>
+
+                        <div className="flex gap-2">
+                          <Input
+                            type="email"
+                            value={checklistCustomEmail}
+                            onChange={(e) => setChecklistCustomEmail(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddChecklistCustomEmail();
+                              }
+                            }}
+                            placeholder="External email (without portal account)..."
+                            className="flex-1 h-9 rounded-xl bg-white border-indigo-200 text-xs font-semibold text-black"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={handleAddChecklistCustomEmail}
+                            disabled={!checklistCustomEmail.trim()}
+                            className="h-9 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer shrink-0"
+                          >
+                            <Plus className="h-3.5 w-3.5 mr-1" />
+                            Add
+                          </Button>
+                        </div>
+
+                        {checklistOwners.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {checklistOwners.map((owner) => (
+                              <span
+                                key={owner.email}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-indigo-300 text-[11px] font-bold text-indigo-950"
+                              >
+                                <span className="truncate max-w-[220px]">
+                                  {owner.name ? `${owner.name} (${owner.email})` : owner.email}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setChecklistOwners((prev) =>
+                                      prev.filter((o) => o.email.toLowerCase() !== owner.email.toLowerCase())
+                                    )
+                                  }
+                                  className="text-indigo-500 hover:text-rose-600 cursor-pointer"
+                                  title="Remove owner"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {checklistOwnerError && (
+                          <p className="text-[11px] font-bold text-rose-700">{checklistOwnerError}</p>
+                        )}
+
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <p className="text-[10px] font-bold text-indigo-900/80">
+                            Mail triggers only on Automation Date at 11:00 AM IST{currentUserEmail ? ` from ${currentUserEmail}` : ''}.
+                          </p>
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={savingChecklistOwners}
+                            onClick={handleSaveChecklistOwners}
+                            className="h-8 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer shrink-0"
+                          >
+                            {savingChecklistOwners ? 'Saving...' : 'Save Owners'}
+                          </Button>
+                        </div>
+                      </>
+                    ) : checklistOwners.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {checklistOwners.map((owner) => (
+                          <span
+                            key={owner.email}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-indigo-200 text-[11px] font-bold text-indigo-950"
+                          >
+                            {owner.name ? `${owner.name} (${owner.email})` : owner.email}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] font-semibold text-black/55">
+                        No Task Owners assigned yet.
+                      </p>
+                    )}
                   </div>
 
                   {/* Add Custom Checklist Item */}
@@ -2388,6 +2787,44 @@ export default function WebinarCalendarClient({
                       {viewingEvent.notes || 'No notes / batch details added'}
                     </div>
                   </div>
+
+                  {viewingEvent.taskOwners && viewingEvent.taskOwners.length > 0 && (
+                    <div className="p-3 rounded-xl bg-indigo-50/75 border border-indigo-200/80 space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-800 flex items-center gap-1">
+                          <Mail className="h-3 w-3" />
+                          Task Owners ({viewingEvent.taskOwners.length})
+                        </span>
+                        <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-white border border-indigo-200 text-indigo-900">
+                          {viewingEvent.mailSentAt
+                            ? `Sent ${format(new Date(viewingEvent.mailSentAt), 'dd MMM, hh:mm a')}`
+                            : viewingEvent.mailSendMode === 'SCHEDULED' && viewingEvent.mailScheduleDate
+                              ? `Scheduled: ${format(new Date(`${viewingEvent.mailScheduleDate}T00:00:00`), 'dd MMM yyyy')}, ${formatTimeRange(viewingEvent.mailScheduleTime)}`
+                              : 'Pending'}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {viewingEvent.taskOwners.map((o) => (
+                          <span
+                            key={o.email}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-[11px] font-bold text-indigo-950"
+                          >
+                            {o.name ? `${o.name} (${o.email})` : o.email}
+                          </span>
+                        ))}
+                      </div>
+                      {viewingEvent.mailSenderEmail && (
+                        <div className="text-[10px] font-semibold text-indigo-900/75">
+                          Mail Trigger From: {viewingEvent.mailSenderEmail}
+                        </div>
+                      )}
+                      {viewingEvent.mailLastError && !viewingEvent.mailSentAt && (
+                        <div className="text-[10px] font-bold text-rose-700">
+                          Mail Error: {viewingEvent.mailLastError}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-3 py-2 text-xs font-semibold text-black/80">
@@ -2444,6 +2881,43 @@ export default function WebinarCalendarClient({
                   {viewingEvent.notes && (
                     <div className="p-3 rounded-xl bg-black/[0.03] border border-black/10 text-xs whitespace-pre-wrap">
                       {viewingEvent.notes}
+                    </div>
+                  )}
+                  {viewingEvent.taskOwners && viewingEvent.taskOwners.length > 0 && (
+                    <div className="p-3 rounded-xl bg-indigo-50/75 border border-indigo-200/80 space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-800 flex items-center gap-1">
+                          <Mail className="h-3 w-3" />
+                          Task Owners ({viewingEvent.taskOwners.length})
+                        </span>
+                        <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-white border border-indigo-200 text-indigo-900">
+                          {viewingEvent.mailSentAt
+                            ? `Sent ${format(new Date(viewingEvent.mailSentAt), 'dd MMM, hh:mm a')}`
+                            : viewingEvent.mailSendMode === 'SCHEDULED' && viewingEvent.mailScheduleDate
+                              ? `Scheduled: ${format(new Date(`${viewingEvent.mailScheduleDate}T00:00:00`), 'dd MMM yyyy')}, ${formatTimeRange(viewingEvent.mailScheduleTime)}`
+                              : 'Pending'}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {viewingEvent.taskOwners.map((o) => (
+                          <span
+                            key={o.email}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-[11px] font-bold text-indigo-950"
+                          >
+                            {o.name ? `${o.name} (${o.email})` : o.email}
+                          </span>
+                        ))}
+                      </div>
+                      {viewingEvent.mailSenderEmail && (
+                        <div className="text-[10px] font-semibold text-indigo-900/75">
+                          Mail Trigger From: {viewingEvent.mailSenderEmail}
+                        </div>
+                      )}
+                      {viewingEvent.mailLastError && !viewingEvent.mailSentAt && (
+                        <div className="text-[10px] font-bold text-rose-700">
+                          Mail Error: {viewingEvent.mailLastError}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2946,6 +3420,194 @@ export default function WebinarCalendarClient({
                 </div>
               </>
             )}
+
+            {/* Task Owners & Scheduled Outlook Mail */}
+            <div className="space-y-3 p-3.5 rounded-2xl bg-indigo-50/75 border border-indigo-200/90">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5">
+                  <Mail className="h-3.5 w-3.5 text-indigo-700" />
+                  <span>Task Owner &amp; Outlook Mail</span>
+                </label>
+                {currentUserEmail && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-indigo-200 text-indigo-900">
+                    From: {currentUserEmail}
+                  </span>
+                )}
+              </div>
+
+              {/* Select Portal User */}
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-bold text-black/70 block">
+                  Add Portal User (Team Member)
+                </span>
+                <select
+                  value={formSelectedPortalUserId}
+                  onChange={(e) => handleAddPortalTaskOwner(e.target.value)}
+                  className="w-full h-9 px-3 rounded-xl bg-white border border-indigo-200 text-xs font-bold text-black focus:outline-none"
+                >
+                  <option value="">Select team member to add as Task Owner...</option>
+                  {portalUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} ({u.email})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Add Custom / External Email (Non-portal recipients) */}
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-bold text-black/70 block">
+                  Add External Email (Without Portal Account)
+                </span>
+                <div className="flex gap-2">
+                  <Input
+                    type="email"
+                    value={formCustomOwnerEmail}
+                    onChange={(e) => setFormCustomOwnerEmail(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddCustomOwnerEmail();
+                      }
+                    }}
+                    placeholder="e.g. partner@company.com"
+                    className="flex-1 h-9 rounded-xl bg-white border-indigo-200 text-xs font-semibold text-black"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleAddCustomOwnerEmail}
+                    disabled={!formCustomOwnerEmail.trim()}
+                    className="h-9 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer shrink-0"
+                  >
+                    <Plus className="h-3.5 w-3.5 mr-1" />
+                    Add
+                  </Button>
+                </div>
+              </div>
+
+              {/* Selected Owners Chips */}
+              {formTaskOwners.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {formTaskOwners.map((owner) => (
+                    <span
+                      key={owner.email}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-indigo-300 text-[11px] font-bold text-indigo-950 shadow-2xs"
+                    >
+                      <span className="truncate max-w-[220px]">
+                        {owner.name ? `${owner.name} (${owner.email})` : owner.email}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveTaskOwner(owner.email)}
+                        className="text-indigo-500 hover:text-rose-600 cursor-pointer"
+                        title="Remove owner"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Mail Delivery Timing */}
+              {formTaskOwners.length > 0 && formType === 'AUTOMATION' && (
+                <div className="pt-2 border-t border-indigo-200/80">
+                  <div className="p-2.5 rounded-xl bg-white/90 border border-indigo-200 flex items-start gap-2 text-[11px] font-bold text-indigo-950">
+                    <Clock className="h-4 w-4 text-indigo-600 shrink-0 mt-0.5" />
+                    <span>
+                      Outlook mail sirf Automation Date (
+                      {formDate ? format(new Date(`${formDate}T00:00:00`), 'dd MMM yyyy') : 'selected date'}
+                      ) ko <strong>11:00 AM</strong> par automatic trigger hoga (na pehle, na baad me).
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {formTaskOwners.length > 0 && formType !== 'AUTOMATION' && (
+                <div className="pt-2 border-t border-indigo-200/80 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-extrabold text-indigo-950">
+                      Outlook Mail Trigger Time
+                    </span>
+                    {editingEvent?.mailSentAt && !formResendMail && (
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">
+                        Sent on {format(new Date(editingEvent.mailSentAt), 'dd MMM yyyy, hh:mm a')}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormMailSendMode('IMMEDIATE');
+                        if (editingEvent?.mailSentAt) setFormResendMail(true);
+                      }}
+                      className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl border text-xs font-extrabold transition-all cursor-pointer ${
+                        formMailSendMode === 'IMMEDIATE'
+                          ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
+                          : 'bg-white text-black border-indigo-200 hover:bg-indigo-50'
+                      }`}
+                    >
+                      <Send className="h-3.5 w-3.5 shrink-0" />
+                      Send Immediately
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormMailSendMode('SCHEDULED');
+                        if (!formMailScheduleDate) setFormMailScheduleDate(formDate || todayStr);
+                        if (editingEvent?.mailSentAt) setFormResendMail(true);
+                      }}
+                      className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl border text-xs font-extrabold transition-all cursor-pointer ${
+                        formMailSendMode === 'SCHEDULED'
+                          ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
+                          : 'bg-white text-black border-indigo-200 hover:bg-indigo-50'
+                      }`}
+                    >
+                      <Clock className="h-3.5 w-3.5 shrink-0" />
+                      Schedule Date &amp; Time
+                    </button>
+                  </div>
+
+                  {formMailSendMode === 'SCHEDULED' && (
+                    <div className="space-y-2 p-2.5 rounded-xl bg-white/90 border border-indigo-200">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-extrabold text-black">
+                            Schedule Date *
+                          </label>
+                          <Input
+                            type="date"
+                            min={todayStr}
+                            value={formMailScheduleDate}
+                            onChange={(e) => setFormMailScheduleDate(e.target.value)}
+                            className="h-9 rounded-xl bg-white border-black/20 text-xs font-bold text-black"
+                            required
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-extrabold text-black">
+                            Schedule Time *
+                          </label>
+                          <Input
+                            type="time"
+                            value={formMailScheduleTime}
+                            onChange={(e) => setFormMailScheduleTime(e.target.value)}
+                            className="h-9 rounded-xl bg-white border-black/20 text-xs font-bold text-black"
+                            required
+                          />
+                        </div>
+                      </div>
+                      <p className="text-[10px] font-bold text-indigo-800">
+                        Outlook mail sirf selected date par hi trigger hoga (na usse pehle, na baad me).
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
             <DialogFooter className="gap-2 pt-2">
               <Button

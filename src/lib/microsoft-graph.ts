@@ -114,6 +114,25 @@ export interface PointDeductionOutlookEmailPayload {
   bodyTextOverride?: string;
 }
 
+export interface WebinarOwnerOutlookEmailPayload {
+  senderEmail: string;
+  fallbackSenderEmail?: string;
+  senderName: string;
+  recipientEmails: string[];
+  ownerLabels?: string[];
+  eventType: 'WEBINAR' | 'ADVANCE_CLASS' | 'AUTOMATION';
+  title: string;
+  dateLabel: string;
+  timeLabel: string;
+  leadSource?: string | null;
+  hostOrTrainer?: string | null;
+  meetingLink?: string | null;
+  recordingLink?: string | null;
+  notes?: string | null;
+  checklistItems?: string[];
+  portalUrl: string;
+}
+
 export interface MeetingMomOutlookEmailPayload {
   senderEmail: string;
   fallbackSenderEmail?: string;
@@ -1419,6 +1438,163 @@ export async function sendMeetingMomOutlookEmail(
       sent: false,
       configured: true,
       error: err instanceof Error ? err.message : 'Failed to send meeting MOM email',
+    };
+  }
+}
+
+function buildWebinarOwnerEmailHtml(payload: WebinarOwnerOutlookEmailPayload): string {
+  const isAdv = payload.eventType === 'ADVANCE_CLASS';
+  const isAuto = payload.eventType === 'AUTOMATION';
+  const badgeLabel = isAdv ? 'Advance Class' : isAuto ? 'Automation Checklist' : 'Webinar (3 Days)';
+  const safeTitle = escapeHtml(payload.title);
+  const safeSender = escapeHtml(payload.senderName || 'Portal Admin');
+  const safeSenderEmail = escapeHtml(payload.senderEmail);
+  const safePortalUrl = escapeHtml(payload.portalUrl);
+
+  const checklistHtml =
+    isAuto && payload.checklistItems && payload.checklistItems.length > 0
+      ? `<div style="margin: 8px 0 0;"><strong>Checklist Items:</strong><ul style="margin: 6px 0 0 18px; padding: 0;">${payload.checklistItems
+          .map((item) => `<li style="margin-bottom: 4px;">${escapeHtml(item)}</li>`)
+          .join('')}</ul></div>`
+      : null;
+
+  const detailRows = [
+    `<p style="margin: 0 0 8px;"><strong>Category:</strong> ${escapeHtml(badgeLabel)}</p>`,
+    `<p style="margin: 0 0 8px;"><strong>${isAdv ? 'Batch Name' : isAuto ? 'Automation Title' : 'Webinar'}:</strong> ${safeTitle}</p>`,
+    `<p style="margin: 0 0 8px;"><strong>${isAuto ? 'Automation Date' : 'Date'}:</strong> ${escapeHtml(payload.dateLabel)}</p>`,
+    `<p style="margin: 0 0 8px;"><strong>${isAuto ? 'Checklist Time' : 'Time'}:</strong> ${escapeHtml(payload.timeLabel)}</p>`,
+    !isAdv && !isAuto && payload.leadSource
+      ? `<p style="margin: 0 0 8px;"><strong>Lead Source:</strong> ${escapeHtml(payload.leadSource)}</p>`
+      : null,
+    payload.hostOrTrainer
+      ? `<p style="margin: 0 0 8px;"><strong>${isAdv ? 'Host Name' : 'Trainer / Speaker'}:</strong> ${escapeHtml(payload.hostOrTrainer)}</p>`
+      : null,
+    payload.ownerLabels && payload.ownerLabels.length > 0
+      ? `<p style="margin: 0 0 8px;"><strong>Task Owners:</strong> ${escapeHtml(payload.ownerLabels.join(', '))}</p>`
+      : null,
+    payload.meetingLink
+      ? `<p style="margin: 0 0 8px;"><strong>Meeting Link:</strong> <a href="${escapeHtml(payload.meetingLink)}" style="color: #b45309; font-weight: 700;">${escapeHtml(payload.meetingLink)}</a></p>`
+      : null,
+    isAdv && payload.recordingLink
+      ? `<p style="margin: 0 0 8px;"><strong>Recording Link:</strong> <a href="${escapeHtml(payload.recordingLink)}" style="color: #6d28d9; font-weight: 700;">${escapeHtml(payload.recordingLink)}</a></p>`
+      : null,
+    checklistHtml,
+    payload.notes
+      ? `<p style="margin: 8px 0 0;"><strong>Notes / Batch Details:</strong><br />${escapeHtml(payload.notes).replace(/\n/g, '<br />')}</p>`
+      : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const headerGrad = isAdv
+    ? 'linear-gradient(135deg, #5b21b6, #7c3aed)'
+    : isAuto
+      ? 'linear-gradient(135deg, #047857, #10b981)'
+      : 'linear-gradient(135deg, #b45309, #de5b49)';
+  const btnBg = isAdv ? '#6d28d9' : isAuto ? '#059669' : '#de5b49';
+  const kindNoun = isAdv ? 'Advance Class' : isAuto ? 'Automation Checklist' : 'Webinar';
+
+  return `
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 620px; margin: 0 auto; background: #fffdf8; border: 1px solid #e6d5b8; border-radius: 14px; overflow: hidden;">
+      <div style="background: ${headerGrad}; padding: 18px 24px; color: #ffffff;">
+        <p style="margin: 0; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; opacity: 0.9;">Mango Tree Webinar &amp; Advance Class Calendar</p>
+        <h2 style="margin: 6px 0 0; font-size: 19px;">${escapeHtml(badgeLabel)}: ${safeTitle}</h2>
+      </div>
+      <div style="padding: 24px; color: #1f2421; font-size: 14px; line-height: 1.65;">
+        <p style="margin: 0 0 14px;">Hello,</p>
+        <p style="margin: 0 0 16px;">
+          You have been added as a <strong>Task Owner</strong> by <strong>${safeSender}</strong> for the following scheduled ${kindNoun}:
+        </p>
+        <div style="background: #fff9ef; border: 1px solid #f5deb3; border-radius: 10px; padding: 14px 18px; margin-bottom: 18px; font-size: 13.5px;">
+          ${detailRows}
+        </div>
+        <div style="margin: 18px 0 0;">
+          <a href="${safePortalUrl}" style="display: inline-block; padding: 10px 18px; border-radius: 10px; background: ${btnBg}; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 13.5px;">
+            Open Webinar &amp; Advance Class Calendar
+          </a>
+        </div>
+      </div>
+      <div style="background: #f5efe4; padding: 12px 24px; font-size: 11px; color: #7a6852;">
+        Sent by ${safeSender} (${safeSenderEmail}) via Mango Tree Daily Work Portal
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Sends an Outlook email to Webinar / Advance Class Task Owners (both portal users and external emails)
+ * from the creator's own Outlook address (with fallback only if Graph mailbox send isn't enabled).
+ */
+export async function sendWebinarOwnerOutlookEmail(
+  payload: WebinarOwnerOutlookEmailPayload
+): Promise<GraphMailResult> {
+  if (!isMicrosoftGraphConfigured()) {
+    return {
+      sent: false,
+      configured: false,
+      error: 'Microsoft Graph is not configured.',
+    };
+  }
+
+  const toSet = new Map<string, string>();
+  for (const addr of payload.recipientEmails) {
+    const cleaned = (addr || '').trim();
+    if (cleaned && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned) && !toSet.has(cleaned.toLowerCase())) {
+      toSet.set(cleaned.toLowerCase(), cleaned);
+    }
+  }
+  const toRecipients = Array.from(toSet.values());
+  const primarySender = (payload.senderEmail || '').trim();
+  const fallbackSender = (payload.fallbackSenderEmail || '').trim();
+  const effectiveSender = primarySender || fallbackSender;
+
+  if (!effectiveSender || toRecipients.length === 0) {
+    return {
+      sent: false,
+      configured: true,
+      error: 'Missing sender or task owner recipient email address.',
+    };
+  }
+
+  const prefix =
+    payload.eventType === 'ADVANCE_CLASS'
+      ? 'Advance Class'
+      : payload.eventType === 'AUTOMATION'
+        ? 'Automation'
+        : 'Webinar';
+  const subject = `${prefix} Task Assignment: ${payload.title} (${payload.dateLabel})`;
+
+  const messageBody = {
+    message: {
+      subject,
+      body: {
+        contentType: 'HTML',
+        content: buildWebinarOwnerEmailHtml(payload),
+      },
+      toRecipients: toRecipients.map((address) => ({ emailAddress: { address } })),
+      ...(primarySender
+        ? { replyTo: [{ emailAddress: { address: primarySender, name: payload.senderName } }] }
+        : {}),
+    },
+    saveToSentItems: true,
+  };
+
+  try {
+    const accessToken = await getGraphAccessToken();
+    let res = await postGraphSendMail(accessToken, effectiveSender, messageBody);
+    if (!res.ok && fallbackSender && fallbackSender.toLowerCase() !== effectiveSender.toLowerCase()) {
+      res = await postGraphSendMail(accessToken, fallbackSender, messageBody);
+    }
+
+    if (!res.ok) {
+      return { sent: false, configured: true, error: res.error };
+    }
+    return { sent: true, configured: true };
+  } catch (err: unknown) {
+    return {
+      sent: false,
+      configured: true,
+      error: err instanceof Error ? err.message : 'Failed to send task owner email',
     };
   }
 }

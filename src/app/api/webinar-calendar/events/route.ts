@@ -9,10 +9,13 @@ import {
   listAutomationChecklists,
   listWebinarEvents,
   resolveUserWebinarPermission,
+  syncScheduledWebinarOwnerEmails,
   updateWebinarEvent,
   WEBINAR_EVENT_STATUSES,
   WEBINAR_EVENT_TYPES,
+  WEBINAR_MAIL_SEND_MODES,
 } from '@/lib/webinar-calendar';
+import { getIstDateString } from '@/lib/date/ist';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,6 +29,13 @@ const optionalUrlSchema = z
   )
   .nullable()
   .optional();
+
+const taskOwnerSchema = z.object({
+  type: z.enum(['USER', 'EMAIL']),
+  userId: z.string().trim().nullable().optional(),
+  name: z.string().trim().max(120).nullable().optional(),
+  email: z.string().trim().email('Please enter a valid task owner email address'),
+});
 
 const eventPayloadSchema = z.object({
   eventType: z.enum(WEBINAR_EVENT_TYPES),
@@ -58,6 +68,21 @@ const eventPayloadSchema = z.object({
   recordingLink: optionalUrlSchema,
   leadSource: z.string().trim().max(220).nullable().optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
+  taskOwners: z.array(taskOwnerSchema).max(50).optional(),
+  mailSendMode: z.enum(WEBINAR_MAIL_SEND_MODES).optional(),
+  mailScheduleDate: z
+    .string()
+    .trim()
+    .regex(/^(\d{4}-\d{2}-\d{2})?$/, 'Valid schedule date (YYYY-MM-DD) is required')
+    .nullable()
+    .optional(),
+  mailScheduleTime: z
+    .string()
+    .trim()
+    .regex(/^(\d{2}:\d{2})?$/, 'Valid schedule time (HH:mm) is required')
+    .nullable()
+    .optional(),
+  resendMail: z.boolean().optional(),
 });
 
 export async function GET() {
@@ -75,6 +100,7 @@ export async function GET() {
       );
     }
 
+    await syncScheduledWebinarOwnerEmails().catch(() => {});
     const events = await listWebinarEvents(perm.allowedSections);
     return NextResponse.json({
       events,
@@ -126,6 +152,22 @@ export async function POST(request: Request) {
       );
     }
 
+    const hasOwners = Boolean(parsed.data.taskOwners && parsed.data.taskOwners.length > 0);
+    if (hasOwners && parsed.data.mailSendMode === 'SCHEDULED') {
+      if (!parsed.data.mailScheduleDate) {
+        return NextResponse.json(
+          { error: 'Schedule date is required when scheduling Outlook mail.' },
+          { status: 400 }
+        );
+      }
+      if (parsed.data.mailScheduleDate < getIstDateString()) {
+        return NextResponse.json(
+          { error: 'Scheduled mail date cannot be in the past.' },
+          { status: 400 }
+        );
+      }
+    }
+
     const user = await getCachedUser(session.userId);
     const created = await createWebinarEvent({
       ...parsed.data,
@@ -137,6 +179,12 @@ export async function POST(request: Request) {
       recordingLink: parsed.data.eventType === 'ADVANCE_CLASS' ? parsed.data.recordingLink || null : null,
       leadSource: parsed.data.eventType === 'WEBINAR' ? parsed.data.leadSource || null : null,
       notes: parsed.data.notes || null,
+      taskOwners: parsed.data.taskOwners || [],
+      mailSendMode: parsed.data.mailSendMode,
+      mailScheduleDate: parsed.data.mailScheduleDate || null,
+      mailScheduleTime: parsed.data.mailScheduleTime || null,
+      mailSenderEmail: user?.email || null,
+      mailSenderName: user?.name || 'Admin',
       departmentId: session.departmentId || null,
       createdById: session.userId,
       createdByName: user?.name || 'Admin',
@@ -204,6 +252,23 @@ export async function PUT(request: Request) {
       );
     }
 
+    const hasOwners = Boolean(parsed.data.taskOwners && parsed.data.taskOwners.length > 0);
+    if (hasOwners && parsed.data.mailSendMode === 'SCHEDULED') {
+      if (!parsed.data.mailScheduleDate) {
+        return NextResponse.json(
+          { error: 'Schedule date is required when scheduling Outlook mail.' },
+          { status: 400 }
+        );
+      }
+      if (parsed.data.mailScheduleDate < getIstDateString()) {
+        return NextResponse.json(
+          { error: 'Scheduled mail date cannot be in the past.' },
+          { status: 400 }
+        );
+      }
+    }
+
+    const currentUser = await getCachedUser(session.userId);
     const updated = await updateWebinarEvent(id, {
       ...parsed.data,
       endDate: parsed.data.endDate || null,
@@ -214,6 +279,13 @@ export async function PUT(request: Request) {
       recordingLink: parsed.data.eventType === 'ADVANCE_CLASS' ? parsed.data.recordingLink || null : null,
       leadSource: parsed.data.eventType === 'WEBINAR' ? parsed.data.leadSource || null : null,
       notes: parsed.data.notes || null,
+      taskOwners: parsed.data.taskOwners,
+      mailSendMode: parsed.data.mailSendMode,
+      mailScheduleDate: parsed.data.mailScheduleDate || null,
+      mailScheduleTime: parsed.data.mailScheduleTime || null,
+      mailSenderEmail: currentUser?.email || null,
+      mailSenderName: currentUser?.name || 'Admin',
+      resendMail: parsed.data.resendMail,
       updatedById: session.userId,
     });
 

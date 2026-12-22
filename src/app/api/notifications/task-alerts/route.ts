@@ -3,7 +3,10 @@ import { prisma, withDbRetry } from '@/lib/db/prisma';
 import { getSession } from '@/lib/auth/jwt';
 import { TASK_ASSIGNED_TITLE_PREFIX } from '@/lib/task-notifications';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
-import { listRecentUnseenWebinarAlerts } from '@/lib/webinar-calendar';
+import {
+  listRecentUnseenWebinarAlerts,
+  syncScheduledWebinarOwnerEmails,
+} from '@/lib/webinar-calendar';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -86,7 +89,10 @@ export async function GET() {
       };
     });
 
-    const webinarAlerts = await listRecentUnseenWebinarAlerts(session.userId, recentChatCutoff).catch(() => []);
+    const [webinarAlerts] = await Promise.all([
+      listRecentUnseenWebinarAlerts(session.userId, recentChatCutoff).catch(() => []),
+      syncScheduledWebinarOwnerEmails().catch(() => 0),
+    ]);
 
     return NextResponse.json(
       { alerts: [...alerts, ...webinarAlerts], chatAlerts: [] },
