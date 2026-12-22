@@ -11,7 +11,8 @@ import {
   ChevronLeft,
   LayoutGrid,
   Award,
-  BookOpen
+  BookOpen,
+  CalendarDays
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTheme } from '@/lib/theme';
@@ -43,16 +44,27 @@ const adminNavigation = [
 
 export default function Sidebar({
   role,
+  showWebinarCalendar = false,
 }: {
   role: string;
   departments?: SidebarDepartment[];
+  showWebinarCalendar?: boolean;
 }) {
   const pathname = usePathname();
   const { isSimple, isLuxury, isSunrise } = useTheme();
   const { isCollapsed, setIsCollapsed } = useSidebar();
 
-  let navigation = managerNavigation;
-  if (role === 'ADMIN' || role === 'CEO' || role === 'SUPER_ADMIN' || role === 'DATA_ANALYST' || role === 'SUPER_MANAGER') navigation = adminNavigation;
+  const baseNavigation =
+    role === 'ADMIN' || role === 'CEO' || role === 'SUPER_ADMIN' || role === 'DATA_ANALYST' || role === 'SUPER_MANAGER'
+      ? adminNavigation
+      : managerNavigation;
+
+  const navigation = showWebinarCalendar
+    ? [
+        ...baseNavigation,
+        { name: 'Webinar & Advance Class Calendar', href: '/webinar-calendar', icon: CalendarDays },
+      ]
+    : baseNavigation;
 
   return (
     <aside
@@ -154,7 +166,7 @@ export default function Sidebar({
                       )}
                       aria-hidden="true"
                     />
-                    <span className="truncate">{item.name}</span>
+                    <span className="leading-snug">{item.name}</span>
                   </div>
                 </Link>
               );

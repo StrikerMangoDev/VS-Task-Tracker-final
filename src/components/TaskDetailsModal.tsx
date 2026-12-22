@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from '@/components/ui/button';
 import { adjustDueDateTime } from '@/lib/utils';
+import { isWebinarCalendarTask } from '@/lib/webinar-task-helpers';
 
 export function TaskDetailsModal({ task, onClose, onUpdate }: { task: any, onClose: () => void, onUpdate?: (updatedTask: any) => void }) {
   const router = useRouter();
@@ -33,6 +34,7 @@ export function TaskDetailsModal({ task, onClose, onUpdate }: { task: any, onClo
   const [localTask, setLocalTask] = useState<any>(task);
   const [editTitle, setEditTitle] = useState(task.title);
   const [editDescription, setEditDescription] = useState(task.description || '');
+  const isLockedTask = Boolean(localTask?.isSystem || isWebinarCalendarTask(localTask));
   const [activeTab, setActiveTab] = useState<'activity' | 'history'>('activity');
 
   useEffect(() => {
@@ -161,7 +163,7 @@ export function TaskDetailsModal({ task, onClose, onUpdate }: { task: any, onClo
             <span className="text-xs text-slate-400 mr-2">
               {localTask.createdAt ? format(new Date(localTask.createdAt), 'MMM d') : ''}
             </span>
-            {!localTask.isSystem && (
+            {!isLockedTask && (
               <button 
                 onClick={handleDelete}
                 className="flex items-center gap-1 h-8 px-2 rounded hover:bg-red-50 text-red-500 hover:text-red-600 transition-colors border border-transparent hover:border-red-200"
@@ -192,12 +194,12 @@ export function TaskDetailsModal({ task, onClose, onUpdate }: { task: any, onClo
                 value={editTitle}
                 onChange={(e) => setEditTitle(e.target.value)}
                 onBlur={() => {
-                  if (editTitle !== localTask.title) {
+                  if (!isLockedTask && editTitle !== localTask.title) {
                     handleFieldUpdate('title', editTitle);
                   }
                 }}
-                disabled={localTask.isSystem}
-                className={`w-full text-3xl md:text-4xl font-extrabold text-slate-900 leading-tight bg-transparent border-0 focus:ring-0 focus:outline-none transition-colors px-0 placeholder-slate-400 ${localTask.isSystem ? 'cursor-not-allowed opacity-90' : ''}`}
+                disabled={isLockedTask}
+                className={`w-full text-3xl md:text-4xl font-extrabold text-slate-900 leading-tight bg-transparent border-0 focus:ring-0 focus:outline-none transition-colors px-0 placeholder-slate-400 ${isLockedTask ? 'cursor-not-allowed opacity-90' : ''}`}
               />
             </div>
 
@@ -270,8 +272,8 @@ export function TaskDetailsModal({ task, onClose, onUpdate }: { task: any, onClo
                       const adjusted = adjustDueDateTime(e.target.value, prevVal);
                       handleFieldUpdate('dueDate', adjusted ? new Date(adjusted).toISOString() : null);
                     }}
-                    disabled={isUpdating}
-                    className="border-0 bg-transparent hover:bg-slate-50 cursor-pointer focus:ring-1 focus:ring-brand-primary rounded p-1 -ml-1"
+                    disabled={isUpdating || isLockedTask}
+                    className={`border-0 bg-transparent focus:ring-1 focus:ring-brand-primary rounded p-1 -ml-1 ${isLockedTask ? 'cursor-not-allowed opacity-70' : 'hover:bg-slate-50 cursor-pointer'}`}
                   />
                 </div>
               </div>
@@ -285,12 +287,12 @@ export function TaskDetailsModal({ task, onClose, onUpdate }: { task: any, onClo
                   <select
                     value={localTask.priority}
                     onChange={(e) => handleFieldUpdate('priority', e.target.value)}
-                    disabled={isUpdating}
-                    className={`appearance-none cursor-pointer outline-none pl-3 pr-8 py-1.5 rounded-md text-xs font-bold tracking-wider border-0 ring-1 ring-inset focus:ring-2 focus:ring-inset focus:ring-brand-primary transition-all bg-[url("data:image/svg+xml;charset=US-ASCII,%3Csvg%20width%3D%2220%22%20height%3D%2220%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cpath%20d%3D%22M5%207l5%205%205-5%22%20stroke%3D%22currentColor%22%20stroke-width%3D%222%22%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E")] bg-no-repeat bg-[position:right_0.2rem_center] bg-[length:1.25rem_1.25rem] ${
+                    disabled={isUpdating || isLockedTask}
+                    className={`appearance-none outline-none pl-3 pr-8 py-1.5 rounded-md text-xs font-bold tracking-wider border-0 ring-1 ring-inset focus:ring-2 focus:ring-inset focus:ring-brand-primary transition-all bg-[url("data:image/svg+xml;charset=US-ASCII,%3Csvg%20width%3D%2220%22%20height%3D%2220%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cpath%20d%3D%22M5%207l5%205%205-5%22%20stroke%3D%22currentColor%22%20stroke-width%3D%222%22%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E")] bg-no-repeat bg-[position:right_0.2rem_center] bg-[length:1.25rem_1.25rem] ${
                       localTask.priority === 'HIGH' ? 'bg-red-50 text-red-600 ring-red-200' :
                       localTask.priority === 'MEDIUM' ? 'bg-amber-50 text-amber-600 ring-amber-200' :
                       'bg-blue-50 text-blue-600 ring-blue-200'
-                    } ${isUpdating ? 'opacity-50 cursor-not-allowed' : ''}`}
+                    } ${isUpdating || isLockedTask ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
                   >
                     <option value="LOW">LOW</option>
                     <option value="MEDIUM">MEDIUM</option>
@@ -308,8 +310,8 @@ export function TaskDetailsModal({ task, onClose, onUpdate }: { task: any, onClo
                   <select
                     value={localTask.frequency || 'ONE_TIME'}
                     onChange={(e) => handleFieldUpdate('frequency', e.target.value)}
-                    disabled={isUpdating}
-                    className="appearance-none cursor-pointer outline-none pl-3 pr-8 py-1.5 rounded-md text-xs font-bold tracking-wider border-0 ring-1 ring-inset focus:ring-2 focus:ring-inset focus:ring-brand-primary transition-all bg-[url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20width%3D%2220%22%20height%3D%2220%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cpath%20d%3D%22M5%207l5%205%205-5%22%20stroke%3D%22currentColor%22%20stroke-width%3D%222%22%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E')] bg-no-repeat bg-[position:right_0.2rem_center] bg-[length:1.25rem_1.25rem] bg-slate-50 text-slate-700 ring-slate-200"
+                    disabled={isUpdating || isLockedTask}
+                    className={`appearance-none outline-none pl-3 pr-8 py-1.5 rounded-md text-xs font-bold tracking-wider border-0 ring-1 ring-inset focus:ring-2 focus:ring-inset focus:ring-brand-primary transition-all bg-[url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20width%3D%2220%22%20height%3D%2220%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cpath%20d%3D%22M5%207l5%205%205-5%22%20stroke%3D%22currentColor%22%20stroke-width%3D%222%22%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E')] bg-no-repeat bg-[position:right_0.2rem_center] bg-[length:1.25rem_1.25rem] bg-slate-50 text-slate-700 ring-slate-200 ${isUpdating || isLockedTask ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
                   >
                     <option value="ONE_TIME">ONE TIME</option>
                     <option value="DAILY">DAILY</option>
@@ -327,13 +329,13 @@ export function TaskDetailsModal({ task, onClose, onUpdate }: { task: any, onClo
                 value={editDescription}
                 onChange={(e) => setEditDescription(e.target.value)}
                 onBlur={() => {
-                  if (editDescription !== localTask.description) {
+                  if (!isLockedTask && editDescription !== localTask.description) {
                     handleFieldUpdate('description', editDescription);
                   }
                 }}
-                disabled={localTask.isSystem}
+                disabled={isLockedTask}
                 placeholder="No description provided. Add more details about the task here."
-                className={`w-full text-slate-800 text-base leading-relaxed bg-[#FBF5EA]/30 border border-[#FBF5EA]/40 ${!localTask.isSystem && 'hover:bg-[#FBF5EA]/50 focus:bg-[#FBF5EA]/60 focus:border-[#FBF5EA] focus:ring-1 focus:ring-[#FBF5EA]'} rounded-xl p-4 transition-all flex-1 resize-none outline-none ${localTask.isSystem ? 'cursor-not-allowed opacity-90' : ''}`}
+                className={`w-full text-slate-800 text-base leading-relaxed bg-[#FBF5EA]/30 border border-[#FBF5EA]/40 ${!isLockedTask && 'hover:bg-[#FBF5EA]/50 focus:bg-[#FBF5EA]/60 focus:border-[#FBF5EA] focus:ring-1 focus:ring-[#FBF5EA]'} rounded-xl p-4 transition-all flex-1 resize-none outline-none ${isLockedTask ? 'cursor-not-allowed opacity-90' : ''}`}
               />
             </div>
             

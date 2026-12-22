@@ -29,6 +29,7 @@ import MailSettingsTab from '@/components/settings/MailSettingsTab';
 import TaskTypesSettingsTab from '@/components/settings/TaskTypesSettingsTab';
 import MeetingMomsTab from '@/components/settings/MeetingMomsTab';
 import SalesTodayReportsTab from '@/components/settings/SalesTodayReportsTab';
+import WebinarCalendarSettings from '@/components/settings/WebinarCalendarSettings';
 import { useTheme } from '@/lib/theme';
 
 function extractLocalPhoneDigits(raw: string | null | undefined): string {
@@ -254,6 +255,7 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
   if (isNoticeAdmin) {
     availableTabs.push('Notice Board');
     availableTabs.push('Mail');
+    availableTabs.push('Webinar & Advance Class Calendar');
   }
   if (isSEODepartment) {
     availableTabs.push('For');
@@ -263,7 +265,7 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
     <div className="w-full pb-12 lg:-ml-2">
       <div className="flex flex-col lg:flex-row items-start gap-4">
         {/* Vertical Settings Navigation */}
-        <aside className="w-full lg:w-48 shrink-0 bg-white/45 backdrop-blur-xl border border-white/60 rounded-2xl p-1.5 shadow-sm lg:sticky lg:top-2">
+        <aside className="w-full lg:w-52 shrink-0 bg-white/45 backdrop-blur-xl border border-white/60 rounded-2xl p-1.5 shadow-sm lg:sticky lg:top-2">
           <div className="flex flex-col gap-0.5">
             {availableTabs.map((tab) => (
               <button
@@ -276,7 +278,7 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
                     : 'text-black/85 hover:text-black font-bold hover:bg-white/60'
                 }`}
               >
-                <span className="truncate">{tab}</span>
+                <span className="leading-snug">{tab}</span>
                 {activeTab === tab && (
                   <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#A47148]" />
                 )}
@@ -729,6 +731,13 @@ export default function SettingsPageClient({ user, modules, initialDepartments, 
         {activeTab === 'Mail' && isNoticeAdmin && (
           <div className="col-span-12">
             <MailSettingsTab teamUsers={initialUsers} />
+          </div>
+        )}
+
+        {/* Render Webinar & Advance Class Calendar Access Tab Content (Admin only) */}
+        {activeTab === 'Webinar & Advance Class Calendar' && isNoticeAdmin && (
+          <div className="col-span-12">
+            <WebinarCalendarSettings />
           </div>
         )}
 

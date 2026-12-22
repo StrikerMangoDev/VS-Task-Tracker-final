@@ -20,6 +20,7 @@ import { TaskKeyPointsEditor, TaskChecklistInteractiveView, parseChecklistFromDe
 import { downloadDepartmentReportPdf, PdfReportData, ReportPeriodType } from '@/lib/monthly-report-pdf';
 import { buildTodayShortReportText, buildTodayShortReportHtml } from '@/lib/today-report-text';
 import { isPermanentSalesTodayReportTask, parseSalesTodayReportMetrics } from '@/lib/sales-today-report-helpers';
+import { isWebinarCalendarTask } from '@/lib/webinar-task-helpers';
 
 function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, currentUserId, isSales = false, isSEO = false, departmentName = '', onEditTask, onDeleteTask, onHistoryTask, onNotify }: any) {
   // Only the assigned user can start/pause/complete or fill achievements/remarks
@@ -29,6 +30,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
   const effectiveReadOnly = isReadOnly || !isAssignedToCurrentUser;
 
   const isSalesTodayReport = isPermanentSalesTodayReportTask(task);
+  const isWebinarCalTask = isWebinarCalendarTask(task);
   const isSEODepartment = isSEO || (modules || []).some((m: any) => (m.name || '').toLowerCase().includes('seo')) || (task.title || '').toLowerCase().includes('seo') || (task.description || '').toLowerCase().includes('seo');
   const isEcommerceDepartment = (modules || []).some((m: any) => (m.name || '').toLowerCase().includes('commerce')) || (task.title || '').toLowerCase().includes('commerce') || (task.description || '').toLowerCase().includes('commerce');
   const isSocialDept = isSales ? false : ((departmentName || '').toLowerCase().includes('social') || (modules || []).some((m: any) => (m.name || '').toLowerCase().includes('social')) || (task.description || '').toLowerCase().includes('social'));
@@ -364,6 +366,15 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
                   <Pin className="h-3 w-3" /> Pinned
                 </span>
               </div>
+            ) : isWebinarCalTask ? (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="bg-orange-100 text-orange-800 font-bold text-xs px-2.5 py-1 rounded-full border border-orange-300 inline-flex items-center gap-1">
+                  <Pin className="h-3 w-3" /> Pinned
+                </span>
+                <span className="bg-amber-100 text-amber-900 font-bold text-xs px-3 py-1 rounded-full border border-amber-300 inline-flex items-center gap-1">
+                  <Lock className="h-3 w-3" /> System (Checklist Only)
+                </span>
+              </div>
             ) : details.target !== null && details.target !== undefined && (
               parseInt(details.target, 10) > 0 ? (
                 <span className="bg-amber-100/90 text-amber-800 font-extrabold text-sm px-4 py-1.5 rounded-full border border-amber-200 shadow-sm flex items-center gap-2">
@@ -398,7 +409,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
                 onClick={() => onEditTask(task)}
                 className="h-8 text-xs font-semibold text-[#CC9630] border-amber-300 hover:bg-amber-50 flex items-center gap-1.5 shadow-xs"
               >
-                <Pencil className="h-3.5 w-3.5" /> Edit Task
+                <Pencil className="h-3.5 w-3.5" /> {isWebinarCalTask ? 'Edit Checklist' : 'Edit Task'}
               </Button>
             )}
             {onHistoryTask && (
@@ -412,7 +423,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
                 <History className="h-3.5 w-3.5" /> History
               </Button>
             )}
-            {onDeleteTask && !isSalesTodayReport && (
+            {onDeleteTask && !isSalesTodayReport && !isWebinarCalTask && (
               <Button
                 size="sm"
                 variant="outline"
@@ -2718,7 +2729,8 @@ export default function TeamReportDashboard({
       : (startDateTag ? startDateTag[1].trim() : (taskObj?.createdAt ? new Date(taskObj.createdAt).toISOString() : null));
 
     const timelineTag = descStr.match(/TIMELINE:([^|]+)/);
-    const timelineType: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUSTOM' = (timelineTag ? timelineTag[1].trim() : (taskObj?.frequency || 'DAILY')) as any;
+    const rawTimeline = (timelineTag ? timelineTag[1].trim() : (taskObj?.frequency || 'DAILY')).toUpperCase();
+    const timelineType: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUSTOM' = (rawTimeline === 'ONE_TIME' ? 'CUSTOM' : rawTimeline) as any;
 
     const weekDaysTag = descStr.match(/WEEK_DAYS:([^|]+)/);
     const weekDays: string[] = weekDaysTag && weekDaysTag[1].trim() ? weekDaysTag[1].trim().split(',').map((s: string) => s.trim().toUpperCase()) : [];
@@ -3267,6 +3279,43 @@ export default function TeamReportDashboard({
 
   const handleSaveEditedTask = async () => {
     if (!editingTask) return;
+    if (isWebinarCalendarTask(editingTask)) {
+      setIsSavingEdit(true);
+      try {
+        const res = await fetch(`/api/tasks/${editingTask.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            checklist: editKeyPoints,
+          }),
+        });
+        if (!res.ok) {
+          const rawText = await res.text().catch(() => '');
+          let parsedErr: { error?: string } = {};
+          try {
+            parsedErr = rawText ? (JSON.parse(rawText) as { error?: string }) : {};
+          } catch {}
+          throw new Error(parsedErr.error || `Failed to update checklist (HTTP ${res.status})`);
+        }
+        const updatedTask = await res.json();
+        setLocalTasks((prev: any[]) =>
+          prev.map((t: any) =>
+            t.id === editingTask.id
+              ? { ...t, ...updatedTask }
+              : t
+          )
+        );
+        setEditingTask(null);
+        showPopupMessage('Checklist updated and synced with Webinar Calendar.', { type: 'success', title: 'Checklist Updated' });
+        router.refresh();
+      } catch (err: any) {
+        console.error(err);
+        showPopupMessage(err.message || 'Unable to update checklist.', { type: 'error', title: 'Checklist Update Failed' });
+      } finally {
+        setIsSavingEdit(false);
+      }
+      return;
+    }
     if (!editTaskName.trim()) {
       showPopupMessage("Please enter a Task Name before saving.", { type: 'warning', title: 'Task Name Required' });
       return;
@@ -3426,6 +3475,13 @@ export default function TeamReportDashboard({
   };
 
   const handleOpenDeleteModal = (task: any) => {
+    if (isWebinarCalendarTask(task)) {
+      showPopupMessage('System (Webinar Calendar) tasks cannot be deleted manually. Manage them from the Webinar & Advance Class Calendar.', {
+        type: 'warning',
+        title: 'Task Protected',
+      });
+      return;
+    }
     setTaskToDelete(task);
     setDeleteStopMode('tomorrow');
     setDeleteCustomDate(format(addDays(new Date(), 2), 'yyyy-MM-dd'));
@@ -7809,14 +7865,15 @@ export default function TeamReportDashboard({
                           const aReport = isPermanentSalesTodayReportTask(a) ? 1 : 0;
                           const bReport = isPermanentSalesTodayReportTask(b) ? 1 : 0;
                           if (aReport !== bReport) return bReport - aReport;
-                          const aPinned = a.isPinned ? 1 : 0;
-                          const bPinned = b.isPinned ? 1 : 0;
+                          const aPinned = (a.isPinned || isWebinarCalendarTask(a)) ? 1 : 0;
+                          const bPinned = (b.isPinned || isWebinarCalendarTask(b)) ? 1 : 0;
                           return bPinned - aPinned;
                         });
 
                         return sortedNonCoreTasks.map((task: any) => {
                           const { brandName, taskType, taskName, assignBy, forClient, target, startDate, timelineType, timelineDisplay, weekDays, monthStartDay, monthEndDay } = parseTaskTitleDetails(task);
                           const isSalesTodayReportRow = isPermanentSalesTodayReportTask(task);
+                          const isWebinarCalendarRow = isWebinarCalendarTask(task);
                           const salesReportMetrics = isSalesTodayReportRow ? parseSalesTodayReportMetrics(task) : null;
                           const assignedUser = task.assignedTo || (teamMembers || []).find((m: any) => m.id === task.assignedToId);
                           const taskModuleId = task.description?.match(/MODULE:([^|\s]+)/)?.[1];
@@ -7837,7 +7894,7 @@ export default function TeamReportDashboard({
                               <td className="p-3 font-semibold text-gray-900">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span>{taskName}</span>
-                                  {(isSalesTodayReportRow || task.isPinned) && (
+                                  {(isSalesTodayReportRow || task.isPinned || isWebinarCalendarRow) && (
                                     <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 border border-orange-300">
                                       <Pin className="h-2.5 w-2.5" /> Pinned
                                     </span>
@@ -7845,6 +7902,11 @@ export default function TeamReportDashboard({
                                   {isSalesTodayReportRow && (
                                     <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
                                       <Lock className="h-2.5 w-2.5" /> Permanent
+                                    </span>
+                                  )}
+                                  {isWebinarCalendarRow && (
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                                      <Lock className="h-2.5 w-2.5" /> Checklist Only
                                     </span>
                                   )}
                                   {salesReportMetrics && salesReportMetrics.isSaved && (
@@ -8027,14 +8089,14 @@ export default function TeamReportDashboard({
                                         <DialogTitle className="text-xl md:text-2xl font-bold text-gray-900 flex items-center justify-between pr-8">
                                           <span>Task Details & Action</span>
                                           <div className="flex items-center gap-2">
-                                            {isManager && !isSalesTodayReportRow && (!isStoppedTask(task) || isAdmin) && (
+                                            {isManager && !isSalesTodayReportRow && (!isStoppedTask(task) || isAdmin || isWebinarCalendarRow) && (
                                               <Button 
                                                 size="sm" 
                                                 variant="outline"
                                                 onClick={() => handleOpenEditModal(task)}
                                                 className="h-7 text-xs font-semibold text-[#CC9630] border-amber-300 hover:bg-amber-50 flex items-center gap-1 shadow-xs"
                                               >
-                                                <Pencil className="h-3.5 w-3.5" /> Edit
+                                                <Pencil className="h-3.5 w-3.5" /> {isWebinarCalendarRow ? 'Edit Checklist' : 'Edit'}
                                               </Button>
                                             )}
                                             <Button 
@@ -8046,7 +8108,7 @@ export default function TeamReportDashboard({
                                             >
                                               <History className="h-3.5 w-3.5" /> History
                                             </Button>
-                                            {isManager && !isSalesTodayReportRow && (
+                                            {isManager && !isSalesTodayReportRow && !isWebinarCalendarRow && (
                                               <Button 
                                                 size="sm" 
                                                 variant="outline"
@@ -8143,7 +8205,7 @@ export default function TeamReportDashboard({
                                             currentUserId={currentUserId}
                                             isReadOnly={task.assignedToId !== currentUserId && task.assignedTo?.id !== currentUserId}
                                             onEditTask={isManager && !isSalesTodayReportRow ? handleOpenEditModal : undefined}
-                                            onDeleteTask={isManager && !isSalesTodayReportRow ? handleOpenDeleteModal : undefined}
+                                            onDeleteTask={isManager && !isSalesTodayReportRow && !isWebinarCalendarRow ? handleOpenDeleteModal : undefined}
                                             onHistoryTask={handleOpenHistoryModal}
                                             onStatusChange={handleTaskStatusChange}
                                             onNotify={showPopupMessage}
@@ -8167,12 +8229,12 @@ export default function TeamReportDashboard({
                                       size="icon" 
                                       onClick={() => handleOpenEditModal(task)}
                                       className="h-7 w-7 text-[#CC9630] hover:text-[#B3832A] hover:bg-amber-50"
-                                      title="Edit Task"
+                                      title={isWebinarCalendarRow ? 'Edit Checklist' : 'Edit Task'}
                                     >
                                       <Pencil className="h-4 w-4" />
                                     </Button>
                                   )}
-                                  {isManager && !isSalesTodayReportRow && (
+                                  {isManager && !isSalesTodayReportRow && !isWebinarCalendarRow && (
                                     <Button 
                                       variant="ghost" 
                                       size="icon" 
@@ -8312,6 +8374,7 @@ export default function TeamReportDashboard({
 
         const isCustomMode = editIsCustomTaskType || (!!editTaskType && !editTaskTypeOptions.includes(editTaskType) && editTaskType !== 'Custom');
         const selectedTaskType = isCustomMode ? 'Custom' : (editTaskType || editTaskTypeOptions[0] || 'General Task');
+        const isEditWebinarCalTask = isWebinarCalendarTask(editingTask);
 
         return (
           <Dialog open={!!editingTask} onOpenChange={(open) => { if (!open) setEditingTask(null); }}>
@@ -8320,12 +8383,26 @@ export default function TeamReportDashboard({
               style={{ maxWidth: '920px', width: '95vw' }}
             >
               <DialogHeader>
-                <DialogTitle className="text-xl font-bold text-gray-800 flex items-center gap-2">
-                  <Pencil className="h-5 w-5 text-[#CC9630]" /> Edit Task
+                <DialogTitle className="text-xl font-bold text-gray-800 flex items-center gap-2 flex-wrap">
+                  <Pencil className="h-5 w-5 text-[#CC9630]" />
+                  <span>{isEditWebinarCalTask ? 'Edit Checklist (System Webinar Task)' : 'Edit Task'}</span>
+                  {isEditWebinarCalTask && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-orange-100 text-orange-800 border border-orange-300">
+                      <Pin className="h-3 w-3" /> Pinned • Checklist Only
+                    </span>
+                  )}
                 </DialogTitle>
               </DialogHeader>
 
               <div className="flex-1 overflow-y-auto pr-1 sm:pr-2 mt-3 space-y-4">
+                {isEditWebinarCalTask && (
+                  <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-xs font-medium text-amber-950 shadow-xs">
+                    <Lock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>System (Webinar Calendar) Task:</strong> This task is pinned and managed by the Webinar Calendar. You can edit only the <strong>Key Points / Checklist</strong> below; all other fields are locked.
+                    </span>
+                  </div>
+                )}
                 <div className="relative rounded-2xl border border-white/60 bg-white/40 backdrop-blur-md p-5 md:p-6 shadow-[0_8px_30px_rgb(0,0,0,0.04)] hover:shadow-md transition-all space-y-4">
                   {/* Card Top Header */}
                   <div className="flex items-center justify-between pb-3 border-b border-white/60">
@@ -8344,6 +8421,7 @@ export default function TeamReportDashboard({
                     </div>
                   </div>
 
+                  <div className={isEditWebinarCalTask ? 'space-y-4 opacity-60 pointer-events-none select-none' : 'space-y-4'}>
                   {/* Row 1: Task Type, For / Brand, Task Name */}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     {/* Task Type */}
@@ -8811,6 +8889,7 @@ export default function TeamReportDashboard({
                   )}
 
                   {/* Key Points / Checklist (Before Task Description) */}
+                  </div>
                   <div className="pt-1">
                     <TaskKeyPointsEditor
                       items={editKeyPoints}
@@ -8819,6 +8898,7 @@ export default function TeamReportDashboard({
                     />
                   </div>
 
+                  <div className={isEditWebinarCalTask ? 'space-y-4 opacity-60 pointer-events-none select-none' : 'space-y-4'}>
                   {/* Row 4: Task Description & Guidelines (Optional) */}
                   <div>
                     <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center justify-between">
@@ -8854,6 +8934,7 @@ export default function TeamReportDashboard({
                       )}
                     </div>
                   )}
+                  </div>
                 </div>
               </div>
 
@@ -8870,14 +8951,18 @@ export default function TeamReportDashboard({
                   onClick={handleSaveEditedTask}
                   disabled={
                     isSavingEdit ||
-                    !editTaskName.trim() ||
-                    !editAssignedToId ||
-                    (!(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') &&
-                      (!editStartDate.trim() || !editDueDate.trim() || getAttendance(editAssignedToId, editDueDate.split('T')[0]) === 'AB'))
+                    (!isEditWebinarCalTask && (
+                      !editTaskName.trim() ||
+                      !editAssignedToId ||
+                      (!(editTimelineType === 'DAILY' || editTimelineType === 'WEEKLY' || editTimelineType === 'MONTHLY') &&
+                        (!editStartDate.trim() || !editDueDate.trim() || getAttendance(editAssignedToId, editDueDate.split('T')[0]) === 'AB'))
+                    ))
                   }
                   className="bg-[#CC9630] hover:bg-[#B3832A] text-white font-semibold rounded-xl px-5 text-xs shadow-xs"
                 >
-                  {isSavingEdit ? 'Saving Changes...' : 'Save Changes'}
+                  {isSavingEdit
+                    ? (isEditWebinarCalTask ? 'Saving Checklist...' : 'Saving Changes...')
+                    : (isEditWebinarCalTask ? 'Save Checklist' : 'Save Changes')}
                 </Button>
               </DialogFooter>
             </DialogContent>

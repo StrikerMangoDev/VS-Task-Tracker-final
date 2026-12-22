@@ -8,6 +8,7 @@ import {
   encodeChecklistIntoDesc, 
   TaskChecklistItem 
 } from '@/lib/task-checklist';
+import { syncTaskChecklistBackToAutomation } from '@/lib/webinar-calendar';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -107,8 +108,10 @@ export async function POST(
         )
       );
 
+      await syncTaskChecklistBackToAutomation(task.description, updatedChecklist);
       revalidatePath('/admin/departments');
       revalidatePath('/departments/my');
+      revalidatePath('/webinar-calendar');
 
       const primaryTask = updatedList.find((t) => t.id === taskId) || updatedList[0];
       return {

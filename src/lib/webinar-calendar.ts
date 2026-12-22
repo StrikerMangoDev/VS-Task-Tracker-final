@@ -1,0 +1,1329 @@
+import { randomUUID } from 'node:crypto';
+import { prisma } from '@/lib/db/prisma';
+import { encodeChecklistIntoDesc, type TaskChecklistItem } from '@/lib/task-checklist';
+import { getIstDateString } from '@/lib/date/ist';
+
+export const WEBINAR_ACCESS_LEVELS = ['NONE', 'VIEW', 'EDIT'] as const;
+export type WebinarAccessLevel = (typeof WEBINAR_ACCESS_LEVELS)[number];
+
+export const WEBINAR_SECTIONS = ['WEBINAR', 'ADVANCE_CLASS', 'AUTOMATION'] as const;
+export type WebinarSection = (typeof WEBINAR_SECTIONS)[number];
+
+export const WEBINAR_ACCESS_SCOPES = ['WEBINAR', 'ADVANCE_CLASS', 'BOTH'] as const;
+export type WebinarAccessScope = (typeof WEBINAR_ACCESS_SCOPES)[number];
+
+export const DEFAULT_AUTOMATION_CHECKLIST_ITEMS: readonly string[] = [
+  'Landing page next webinar Date update',
+  'Payment link (97/99) date update',
+  'Whatsapp group update in landing page',
+];
+
+export interface WebinarUserPermission {
+  accessLevel: WebinarAccessLevel;
+  allowedScope: WebinarAccessScope;
+  allowedSections: WebinarSection[];
+  isAutomationDepartment: boolean;
+  canTickAutomation: boolean;
+}
+
+export interface AutomationChecklistItemRecord {
+  id: string;
+  checklistId: string;
+  label: string;
+  isDefault: boolean;
+  isCompleted: boolean;
+  checkedById: string | null;
+  checkedByName: string | null;
+  checkedAt: string | null;
+  sortOrder: number;
+  createdAt: string;
+}
+
+export interface AutomationChecklistRecord {
+  id: string;
+  title: string;
+  targetDate: string | null;
+  scheduledTime: string;
+  webinarEventId: string | null;
+  createdById: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+  items: AutomationChecklistItemRecord[];
+}
+
+export const WEBINAR_EVENT_TYPES = ['WEBINAR', 'ADVANCE_CLASS'] as const;
+export type WebinarEventType = (typeof WEBINAR_EVENT_TYPES)[number];
+
+export const WEBINAR_EVENT_STATUSES = ['SCHEDULED', 'LIVE', 'COMPLETED', 'CANCELLED'] as const;
+export type WebinarEventStatus = (typeof WEBINAR_EVENT_STATUSES)[number];
+
+export const WEBINAR_GLOBAL_ADMIN_ROLES = new Set([
+  'ADMIN',
+  'SUPER_ADMIN',
+  'SUPERADMIN',
+  'CEO',
+]);
+
+export interface WebinarCalendarEventRecord {
+  id: string;
+  eventType: WebinarEventType;
+  title: string;
+  eventDate: string;
+  endDate: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  trainerName: string | null;
+  status: WebinarEventStatus;
+  meetingLink: string | null;
+  recordingLink: string | null;
+  notes: string | null;
+  departmentId: string | null;
+  createdById: string;
+  createdByName: string;
+  updatedById: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WebinarAccessRule {
+  departmentId: string;
+  accessLevel: WebinarAccessLevel;
+  allowedScope: WebinarAccessScope;
+  allowedSections: WebinarSection[];
+}
+
+export function parseAllowedSections(raw: string | null | undefined): WebinarSection[] {
+  const value = (raw || '').trim().toUpperCase();
+  if (!value || value === 'BOTH') return ['WEBINAR', 'ADVANCE_CLASS'];
+  if (value === 'ALL') return ['WEBINAR', 'ADVANCE_CLASS', 'AUTOMATION'];
+
+  const set = new Set<WebinarSection>();
+  for (const token of value.split(',').map((s) => s.trim())) {
+    if (token === 'BOTH') {
+      set.add('WEBINAR');
+      set.add('ADVANCE_CLASS');
+    } else if (token === 'ALL') {
+      set.add('WEBINAR');
+      set.add('ADVANCE_CLASS');
+      set.add('AUTOMATION');
+    } else if ((WEBINAR_SECTIONS as readonly string[]).includes(token)) {
+      set.add(token as WebinarSection);
+    }
+  }
+  return set.size > 0 ? WEBINAR_SECTIONS.filter((s) => set.has(s)) : ['WEBINAR', 'ADVANCE_CLASS'];
+}
+
+export function serializeAllowedSections(sections: readonly WebinarSection[]): string {
+  const unique = WEBINAR_SECTIONS.filter((s) => sections.includes(s));
+  if (unique.length === 0) return 'BOTH';
+  return unique.join(',');
+}
+
+export function sectionsToLegacyScope(sections: readonly WebinarSection[]): WebinarAccessScope {
+  const hasWeb = sections.includes('WEBINAR');
+  const hasAdv = sections.includes('ADVANCE_CLASS');
+  if (hasWeb && hasAdv) return 'BOTH';
+  if (hasAdv) return 'ADVANCE_CLASS';
+  if (hasWeb) return 'WEBINAR';
+  return 'BOTH';
+}
+
+let ensureTablesPromise: Promise<void> | null = null;
+let tablesReady = false;
+
+/**
+ * Ensures WebinarCalendarAccess and WebinarCalendarEvent tables exist without requiring
+ * separate production Prisma schema migrations.
+ */
+export async function ensureWebinarCalendarTables(): Promise<void> {
+  if (tablesReady) return;
+  if (!ensureTablesPromise) {
+    ensureTablesPromise = (async () => {
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "WebinarCalendarAccess" (
+          "departmentId" TEXT PRIMARY KEY,
+          "accessLevel" TEXT NOT NULL DEFAULT 'NONE',
+          "allowedScope" TEXT NOT NULL DEFAULT 'BOTH',
+          "updatedById" TEXT,
+          "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarCalendarAccess" ADD COLUMN IF NOT EXISTS "allowedScope" TEXT NOT NULL DEFAULT 'BOTH'
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "WebinarCalendarEvent" (
+          "id" TEXT PRIMARY KEY,
+          "eventType" TEXT NOT NULL,
+          "title" TEXT NOT NULL,
+          "eventDate" TEXT NOT NULL,
+          "endDate" TEXT,
+          "startTime" TEXT,
+          "endTime" TEXT,
+          "trainerName" TEXT,
+          "status" TEXT NOT NULL DEFAULT 'SCHEDULED',
+          "meetingLink" TEXT,
+          "recordingLink" TEXT,
+          "notes" TEXT,
+          "departmentId" TEXT,
+          "createdById" TEXT NOT NULL,
+          "createdByName" TEXT NOT NULL,
+          "updatedById" TEXT,
+          "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarCalendarEvent" ADD COLUMN IF NOT EXISTS "endDate" TEXT
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarCalendarEvent" ADD COLUMN IF NOT EXISTS "recordingLink" TEXT
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS "WebinarCalendarEvent_eventDate_idx"
+        ON "WebinarCalendarEvent" ("eventDate" ASC)
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "WebinarAutomationChecklist" (
+          "id" TEXT PRIMARY KEY,
+          "title" TEXT NOT NULL,
+          "targetDate" TEXT,
+          "scheduledTime" TEXT NOT NULL DEFAULT '14:00',
+          "webinarEventId" TEXT,
+          "createdById" TEXT NOT NULL,
+          "createdByName" TEXT NOT NULL,
+          "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarAutomationChecklist" ADD COLUMN IF NOT EXISTS "scheduledTime" TEXT NOT NULL DEFAULT '14:00'
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarAutomationChecklist" ADD COLUMN IF NOT EXISTS "webinarEventId" TEXT
+      `);
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "WebinarAutomationChecklist" ADD COLUMN IF NOT EXISTS "linkedTaskId" TEXT
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "WebinarAutomationChecklistItem" (
+          "id" TEXT PRIMARY KEY,
+          "checklistId" TEXT NOT NULL,
+          "label" TEXT NOT NULL,
+          "isDefault" BOOLEAN NOT NULL DEFAULT false,
+          "isCompleted" BOOLEAN NOT NULL DEFAULT false,
+          "checkedById" TEXT,
+          "checkedByName" TEXT,
+          "checkedAt" TIMESTAMPTZ,
+          "sortOrder" INTEGER NOT NULL DEFAULT 0,
+          "createdById" TEXT,
+          "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS "WebinarAutomationChecklistItem_checklist_idx"
+        ON "WebinarAutomationChecklistItem" ("checklistId", "sortOrder" ASC)
+      `);
+      tablesReady = true;
+    })().catch((err) => {
+      ensureTablesPromise = null;
+      throw err;
+    });
+  }
+  await ensureTablesPromise;
+}
+
+export function isWebinarGlobalAdmin(role?: string | null): boolean {
+  return Boolean(role && WEBINAR_GLOBAL_ADMIN_ROLES.has(role.toUpperCase()));
+}
+
+function accessRank(level: string | null | undefined): number {
+  if (level === 'EDIT') return 2;
+  if (level === 'VIEW') return 1;
+  return 0;
+}
+
+export function isEventTypeAllowedForSections(
+  eventType: WebinarEventType,
+  sections: readonly WebinarSection[]
+): boolean {
+  return sections.includes(eventType);
+}
+
+/**
+ * Resolves effective Webinar & Advance Class Calendar access level and allowed sections:
+ * - Global Admins (ADMIN, SUPER_ADMIN, CEO) always receive EDIT + all 3 sections.
+ * - Other users inherit highest level (EDIT > VIEW > NONE) and union of granted sections.
+ */
+export async function resolveUserWebinarPermission(userId: string): Promise<WebinarUserPermission> {
+  await ensureWebinarCalendarTables();
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      status: true,
+      departmentId: true,
+      role: { select: { name: true } },
+      department: {
+        select: {
+          id: true,
+          name: true,
+          parentId: true,
+          parent: { select: { id: true, name: true } },
+        },
+      },
+      managedDepartments: {
+        select: {
+          departmentId: true,
+          department: { select: { id: true, name: true, parentId: true } },
+        },
+      },
+    },
+  });
+
+  if (!user || user.status !== 'ACTIVE') {
+    return {
+      accessLevel: 'NONE',
+      allowedScope: 'BOTH',
+      allowedSections: [],
+      isAutomationDepartment: false,
+      canTickAutomation: false,
+    };
+  }
+  if (isWebinarGlobalAdmin(user.role?.name)) {
+    return {
+      accessLevel: 'EDIT',
+      allowedScope: 'BOTH',
+      allowedSections: ['WEBINAR', 'ADVANCE_CLASS', 'AUTOMATION'],
+      isAutomationDepartment: false,
+      canTickAutomation: true,
+    };
+  }
+
+  const deptNames = [
+    user.department?.name,
+    user.department?.parent?.name,
+    ...(user.managedDepartments || []).map((md) => md.department?.name),
+  ].filter(Boolean) as string[];
+  const isAutomationDepartment = deptNames.some((n) => n.toLowerCase().includes('automation'));
+
+  const deptIds = new Set<string>();
+  if (user.departmentId) deptIds.add(user.departmentId);
+  if (user.department?.parentId) deptIds.add(user.department.parentId);
+  for (const md of user.managedDepartments || []) {
+    if (md.departmentId) deptIds.add(md.departmentId);
+    if (md.department?.parentId) deptIds.add(md.department.parentId);
+  }
+
+  if (deptIds.size === 0) {
+    return {
+      accessLevel: 'NONE',
+      allowedScope: 'BOTH',
+      allowedSections: [],
+      isAutomationDepartment,
+      canTickAutomation: false,
+    };
+  }
+
+  const rows = await prisma.$queryRawUnsafe<
+    Array<{ accessLevel: string; allowedScope: string | null }>
+  >(
+    `SELECT "accessLevel", "allowedScope" FROM "WebinarCalendarAccess" WHERE "departmentId" = ANY($1::text[])`,
+    Array.from(deptIds)
+  );
+
+  let bestLevel: WebinarAccessLevel = 'NONE';
+  const grantedSections = new Set<WebinarSection>();
+
+  for (const row of rows) {
+    if (accessRank(row.accessLevel) > accessRank(bestLevel)) {
+      bestLevel = row.accessLevel === 'EDIT' ? 'EDIT' : row.accessLevel === 'VIEW' ? 'VIEW' : 'NONE';
+    }
+    if (row.accessLevel === 'VIEW' || row.accessLevel === 'EDIT') {
+      for (const sec of parseAllowedSections(row.allowedScope)) {
+        grantedSections.add(sec);
+      }
+    }
+  }
+
+  if (bestLevel === 'NONE' || grantedSections.size === 0) {
+    return {
+      accessLevel: 'NONE',
+      allowedScope: 'BOTH',
+      allowedSections: [],
+      isAutomationDepartment,
+      canTickAutomation: false,
+    };
+  }
+
+  const allowedSections = WEBINAR_SECTIONS.filter((s) => grantedSections.has(s));
+  const hasAutomationSection = allowedSections.includes('AUTOMATION');
+  const canTickAutomation =
+    hasAutomationSection &&
+    (bestLevel === 'EDIT' || (bestLevel === 'VIEW' && isAutomationDepartment));
+
+  return {
+    accessLevel: bestLevel,
+    allowedScope: sectionsToLegacyScope(allowedSections),
+    allowedSections,
+    isAutomationDepartment,
+    canTickAutomation,
+  };
+}
+
+export async function resolveUserWebinarAccess(userId: string): Promise<WebinarAccessLevel> {
+  const perm = await resolveUserWebinarPermission(userId);
+  return perm.accessLevel;
+}
+
+export async function listWebinarAccessRules(): Promise<WebinarAccessRule[]> {
+  await ensureWebinarCalendarTables();
+  const rows = await prisma.$queryRawUnsafe<
+    Array<{ departmentId: string; accessLevel: string; allowedScope: string | null }>
+  >(
+    `SELECT "departmentId", "accessLevel", "allowedScope" FROM "WebinarCalendarAccess"`
+  );
+  return rows.map((r) => {
+    const allowedSections = parseAllowedSections(r.allowedScope);
+    return {
+      departmentId: r.departmentId,
+      accessLevel: r.accessLevel === 'EDIT' ? 'EDIT' : r.accessLevel === 'VIEW' ? 'VIEW' : 'NONE',
+      allowedScope: sectionsToLegacyScope(allowedSections),
+      allowedSections,
+    };
+  });
+}
+
+export async function saveWebinarAccessRules(
+  rules: Array<{
+    departmentId: string;
+    accessLevel: WebinarAccessLevel;
+    allowedScope?: WebinarAccessScope;
+    allowedSections?: WebinarSection[];
+  }>,
+  updatedById: string
+): Promise<void> {
+  await ensureWebinarCalendarTables();
+  const validIds = new Set(
+    (await prisma.department.findMany({ select: { id: true } })).map((d) => d.id)
+  );
+
+  for (const rule of rules) {
+    if (!validIds.has(rule.departmentId)) continue;
+    const level: WebinarAccessLevel = WEBINAR_ACCESS_LEVELS.includes(rule.accessLevel)
+      ? rule.accessLevel
+      : 'NONE';
+
+    const resolvedSections =
+      Array.isArray(rule.allowedSections) && rule.allowedSections.length > 0
+        ? rule.allowedSections
+        : parseAllowedSections(rule.allowedScope);
+    const serializedScope = serializeAllowedSections(resolvedSections);
+
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO "WebinarCalendarAccess" ("departmentId", "accessLevel", "allowedScope", "updatedById", "updatedAt")
+       VALUES ($1, $2, $3, $4, NOW())
+       ON CONFLICT ("departmentId") DO UPDATE SET
+         "accessLevel" = EXCLUDED."accessLevel",
+         "allowedScope" = EXCLUDED."allowedScope",
+         "updatedById" = EXCLUDED."updatedById",
+         "updatedAt" = NOW()`,
+      rule.departmentId,
+      level,
+      serializedScope,
+      updatedById
+    );
+  }
+}
+
+export async function listWebinarEvents(
+  sections: readonly WebinarSection[] = ['WEBINAR', 'ADVANCE_CLASS']
+): Promise<WebinarCalendarEventRecord[]> {
+  await ensureWebinarCalendarTables();
+  const allowedEventTypes = sections.filter(
+    (s): s is WebinarEventType => s === 'WEBINAR' || s === 'ADVANCE_CLASS'
+  );
+  if (allowedEventTypes.length === 0) return [];
+
+  const filterClause =
+    allowedEventTypes.length === 1
+      ? `WHERE "eventType" = '${allowedEventTypes[0]}'`
+      : '';
+
+  const rows = await prisma.$queryRawUnsafe<
+    Array<{
+      id: string;
+      eventType: string;
+      title: string;
+      eventDate: string;
+      endDate: string | null;
+      startTime: string | null;
+      endTime: string | null;
+      trainerName: string | null;
+      status: string;
+      meetingLink: string | null;
+      recordingLink: string | null;
+      notes: string | null;
+      departmentId: string | null;
+      createdById: string;
+      createdByName: string;
+      updatedById: string | null;
+      createdAt: Date;
+      updatedAt: Date;
+    }>
+  >(
+    `SELECT "id", "eventType", "title", "eventDate", "endDate", "startTime", "endTime",
+            "trainerName", "status", "meetingLink", "recordingLink", "notes", "departmentId",
+            "createdById", "createdByName", "updatedById", "createdAt", "updatedAt"
+     FROM "WebinarCalendarEvent"
+     ${filterClause}
+     ORDER BY "eventDate" ASC, COALESCE("startTime", '99:99') ASC, "createdAt" DESC`
+  );
+
+  return rows.map((r) => ({
+    id: r.id,
+    eventType: r.eventType === 'ADVANCE_CLASS' ? 'ADVANCE_CLASS' : 'WEBINAR',
+    title: r.title,
+    eventDate: r.eventDate,
+    endDate: r.endDate || null,
+    startTime: r.startTime,
+    endTime: r.endTime,
+    trainerName: r.trainerName,
+    status: WEBINAR_EVENT_STATUSES.includes(r.status as WebinarEventStatus)
+      ? (r.status as WebinarEventStatus)
+      : 'SCHEDULED',
+    meetingLink: r.meetingLink,
+    recordingLink: r.recordingLink || null,
+    notes: r.notes,
+    departmentId: r.departmentId,
+    createdById: r.createdById,
+    createdByName: r.createdByName,
+    updatedById: r.updatedById,
+    createdAt: new Date(r.createdAt).toISOString(),
+    updatedAt: new Date(r.updatedAt).toISOString(),
+  }));
+}
+
+export async function createWebinarEvent(input: {
+  eventType: WebinarEventType;
+  title: string;
+  eventDate: string;
+  endDate?: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  trainerName?: string | null;
+  status?: WebinarEventStatus;
+  meetingLink?: string | null;
+  recordingLink?: string | null;
+  notes?: string | null;
+  departmentId?: string | null;
+  createdById: string;
+  createdByName: string;
+}): Promise<WebinarCalendarEventRecord> {
+  await ensureWebinarCalendarTables();
+  const id = randomUUID();
+  const status = input.status || 'SCHEDULED';
+
+  await prisma.$executeRawUnsafe(
+    `INSERT INTO "WebinarCalendarEvent" (
+       "id", "eventType", "title", "eventDate", "endDate", "startTime", "endTime",
+       "trainerName", "status", "meetingLink", "recordingLink", "notes", "departmentId",
+       "createdById", "createdByName", "updatedById", "createdAt", "updatedAt"
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $14, NOW(), NOW())`,
+    id,
+    input.eventType,
+    input.title,
+    input.eventDate,
+    input.endDate || null,
+    input.startTime || null,
+    input.endTime || null,
+    input.trainerName || null,
+    status,
+    input.meetingLink || null,
+    input.recordingLink || null,
+    input.notes || null,
+    input.departmentId || null,
+    input.createdById,
+    input.createdByName
+  );
+
+  const all = await listWebinarEvents();
+  const created = all.find((e) => e.id === id);
+  if (!created) throw new Error('Failed to load created calendar event');
+
+  if (created.eventType === 'WEBINAR') {
+    await syncAutomationForWebinar(created);
+  }
+  return created;
+}
+
+export async function updateWebinarEvent(
+  id: string,
+  input: {
+    eventType: WebinarEventType;
+    title: string;
+    eventDate: string;
+    endDate?: string | null;
+    startTime?: string | null;
+    endTime?: string | null;
+    trainerName?: string | null;
+    status: WebinarEventStatus;
+    meetingLink?: string | null;
+    recordingLink?: string | null;
+    notes?: string | null;
+    updatedById: string;
+  }
+): Promise<WebinarCalendarEventRecord | null> {
+  await ensureWebinarCalendarTables();
+  const count = await prisma.$executeRawUnsafe(
+    `UPDATE "WebinarCalendarEvent"
+     SET "eventType" = $2,
+         "title" = $3,
+         "eventDate" = $4,
+         "endDate" = $5,
+         "startTime" = $6,
+         "endTime" = $7,
+         "trainerName" = $8,
+         "status" = $9,
+         "meetingLink" = $10,
+         "recordingLink" = $11,
+         "notes" = $12,
+         "updatedById" = $13,
+         "updatedAt" = NOW()
+     WHERE "id" = $1`,
+    id,
+    input.eventType,
+    input.title,
+    input.eventDate,
+    input.endDate || null,
+    input.startTime || null,
+    input.endTime || null,
+    input.trainerName || null,
+    input.status,
+    input.meetingLink || null,
+    input.recordingLink || null,
+    input.notes || null,
+    input.updatedById
+  );
+
+  if (!count) return null;
+  const all = await listWebinarEvents();
+  const updated = all.find((e) => e.id === id) || null;
+  if (updated) {
+    if (updated.eventType === 'WEBINAR') {
+      await syncAutomationForWebinar(updated);
+    } else {
+      await deleteAutomationForWebinar(updated.id);
+    }
+  }
+  return updated;
+}
+
+export async function deleteWebinarEvent(id: string): Promise<boolean> {
+  await ensureWebinarCalendarTables();
+  await deleteAutomationForWebinar(id);
+  const count = await prisma.$executeRawUnsafe(
+    `DELETE FROM "WebinarCalendarEvent" WHERE "id" = $1`,
+    id
+  );
+  return Number(count) > 0;
+}
+
+async function insertChecklistRow(input: {
+  title: string;
+  targetDate?: string | null;
+  scheduledTime?: string | null;
+  webinarEventId?: string | null;
+  createdById: string;
+  createdByName: string;
+  items?: Array<{ label: string; isDefault?: boolean; isCompleted?: boolean }>;
+}): Promise<string> {
+  const checklistId = randomUUID();
+  const timeStr = input.scheduledTime?.trim() || '14:00';
+
+  await prisma.$executeRawUnsafe(
+    `INSERT INTO "WebinarAutomationChecklist" (
+       "id", "title", "targetDate", "scheduledTime", "webinarEventId",
+       "createdById", "createdByName", "createdAt", "updatedAt"
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())`,
+    checklistId,
+    input.title,
+    input.targetDate || null,
+    timeStr,
+    input.webinarEventId || null,
+    input.createdById,
+    input.createdByName
+  );
+
+  const itemsToInsert =
+    Array.isArray(input.items) && input.items.length > 0
+      ? input.items
+      : DEFAULT_AUTOMATION_CHECKLIST_ITEMS.map((label) => ({
+          label,
+          isDefault: true,
+          isCompleted: false,
+        }));
+
+  for (let i = 0; i < itemsToInsert.length; i++) {
+    const item = itemsToInsert[i];
+    const completed = Boolean(item.isCompleted);
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO "WebinarAutomationChecklistItem" (
+         "id", "checklistId", "label", "isDefault", "isCompleted",
+         "checkedById", "checkedByName", "checkedAt",
+         "sortOrder", "createdById", "createdAt"
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $5 THEN NOW() ELSE NULL END, $8, $9, NOW())`,
+      randomUUID(),
+      checklistId,
+      item.label,
+      item.isDefault ?? false,
+      completed,
+      completed ? input.createdById : null,
+      completed ? input.createdByName : null,
+      i + 1,
+      input.createdById
+    );
+  }
+
+  return checklistId;
+}
+
+async function resolveAutomationManager() {
+  const autoDepts = await prisma.department.findMany({
+    where: { isActive: true, name: { contains: 'automation', mode: 'insensitive' } },
+    select: { id: true, name: true, parentId: true },
+  });
+  if (autoDepts.length === 0) return null;
+
+  const autoDeptIds = new Set(autoDepts.map((d) => d.id));
+  const subDepts = await prisma.department.findMany({
+    where: { isActive: true, parentId: { in: Array.from(autoDeptIds) } },
+    select: { id: true },
+  });
+  for (const s of subDepts) autoDeptIds.add(s.id);
+
+  const primaryDept = autoDepts.find((d) => !d.parentId) || autoDepts[0];
+  const deptIdList = Array.from(autoDeptIds);
+
+  const candidates = await prisma.user.findMany({
+    where: {
+      status: 'ACTIVE',
+      role: { name: { in: ['DEPARTMENT_MANAGER', 'MANAGER', 'SUPER_MANAGER'] } },
+      OR: [
+        { departmentId: { in: deptIdList } },
+        { managedDepartments: { some: { departmentId: { in: deptIdList } } } },
+      ],
+    },
+    select: {
+      id: true,
+      name: true,
+      departmentId: true,
+      role: { select: { name: true } },
+    },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  if (candidates.length === 0) return null;
+  const manager =
+    candidates.find((c) => c.role.name === 'DEPARTMENT_MANAGER') ||
+    candidates.find((c) => c.role.name === 'MANAGER') ||
+    candidates[0];
+
+  return {
+    managerId: manager.id,
+    departmentId:
+      manager.departmentId && autoDeptIds.has(manager.departmentId)
+        ? manager.departmentId
+        : primaryDept.id,
+  };
+}
+
+export async function syncAutomationChecklistToManagerTask(checklistId: string): Promise<void> {
+  try {
+    await ensureWebinarCalendarTables();
+    const clRows = await prisma.$queryRawUnsafe<
+      Array<{
+        id: string;
+        title: string;
+        targetDate: string | null;
+        scheduledTime: string | null;
+        linkedTaskId: string | null;
+        createdById: string;
+      }>
+    >(
+      `SELECT "id", "title", "targetDate", "scheduledTime", "linkedTaskId", "createdById"
+       FROM "WebinarAutomationChecklist"
+       WHERE "id" = $1`,
+      checklistId
+    );
+    const cl = clRows[0];
+    if (!cl) return;
+
+    const itemRows = await prisma.$queryRawUnsafe<
+      Array<{
+        id: string;
+        label: string;
+        isCompleted: boolean;
+        checkedById: string | null;
+        checkedByName: string | null;
+        checkedAt: Date | null;
+      }>
+    >(
+      `SELECT "id", "label", "isCompleted", "checkedById", "checkedByName", "checkedAt"
+       FROM "WebinarAutomationChecklistItem"
+       WHERE "checklistId" = $1
+       ORDER BY "sortOrder" ASC, "createdAt" ASC`,
+      cl.id
+    );
+
+    const taskItems: TaskChecklistItem[] = itemRows.map((it) => ({
+      id: it.id,
+      text: it.label,
+      completed: Boolean(it.isCompleted),
+      ...(it.checkedById ? { completedById: it.checkedById } : {}),
+      ...(it.checkedByName ? { completedByName: it.checkedByName } : {}),
+      ...(it.checkedAt ? { completedAt: new Date(it.checkedAt).toISOString() } : {}),
+    }));
+
+    const dateStr = cl.targetDate || getIstDateString();
+    const rawTime = (cl.scheduledTime || '14:00').trim();
+    const hhmm = /^\d{2}:\d{2}$/.test(rawTime) ? rawTime : '14:00';
+    const startDate = new Date(`${dateStr}T${hhmm}:00+05:30`);
+    let dueDate = new Date(`${dateStr}T15:00:00+05:30`);
+    if (hhmm >= '15:00') {
+      const plusOneHour = new Date(startDate.getTime() + 60 * 60 * 1000);
+      const endOfDay = new Date(`${dateStr}T23:59:00+05:30`);
+      dueDate = plusOneHour <= endOfDay ? plusOneHour : endOfDay;
+    }
+
+    const baseDesc = `TYPE:Workflow Setup | NAME:${cl.title} | ASSIGNED_BY:System (Webinar Calendar) | START_DATE:${startDate.toISOString()} | TIMELINE:CUSTOM | WEBINAR_AUTOMATION_CHECKLIST:${cl.id} | Automation checklist auto-assigned for ${cl.title}.`;
+    const fullDesc = encodeChecklistIntoDesc(baseDesc, taskItems);
+
+    const existingTask = cl.linkedTaskId
+      ? await prisma.task.findUnique({ where: { id: cl.linkedTaskId }, select: { id: true } })
+      : await prisma.task.findFirst({
+          where: { description: { contains: `WEBINAR_AUTOMATION_CHECKLIST:${cl.id}` } },
+          select: { id: true },
+        });
+
+    const mgr = await resolveAutomationManager();
+
+    if (existingTask) {
+      await prisma.task.update({
+        where: { id: existingTask.id },
+        data: {
+          title: cl.title,
+          description: fullDesc,
+          startDate,
+          dueDate,
+          isPinned: true,
+          ...(mgr ? { assignedToId: mgr.managerId, departmentId: mgr.departmentId } : {}),
+        },
+      });
+      if (cl.linkedTaskId !== existingTask.id) {
+        await prisma.$executeRawUnsafe(
+          `UPDATE "WebinarAutomationChecklist" SET "linkedTaskId" = $2 WHERE "id" = $1`,
+          cl.id,
+          existingTask.id
+        );
+      }
+      return;
+    }
+
+    if (!mgr) return;
+
+    const validCreator =
+      cl.createdById && cl.createdById !== 'SYSTEM'
+        ? await prisma.user.findUnique({ where: { id: cl.createdById }, select: { id: true } })
+        : null;
+
+    const createdTask = await prisma.task.create({
+      data: {
+        title: cl.title,
+        description: fullDesc,
+        priority: 'HIGH',
+        status: 'ASSIGNED',
+        frequency: 'ONE_TIME',
+        startDate,
+        dueDate,
+        isPinned: true,
+        isSystem: false,
+        departmentId: mgr.departmentId,
+        assignedToId: mgr.managerId,
+        createdById: validCreator?.id || mgr.managerId,
+      },
+      select: { id: true },
+    });
+
+    await prisma.$executeRawUnsafe(
+      `UPDATE "WebinarAutomationChecklist" SET "linkedTaskId" = $2 WHERE "id" = $1`,
+      cl.id,
+      createdTask.id
+    );
+  } catch (err) {
+    console.error('Failed to sync automation checklist to manager task:', err);
+  }
+}
+
+async function deleteLinkedManagerTask(checklistId: string): Promise<void> {
+  try {
+    const rows = await prisma.$queryRawUnsafe<Array<{ linkedTaskId: string | null }>>(
+      `SELECT "linkedTaskId" FROM "WebinarAutomationChecklist" WHERE "id" = $1`,
+      checklistId
+    );
+    const linkedTaskId = rows[0]?.linkedTaskId;
+    if (linkedTaskId) {
+      await prisma.task.deleteMany({ where: { id: linkedTaskId } });
+    } else {
+      await prisma.task.deleteMany({
+        where: { description: { contains: `WEBINAR_AUTOMATION_CHECKLIST:${checklistId}` } },
+      });
+    }
+  } catch (err) {
+    console.error('Failed to delete linked manager task:', err);
+  }
+}
+
+/**
+ * Syncs checklist edits/ticks performed inside Department Tasks back to the Calendar's
+ * WebinarAutomationChecklistItem table.
+ */
+export async function syncTaskChecklistBackToAutomation(
+  taskDescription: string | null | undefined,
+  taskItems: TaskChecklistItem[]
+): Promise<void> {
+  const match = (taskDescription || '').match(/WEBINAR_AUTOMATION_CHECKLIST:([^\s|]+)/);
+  if (!match) return;
+  const checklistId = match[1].trim();
+  if (!checklistId) return;
+
+  try {
+    await ensureWebinarCalendarTables();
+    const existingRows = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+      `SELECT "id" FROM "WebinarAutomationChecklistItem" WHERE "checklistId" = $1`,
+      checklistId
+    );
+    const existingIds = new Set(existingRows.map((r) => r.id));
+
+    const keepIds = taskItems.map((it) => it.id).filter(Boolean);
+    if (keepIds.length > 0) {
+      await prisma.$executeRawUnsafe(
+        `DELETE FROM "WebinarAutomationChecklistItem"
+         WHERE "checklistId" = $1 AND NOT ("id" = ANY($2::text[]))`,
+        checklistId,
+        keepIds
+      );
+    } else {
+      await prisma.$executeRawUnsafe(
+        `DELETE FROM "WebinarAutomationChecklistItem" WHERE "checklistId" = $1`,
+        checklistId
+      );
+    }
+
+    for (let i = 0; i < taskItems.length; i++) {
+      const it = taskItems[i];
+      if (existingIds.has(it.id)) {
+        await prisma.$executeRawUnsafe(
+          `UPDATE "WebinarAutomationChecklistItem"
+           SET "label" = $2,
+               "isCompleted" = $3,
+               "checkedById" = $4,
+               "checkedByName" = $5,
+               "checkedAt" = $6,
+               "sortOrder" = $7
+           WHERE "id" = $1`,
+          it.id,
+          it.text?.trim() || 'Checklist Item',
+          Boolean(it.completed),
+          it.completed ? it.completedById || null : null,
+          it.completed ? it.completedByName || null : null,
+          it.completed && it.completedAt ? new Date(it.completedAt) : null,
+          i + 1
+        );
+      } else if (it.text?.trim()) {
+        await prisma.$executeRawUnsafe(
+          `INSERT INTO "WebinarAutomationChecklistItem" (
+             "id", "checklistId", "label", "isDefault", "isCompleted",
+             "checkedById", "checkedByName", "checkedAt", "sortOrder", "createdAt"
+           ) VALUES ($1, $2, $3, false, $4, $5, $6, $7, $8, NOW())
+           ON CONFLICT ("id") DO NOTHING`,
+          it.id,
+          checklistId,
+          it.text.trim(),
+          Boolean(it.completed),
+          it.completed ? it.completedById || null : null,
+          it.completed ? it.completedByName || null : null,
+          it.completed && it.completedAt ? new Date(it.completedAt) : null,
+          i + 1
+        );
+      }
+    }
+  } catch (err) {
+    console.error('Failed to sync task checklist back to automation calendar:', err);
+  }
+}
+
+async function syncAutomationForWebinar(webinar: {
+  id: string;
+  title: string;
+  eventDate: string;
+  createdById: string;
+  createdByName: string;
+}): Promise<void> {
+  const existing = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+    `SELECT "id" FROM "WebinarAutomationChecklist" WHERE "webinarEventId" = $1`,
+    webinar.id
+  );
+  const autoTitle = `${webinar.title} Automation`;
+
+  if (existing.length > 0) {
+    await prisma.$executeRawUnsafe(
+      `UPDATE "WebinarAutomationChecklist"
+       SET "title" = $2,
+           "targetDate" = $3,
+           "scheduledTime" = '14:00',
+           "updatedAt" = NOW()
+       WHERE "webinarEventId" = $1`,
+      webinar.id,
+      autoTitle,
+      webinar.eventDate
+    );
+    await syncAutomationChecklistToManagerTask(existing[0].id);
+  } else {
+    const newId = await insertChecklistRow({
+      title: autoTitle,
+      targetDate: webinar.eventDate,
+      scheduledTime: '14:00',
+      webinarEventId: webinar.id,
+      createdById: webinar.createdById,
+      createdByName: webinar.createdByName,
+    });
+    await syncAutomationChecklistToManagerTask(newId);
+  }
+}
+
+async function deleteAutomationForWebinar(webinarEventId: string): Promise<void> {
+  const linked = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+    `SELECT "id" FROM "WebinarAutomationChecklist" WHERE "webinarEventId" = $1`,
+    webinarEventId
+  );
+  for (const row of linked) {
+    await deleteLinkedManagerTask(row.id);
+    await prisma.$executeRawUnsafe(
+      `DELETE FROM "WebinarAutomationChecklistItem" WHERE "checklistId" = $1`,
+      row.id
+    );
+  }
+  if (linked.length > 0) {
+    await prisma.$executeRawUnsafe(
+      `DELETE FROM "WebinarAutomationChecklist" WHERE "webinarEventId" = $1`,
+      webinarEventId
+    );
+  }
+}
+
+export async function createAutomationChecklist(input: {
+  title: string;
+  targetDate?: string | null;
+  scheduledTime?: string | null;
+  createdById: string;
+  createdByName: string;
+  items?: Array<{ label: string; isDefault?: boolean; isCompleted?: boolean }>;
+}): Promise<AutomationChecklistRecord> {
+  await ensureWebinarCalendarTables();
+  const checklistId = await insertChecklistRow({
+    title: input.title,
+    targetDate: input.targetDate || null,
+    scheduledTime: input.scheduledTime || '14:00',
+    webinarEventId: null,
+    createdById: input.createdById,
+    createdByName: input.createdByName,
+    items: input.items,
+  });
+
+  await syncAutomationChecklistToManagerTask(checklistId);
+
+  const all = await listAutomationChecklists();
+  const created = all.find((c) => c.id === checklistId);
+  if (!created) throw new Error('Failed to load created checklist');
+  return created;
+}
+
+export async function listAutomationChecklists(): Promise<AutomationChecklistRecord[]> {
+  await ensureWebinarCalendarTables();
+
+  // Remove any legacy unlinked SYSTEM placeholder checklist from older builds
+  const systemRows = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+    `SELECT "id" FROM "WebinarAutomationChecklist" WHERE "createdById" = 'SYSTEM' AND "webinarEventId" IS NULL`
+  );
+  for (const row of systemRows) {
+    await deleteLinkedManagerTask(row.id);
+    await prisma.$executeRawUnsafe(
+      `DELETE FROM "WebinarAutomationChecklistItem" WHERE "checklistId" = $1`,
+      row.id
+    );
+    await prisma.$executeRawUnsafe(
+      `DELETE FROM "WebinarAutomationChecklist" WHERE "id" = $1`,
+      row.id
+    );
+  }
+
+  // Ensure every existing WEBINAR has its Day 1 2:00 PM Automation checklist
+  const webinars = await prisma.$queryRawUnsafe<
+    Array<{ id: string; title: string; eventDate: string; createdById: string; createdByName: string }>
+  >(
+    `SELECT "id", "title", "eventDate", "createdById", "createdByName"
+     FROM "WebinarCalendarEvent"
+     WHERE "eventType" = 'WEBINAR'`
+  );
+  for (const w of webinars) {
+    const linked = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+      `SELECT "id" FROM "WebinarAutomationChecklist" WHERE "webinarEventId" = $1`,
+      w.id
+    );
+    if (linked.length === 0) {
+      await syncAutomationForWebinar(w);
+    }
+  }
+
+  const checklists = await prisma.$queryRawUnsafe<
+    Array<{
+      id: string;
+      title: string;
+      targetDate: string | null;
+      scheduledTime: string | null;
+      webinarEventId: string | null;
+      linkedTaskId: string | null;
+      createdById: string;
+      createdByName: string;
+      createdAt: Date;
+      updatedAt: Date;
+    }>
+  >(
+    `SELECT "id", "title", "targetDate", "scheduledTime", "webinarEventId", "linkedTaskId", "createdById", "createdByName", "createdAt", "updatedAt"
+     FROM "WebinarAutomationChecklist"
+     ORDER BY COALESCE("targetDate", '9999-99-99') ASC, COALESCE("scheduledTime", '14:00') ASC, "createdAt" DESC`
+  );
+
+  // Backfill linked task if any checklist doesn't have one yet and an Automation manager exists
+  for (const c of checklists) {
+    if (!c.linkedTaskId) {
+      await syncAutomationChecklistToManagerTask(c.id);
+    }
+  }
+
+  if (checklists.length === 0) {
+    return [];
+  }
+
+  const checklistIds = checklists.map((c) => c.id);
+  const itemRows = await prisma.$queryRawUnsafe<
+    Array<{
+      id: string;
+      checklistId: string;
+      label: string;
+      isDefault: boolean;
+      isCompleted: boolean;
+      checkedById: string | null;
+      checkedByName: string | null;
+      checkedAt: Date | null;
+      sortOrder: number;
+      createdAt: Date;
+    }>
+  >(
+    `SELECT "id", "checklistId", "label", "isDefault", "isCompleted", "checkedById", "checkedByName", "checkedAt", "sortOrder", "createdAt"
+     FROM "WebinarAutomationChecklistItem"
+     WHERE "checklistId" = ANY($1::text[])
+     ORDER BY "sortOrder" ASC, "createdAt" ASC`,
+    checklistIds
+  );
+
+  const itemsByChecklist = new Map<string, AutomationChecklistItemRecord[]>();
+  for (const r of itemRows) {
+    const list = itemsByChecklist.get(r.checklistId) || [];
+    list.push({
+      id: r.id,
+      checklistId: r.checklistId,
+      label: r.label,
+      isDefault: Boolean(r.isDefault),
+      isCompleted: Boolean(r.isCompleted),
+      checkedById: r.checkedById,
+      checkedByName: r.checkedByName,
+      checkedAt: r.checkedAt ? new Date(r.checkedAt).toISOString() : null,
+      sortOrder: Number(r.sortOrder) || 0,
+      createdAt: new Date(r.createdAt).toISOString(),
+    });
+    itemsByChecklist.set(r.checklistId, list);
+  }
+
+  return checklists.map((c) => ({
+    id: c.id,
+    title: c.title,
+    targetDate: c.targetDate,
+    scheduledTime: c.scheduledTime || '14:00',
+    webinarEventId: c.webinarEventId || null,
+    createdById: c.createdById,
+    createdByName: c.createdByName,
+    createdAt: new Date(c.createdAt).toISOString(),
+    updatedAt: new Date(c.updatedAt).toISOString(),
+    items: itemsByChecklist.get(c.id) || [],
+  }));
+}
+
+export async function addAutomationChecklistItem(
+  checklistId: string,
+  label: string,
+  userId: string
+): Promise<AutomationChecklistItemRecord | null> {
+  await ensureWebinarCalendarTables();
+  const exists = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+    `SELECT "id" FROM "WebinarAutomationChecklist" WHERE "id" = $1`,
+    checklistId
+  );
+  if (exists.length === 0) return null;
+
+  const maxOrderRows = await prisma.$queryRawUnsafe<Array<{ maxOrder: number | null }>>(
+    `SELECT COALESCE(MAX("sortOrder"), 0) AS "maxOrder" FROM "WebinarAutomationChecklistItem" WHERE "checklistId" = $1`,
+    checklistId
+  );
+  const nextOrder = Number(maxOrderRows[0]?.maxOrder || 0) + 1;
+  const itemId = randomUUID();
+
+  await prisma.$executeRawUnsafe(
+    `INSERT INTO "WebinarAutomationChecklistItem" (
+       "id", "checklistId", "label", "isDefault", "isCompleted", "sortOrder", "createdById", "createdAt"
+     ) VALUES ($1, $2, $3, false, false, $4, $5, NOW())`,
+    itemId,
+    checklistId,
+    label,
+    nextOrder,
+    userId
+  );
+
+  await prisma.$executeRawUnsafe(
+    `UPDATE "WebinarAutomationChecklist" SET "updatedAt" = NOW() WHERE "id" = $1`,
+    checklistId
+  );
+
+  await syncAutomationChecklistToManagerTask(checklistId);
+
+  return {
+    id: itemId,
+    checklistId,
+    label,
+    isDefault: false,
+    isCompleted: false,
+    checkedById: null,
+    checkedByName: null,
+    checkedAt: null,
+    sortOrder: nextOrder,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+export async function toggleAutomationChecklistItem(
+  itemId: string,
+  isCompleted: boolean,
+  userId: string,
+  userName: string
+): Promise<AutomationChecklistItemRecord | null> {
+  await ensureWebinarCalendarTables();
+  const updated = await prisma.$queryRawUnsafe<
+    Array<{
+      id: string;
+      checklistId: string;
+      label: string;
+      isDefault: boolean;
+      isCompleted: boolean;
+      checkedById: string | null;
+      checkedByName: string | null;
+      checkedAt: Date | null;
+      sortOrder: number;
+      createdAt: Date;
+    }>
+  >(
+    `UPDATE "WebinarAutomationChecklistItem"
+     SET "isCompleted" = $2,
+         "checkedById" = $3,
+         "checkedByName" = $4,
+         "checkedAt" = CASE WHEN $2 THEN NOW() ELSE NULL END
+     WHERE "id" = $1
+     RETURNING "id", "checklistId", "label", "isDefault", "isCompleted", "checkedById", "checkedByName", "checkedAt", "sortOrder", "createdAt"`,
+    itemId,
+    isCompleted,
+    isCompleted ? userId : null,
+    isCompleted ? userName : null
+  );
+
+  const row = updated[0];
+  if (!row) return null;
+
+  await prisma.$executeRawUnsafe(
+    `UPDATE "WebinarAutomationChecklist" SET "updatedAt" = NOW() WHERE "id" = $1`,
+    row.checklistId
+  );
+
+  await syncAutomationChecklistToManagerTask(row.checklistId);
+
+  return {
+    id: row.id,
+    checklistId: row.checklistId,
+    label: row.label,
+    isDefault: Boolean(row.isDefault),
+    isCompleted: Boolean(row.isCompleted),
+    checkedById: row.checkedById,
+    checkedByName: row.checkedByName,
+    checkedAt: row.checkedAt ? new Date(row.checkedAt).toISOString() : null,
+    sortOrder: Number(row.sortOrder) || 0,
+    createdAt: new Date(row.createdAt).toISOString(),
+  };
+}
+
+export async function resetAutomationChecklist(checklistId: string): Promise<boolean> {
+  await ensureWebinarCalendarTables();
+  await prisma.$executeRawUnsafe(
+    `UPDATE "WebinarAutomationChecklistItem"
+     SET "isCompleted" = false, "checkedById" = NULL, "checkedByName" = NULL, "checkedAt" = NULL
+     WHERE "checklistId" = $1`,
+    checklistId
+  );
+  const count = await prisma.$executeRawUnsafe(
+    `UPDATE "WebinarAutomationChecklist" SET "updatedAt" = NOW() WHERE "id" = $1`,
+    checklistId
+  );
+  if (Number(count) > 0) {
+    await syncAutomationChecklistToManagerTask(checklistId);
+  }
+  return Number(count) > 0;
+}
+
+export async function deleteAutomationChecklistItem(itemId: string): Promise<boolean> {
+  await ensureWebinarCalendarTables();
+  const rows = await prisma.$queryRawUnsafe<Array<{ checklistId: string }>>(
+    `SELECT "checklistId" FROM "WebinarAutomationChecklistItem" WHERE "id" = $1`,
+    itemId
+  );
+  const count = await prisma.$executeRawUnsafe(
+    `DELETE FROM "WebinarAutomationChecklistItem" WHERE "id" = $1`,
+    itemId
+  );
+  if (Number(count) > 0 && rows[0]?.checklistId) {
+    await syncAutomationChecklistToManagerTask(rows[0].checklistId);
+  }
+  return Number(count) > 0;
+}
+
+export async function deleteAutomationChecklist(checklistId: string): Promise<boolean> {
+  await ensureWebinarCalendarTables();
+  await deleteLinkedManagerTask(checklistId);
+  await prisma.$executeRawUnsafe(
+    `DELETE FROM "WebinarAutomationChecklistItem" WHERE "checklistId" = $1`,
+    checklistId
+  );
+  const count = await prisma.$executeRawUnsafe(
+    `DELETE FROM "WebinarAutomationChecklist" WHERE "id" = $1`,
+    checklistId
+  );
+  return Number(count) > 0;
+}

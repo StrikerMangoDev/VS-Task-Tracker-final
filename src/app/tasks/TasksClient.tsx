@@ -18,6 +18,7 @@ import {
 import { useRouter } from 'next/navigation';
 import { TaskDetailsModal } from '@/components/TaskDetailsModal';
 import { CreateTaskModal } from '@/components/CreateTaskModal';
+import { isWebinarCalendarTask } from '@/lib/webinar-task-helpers';
 
 export default function TasksClient({ tasks, users = [], currentUser }: { tasks: any[], users?: any[], currentUser?: any }) {
   const [selectedTask, setSelectedTask] = useState<any>(null);
@@ -102,8 +103,10 @@ export default function TasksClient({ tasks, users = [], currentUser }: { tasks:
 
   const sortTasks = (tasksList: any[]) => {
     return [...tasksList].sort((a, b) => {
-      if (a.isPinned && !b.isPinned) return -1;
-      if (!a.isPinned && b.isPinned) return 1;
+      const aPin = Boolean(a.isPinned || isWebinarCalendarTask(a));
+      const bPin = Boolean(b.isPinned || isWebinarCalendarTask(b));
+      if (aPin && !bPin) return -1;
+      if (!aPin && bPin) return 1;
       return 0;
     });
   };
@@ -134,16 +137,22 @@ export default function TasksClient({ tasks, users = [], currentUser }: { tasks:
           <h4 className="font-bold text-sm text-slate-900 leading-tight group-hover:text-brand-primary transition-colors flex items-center gap-1.5">
             {task.title}
           </h4>
-          <button 
-            onClick={(e) => {
-              if (task.isSystem) return e.stopPropagation();
-              togglePin(e, task.id, task.isPinned);
-            }}
-            className={`p-1 rounded-md transition-colors ${task.isPinned ? 'text-brand-primary hover:bg-brand-primary/10' : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600'} ${task.isSystem ? 'cursor-not-allowed opacity-80' : ''}`}
-            title={task.isPinned ? "Unpin task" : "Pin task"}
-          >
-            <Pin className={`h-3.5 w-3.5 ${task.isPinned ? 'fill-current' : ''}`} />
-          </button>
+          {(() => {
+            const isLockedPin = Boolean(task.isSystem || isWebinarCalendarTask(task));
+            const effectivePinned = Boolean(task.isPinned || isWebinarCalendarTask(task));
+            return (
+              <button
+                onClick={(e) => {
+                  if (isLockedPin) return e.stopPropagation();
+                  togglePin(e, task.id, effectivePinned);
+                }}
+                className={`p-1 rounded-md transition-colors ${effectivePinned ? 'text-brand-primary hover:bg-brand-primary/10' : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600'} ${isLockedPin ? 'cursor-not-allowed opacity-80' : ''}`}
+                title={isLockedPin ? "Pinned system task" : (effectivePinned ? "Unpin task" : "Pin task")}
+              >
+                <Pin className={`h-3.5 w-3.5 ${effectivePinned ? 'fill-current' : ''}`} />
+              </button>
+            );
+          })()}
         </div>
         {task.description && (
           <p className="text-xs text-slate-600 line-clamp-2 mt-0.5">

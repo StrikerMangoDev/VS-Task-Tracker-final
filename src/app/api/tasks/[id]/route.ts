@@ -7,9 +7,20 @@ import { notifyUsersOfTaskAssignment } from '@/lib/task-notifications';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 import { getIstDateString, shiftIstDateString } from '@/lib/date/ist';
 import { isPermanentSalesTodayReportTask } from '@/lib/sales-today-report';
+import { isWebinarCalendarTask } from '@/lib/webinar-task-helpers';
+import { encodeChecklistIntoDesc, parseChecklistFromDesc, type TaskChecklistItem } from '@/lib/task-checklist';
+import { syncTaskChecklistBackToAutomation } from '@/lib/webinar-calendar';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
+
+function stripChecklistTag(desc: string | null | undefined): string {
+  return (desc || '')
+    .replace(/\s*\|\s*CHECKLIST_DATA:[A-Za-z0-9+/=]+/g, '')
+    .replace(/CHECKLIST_DATA:[A-Za-z0-9+/=]+\s*\|\s*/g, '')
+    .replace(/CHECKLIST_DATA:[A-Za-z0-9+/=]+/g, '')
+    .trim();
+}
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
@@ -30,7 +41,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       }
     }
 
-    if (Object.keys(updateData).length === 0) {
+    const hasExplicitChecklist = Array.isArray(body.checklist);
+    if (Object.keys(updateData).length === 0 && !hasExplicitChecklist) {
       return NextResponse.json({ error: 'No valid fields provided' }, { status: 400 });
     }
 
@@ -63,6 +75,63 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         { error: 'Permanent Sales "Today Report" task cannot be edited.' },
         { status: 403 }
       );
+    }
+
+    const isWebinarCalTask = isWebinarCalendarTask(oldTask);
+    let syncedChecklist: TaskChecklistItem[] | null = null;
+    if (isWebinarCalTask) {
+      const sameTimestamp = (a: unknown, b: Date | null) => {
+        if (a === undefined) return true;
+        if (!a && !b) return true;
+        if (!a || !b) return false;
+        const pa = new Date(String(a)).getTime();
+        return !Number.isNaN(pa) && Math.abs(pa - b.getTime()) < 60_000;
+      };
+      const attemptNonChecklistEdit =
+        (updateData.title !== undefined && updateData.title !== oldTask.title) ||
+        (updateData.priority !== undefined && updateData.priority !== oldTask.priority) ||
+        (updateData.frequency !== undefined && updateData.frequency !== oldTask.frequency) ||
+        (updateData.assignedToId !== undefined && (updateData.assignedToId || null) !== (oldTask.assignedToId || null)) ||
+        (updateData.isPinned === false) ||
+        !sameTimestamp(updateData.startDate, oldTask.startDate) ||
+        !sameTimestamp(updateData.dueDate, oldTask.dueDate) ||
+        (!hasExplicitChecklist &&
+          updateData.description !== undefined &&
+          stripChecklistTag(updateData.description) !== stripChecklistTag(oldTask.description));
+
+      if (attemptNonChecklistEdit) {
+        return NextResponse.json(
+          { error: 'System (Webinar Calendar) tasks are pinned and locked. Only the checklist can be edited.' },
+          { status: 403 }
+        );
+      }
+
+      delete updateData.title;
+      delete updateData.priority;
+      delete updateData.frequency;
+      delete updateData.startDate;
+      delete updateData.dueDate;
+      delete updateData.assignedToId;
+      updateData.isPinned = true;
+
+      if (hasExplicitChecklist || updateData.description !== undefined) {
+        const rawList: TaskChecklistItem[] = hasExplicitChecklist
+          ? body.checklist
+          : parseChecklistFromDesc(updateData.description || '');
+        syncedChecklist = rawList
+          .filter((it) => it && typeof it.text === 'string' && it.text.trim().length > 0)
+          .map((it) => ({
+            id: (it.id || '').trim() || `kp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            text: it.text.trim(),
+            completed: Boolean(it.completed),
+            ...(it.assignedToId ? { assignedToId: it.assignedToId } : {}),
+            ...(it.assignedToName ? { assignedToName: it.assignedToName } : {}),
+            ...(it.completedById ? { completedById: it.completedById } : {}),
+            ...(it.completedByName ? { completedByName: it.completedByName } : {}),
+            ...(it.completedAt ? { completedAt: it.completedAt } : {}),
+          }));
+        updateData.description = encodeChecklistIntoDesc(oldTask.description || '', syncedChecklist);
+      }
     }
 
     // SECURITY: Admin can edit/extend any task; Department/Super Manager can edit/extend tasks in their own department(s)
@@ -154,7 +223,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
           error: 'You do not have access to modify past task records. Only Admin can edit past history.'
         }, { status: 403 });
       }
-      if (isPastDueEnded && !isAdmin && !isExtendingDueToActiveDate) {
+      if (isPastDueEnded && !isAdmin && !isExtendingDueToActiveDate && !isWebinarCalTask) {
         return NextResponse.json({
           error: 'Please select today or a future due date to extend this overdue task.'
         }, { status: 403 });
@@ -418,6 +487,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     try {
       revalidatePath('/admin/departments');
       revalidatePath('/departments/my');
+      if (syncedChecklist) {
+        await syncTaskChecklistBackToAutomation(task.description, syncedChecklist);
+        revalidatePath('/webinar-calendar');
+      }
     } catch {}
 
     if (updateData.assignedToId !== undefined && task.assignedToId && task.assignedToId !== oldTask.assignedToId) {
@@ -467,6 +540,13 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     if (isPermanentSalesTodayReportTask(task)) {
       return NextResponse.json(
         { error: 'Permanent Sales "Today Report" task cannot be deleted.' },
+        { status: 403 }
+      );
+    }
+
+    if (isWebinarCalendarTask(task)) {
+      return NextResponse.json(
+        { error: 'System (Webinar Calendar) tasks cannot be deleted.' },
         { status: 403 }
       );
     }

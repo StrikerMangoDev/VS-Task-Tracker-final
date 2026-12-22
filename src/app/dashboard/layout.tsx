@@ -10,6 +10,7 @@ import PendingApprovalsFloatingWidget from '@/components/dashboard/PendingApprov
 import BirthdayRobotWidget from '@/components/dashboard/BirthdayRobotWidget';
 import TaskAssignmentNotifier from '@/components/dashboard/TaskAssignmentNotifier';
 import SalesTodayReportPrompt from '@/components/dashboard/SalesTodayReportPrompt';
+import { resolveUserWebinarAccess } from '@/lib/webinar-calendar';
 
 export default async function DashboardLayout({
   children,
@@ -77,11 +78,12 @@ export default async function DashboardLayout({
   }
 
   const isSuperAdminUser = ['ADMIN', 'CEO', 'SUPER_ADMIN'].includes(user.role.name) || user.name.toLowerCase().includes('admin');
+  const webinarAccess = await resolveUserWebinarAccess(user.id).catch(() => 'NONE' as const);
 
   return (
     <DashboardLayoutClient>
       <Suspense fallback={<div className="flex w-64 flex-col sidebar-bg border-r border-t border-b border-white/20 rounded-r-[2.5rem] z-50 shrink-0" />}>
-        <Sidebar role={user.role.name} departments={departments} />
+        <Sidebar role={user.role.name} departments={departments} showWebinarCalendar={webinarAccess !== 'NONE'} />
       </Suspense>
       <div className="flex flex-1 flex-col overflow-hidden">
         <DashboardHeader 
