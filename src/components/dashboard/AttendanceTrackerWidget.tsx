@@ -96,6 +96,46 @@ interface AttendanceTrackerWidgetProps {
 
 const getStorageKey = (uid?: string) => uid ? `vastu_attendance_live_session_${uid}` : 'vastu_attendance_live_session';
 const getBreakReasonStorageKey = (uid?: string) => uid ? `vastu_autobreak_reason_${uid}` : 'vastu_autobreak_reason';
+const getPendingAutoBreakStorageKey = (uid?: string) => uid ? `vastu_pending_autobreak_${uid}` : 'vastu_pending_autobreak';
+
+interface PendingAutoBreak {
+  date: string;
+  checkInTime: number;
+  startTime: number;
+  reason: string;
+}
+
+function readPendingAutoBreak(uid?: string): PendingAutoBreak | null {
+  if (typeof window === 'undefined' || !uid) return null;
+  try {
+    const raw = localStorage.getItem(getPendingAutoBreakStorageKey(uid));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingAutoBreak>;
+    if (
+      typeof parsed?.date === 'string' &&
+      typeof parsed?.checkInTime === 'number' &&
+      typeof parsed?.startTime === 'number' &&
+      typeof parsed?.reason === 'string'
+    ) {
+      return parsed as PendingAutoBreak;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingAutoBreak(uid: string | undefined, pending: PendingAutoBreak | null) {
+  if (typeof window === 'undefined' || !uid) return;
+  try {
+    const key = getPendingAutoBreakStorageKey(uid);
+    if (!pending) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, JSON.stringify(pending));
+    }
+  } catch { }
+}
 const AUTO_BREAK_DELAY_MS = 180_000; // 3 minutes (screen lock / system sleep)
 const IDLE_CONFIRM_PROMPT_DELAY_MS = 240_000; // 4 minutes (prompt "Are you working?")
 const IDLE_CONFIRM_GRACE_MS = 60_000; // 1 minute response window before Auto Break starts
@@ -199,6 +239,9 @@ export function AttendanceTrackerWidget({
   const idleConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeIdleNotificationRef = useRef<Notification | null>(null);
   const activeAutoBreakNotificationRef = useRef<Notification | null>(null);
+  const pendingAutoBreakSyncRef = useRef<boolean>(false);
+  const lastPendingSyncAttemptMsRef = useRef<number>(0);
+  const flushPendingAutoBreakRef = useRef<(uidOverride?: string) => Promise<boolean>>(async () => false);
   const clearIdleConfirmPromptRef = useRef<() => void>(() => {});
   const openIdleConfirmPromptRef = useRef<(backdatedIdleStart: number) => void>(() => {});
   const showAutoBreakDesktopNotificationRef = useRef<(reasonText: string) => void>(() => {});
@@ -233,6 +276,11 @@ export function AttendanceTrackerWidget({
   // Helper to sync user attendance from DB
   const refreshUserSessionFromDb = async (uid: string, todayDate: string, key: string) => {
     try {
+      const pendingBeforeFetch = readPendingAutoBreak(uid);
+      if (pendingBeforeFetch) {
+        await flushPendingAutoBreakRef.current(uid);
+      }
+
       let activeRes = await fetch(`/api/attendance?date=${todayDate}&userId=${uid}&_t=${Date.now()}`, {
         cache: 'no-store'
       });
@@ -284,6 +332,24 @@ export function AttendanceTrackerWidget({
           ...(storedReason ? { reason: storedReason } : {}),
         } : null;
         const brs = normalizeBreakRecords(rec.breaks, todayDate);
+
+        // Preserve locally queued offline auto-break if network flush has not succeeded yet
+        const remainingPending = readPendingAutoBreak(uid);
+        if (
+          remainingPending &&
+          remainingPending.date === todayDate &&
+          !coTime &&
+          !cb &&
+          remainingPending.startTime >= cTime
+        ) {
+          cb = {
+            type: 'Auto Break',
+            startTime: remainingPending.startTime,
+            reason: remainingPending.reason,
+          };
+        } else if (remainingPending && (coTime || cb || remainingPending.date !== todayDate)) {
+          writePendingAutoBreak(uid, null);
+        }
 
         // Auto check-out at 7:10 PM (19:10) IST rule for unstamped records
         const autoCheckoutMs = getIstAutoCheckoutMs(todayDate);
@@ -457,7 +523,13 @@ export function AttendanceTrackerWidget({
         refreshUserSessionFromDb(userId, todayStr, storageKey);
       }
     };
+    const handleOnlineSync = () => {
+      const todayStr = getIstDateString();
+      const storageKey = getStorageKey(userId);
+      void refreshUserSessionFromDb(userId, todayStr, storageKey);
+    };
     document.addEventListener('visibilitychange', handleVisibilitySync);
+    window.addEventListener('online', handleOnlineSync);
 
     const keepAliveTimer = setInterval(() => {
       if (!document.hidden) {
@@ -468,6 +540,7 @@ export function AttendanceTrackerWidget({
     return () => {
       window.removeEventListener('attendance-session-updated', handleSessionUpdateEvent as EventListener);
       document.removeEventListener('visibilitychange', handleVisibilitySync);
+      window.removeEventListener('online', handleOnlineSync);
       clearInterval(keepAliveTimer);
       channel?.close();
     };
@@ -733,6 +806,18 @@ export function AttendanceTrackerWidget({
       }
 
       setCurrentTime(new Date());
+
+      // Retry syncing any offline-queued Auto Break as soon as network connectivity is available
+      if (
+        userId &&
+        now - lastPendingSyncAttemptMsRef.current >= 5_000 &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+        readPendingAutoBreak(userId)
+      ) {
+        lastPendingSyncAttemptMsRef.current = now;
+        void flushPendingAutoBreakRef.current(userId);
+      }
+
       const todayDateStr = getIstDateString();
       const sessionDate = session.date || todayDateStr;
       const autoCheckoutMs = getIstAutoCheckoutMs(sessionDate);
@@ -1133,6 +1218,100 @@ export function AttendanceTrackerWidget({
     window.location.href = '/login';
   };
 
+  const applyAutoBreakLocally = useCallback(
+    (startMs: number, reasonText: string, breakType = 'Auto Break') => {
+      try {
+        localStorage.setItem(
+          getBreakReasonStorageKey(userId),
+          JSON.stringify({ startTime: startMs, reason: reasonText })
+        );
+      } catch { }
+
+      const curSession = sessionRef.current;
+      const totalPastBreaksSec = sumNonWorkingBreakSeconds(curSession.breaks);
+      if (curSession.checkInTime) {
+        const elapsedAtBreakStart = Math.floor((startMs - curSession.checkInTime) / 1000);
+        setWorkSeconds(Math.max(0, elapsedAtBreakStart - totalPastBreaksSec));
+      }
+
+      const nextSession: AttendanceSession = {
+        ...curSession,
+        status: 'ON_BREAK',
+        currentBreak: {
+          type: breakType,
+          startTime: startMs,
+          reason: reasonText,
+        },
+      };
+      updateSession(nextSession);
+    },
+    [userId]
+  );
+
+  const flushPendingAutoBreak = useCallback(
+    async (uidOverride?: string): Promise<boolean> => {
+      const targetUid = uidOverride || userId;
+      if (!targetUid || pendingAutoBreakSyncRef.current) return false;
+      const pending = readPendingAutoBreak(targetUid);
+      if (!pending) return false;
+
+      const todayStr = getIstDateString();
+      if (pending.date !== todayStr) {
+        writePendingAutoBreak(targetUid, null);
+        return false;
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return false;
+      }
+
+      pendingAutoBreakSyncRef.current = true;
+      try {
+        const result = await syncAttendanceToApi(
+          {
+            action: 'START_BREAK',
+            date: pending.date,
+            status: 'PRESENT',
+            checkInTime: new Date(pending.checkInTime).toISOString(),
+            currentBreakType: 'Auto Break',
+            currentBreakStart: new Date(pending.startTime).toISOString(),
+          },
+          1
+        );
+
+        if (result.ok) {
+          writePendingAutoBreak(targetUid, null);
+          const confirmedStart = result.attendance?.currentBreakStart
+            ? new Date(result.attendance.currentBreakStart).getTime()
+            : pending.startTime;
+          const resolvedStart = Number.isNaN(confirmedStart) ? pending.startTime : confirmedStart;
+          if (sessionRef.current.status === 'WORKING') {
+            applyAutoBreakLocally(
+              resolvedStart,
+              pending.reason,
+              result.attendance?.currentBreakType || 'Auto Break'
+            );
+          }
+          return true;
+        }
+
+        // Stop retrying if Auto Break is explicitly disabled or user already checked out
+        if (result.error?.includes('Auto Break is disabled')) {
+          writePendingAutoBreak(targetUid, null);
+        }
+        return false;
+      } catch {
+        return false;
+      } finally {
+        pendingAutoBreakSyncRef.current = false;
+      }
+    },
+    [userId, applyAutoBreakLocally]
+  );
+
+  useEffect(() => {
+    flushPendingAutoBreakRef.current = flushPendingAutoBreak;
+  }, [flushPendingAutoBreak]);
+
   const triggerAutoBreak = async (offTimestampMs: number, reasonText: string) => {
     const cur = sessionRef.current;
     if (
@@ -1159,45 +1338,62 @@ export function AttendanceTrackerWidget({
     screenLockedAtRef.current = null;
     clearIdleConfirmPromptRef.current();
 
+    const pendingBreak: PendingAutoBreak = {
+      date: cur.date || todayStr,
+      checkInTime: cur.checkInTime,
+      startTime: safeStartMs,
+      reason: reasonText,
+    };
+
     isBreakActionRef.current = true;
     try {
-      const result = await syncAttendanceToApi({
-        action: 'START_BREAK',
-        status: 'PRESENT',
-        checkInTime: new Date(cur.checkInTime).toISOString(),
-        currentBreakType: 'Auto Break',
-        currentBreakStart: new Date(safeStartMs).toISOString(),
-      });
-
-      if (!result.ok) {
+      // Queue locally right away & move UI to ON_BREAK immediately if offline
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        writePendingAutoBreak(userId, pendingBreak);
+        applyAutoBreakLocally(safeStartMs, reasonText, 'Auto Break');
+        showAutoBreakDesktopNotificationRef.current(reasonText);
         return;
       }
 
+      const result = await syncAttendanceToApi(
+        {
+          action: 'START_BREAK',
+          status: 'PRESENT',
+          checkInTime: new Date(cur.checkInTime).toISOString(),
+          currentBreakType: 'Auto Break',
+          currentBreakStart: new Date(safeStartMs).toISOString(),
+        },
+        1
+      );
+
+      if (!result.ok) {
+        if (result.error?.includes('Auto Break is disabled') || result.unauthorized) {
+          return;
+        }
+        // Network/transient failure: preserve exact break start locally & auto-sync when net returns
+        writePendingAutoBreak(userId, pendingBreak);
+        applyAutoBreakLocally(safeStartMs, reasonText, 'Auto Break');
+        showAutoBreakDesktopNotificationRef.current(reasonText);
+        return;
+      }
+
+      writePendingAutoBreak(userId, null);
       const confirmedStart = result.attendance?.currentBreakStart
         ? new Date(result.attendance.currentBreakStart).getTime()
         : safeStartMs;
       const resolvedStart = Number.isNaN(confirmedStart) ? safeStartMs : confirmedStart;
 
-      try {
-        localStorage.setItem(
-          getBreakReasonStorageKey(userId),
-          JSON.stringify({ startTime: resolvedStart, reason: reasonText })
-        );
-      } catch { }
-
-      const nextSession: AttendanceSession = {
-        ...sessionRef.current,
-        status: 'ON_BREAK',
-        currentBreak: {
-          type: result.attendance?.currentBreakType || 'Auto Break',
-          startTime: resolvedStart,
-          reason: reasonText,
-        },
-      };
-      updateSession(nextSession);
+      applyAutoBreakLocally(
+        resolvedStart,
+        reasonText,
+        result.attendance?.currentBreakType || 'Auto Break'
+      );
       showAutoBreakDesktopNotificationRef.current(reasonText);
     } catch (err) {
       console.error('Error starting auto break on screen off:', err);
+      writePendingAutoBreak(userId, pendingBreak);
+      applyAutoBreakLocally(safeStartMs, reasonText, 'Auto Break');
+      showAutoBreakDesktopNotificationRef.current(reasonText);
     } finally {
       isBreakActionRef.current = false;
     }
@@ -1758,7 +1954,7 @@ export function AttendanceTrackerWidget({
         status: 'PRESENT',
         checkInTime: session.checkInTime ? new Date(session.checkInTime).toISOString() : undefined,
         currentBreakType: finalBreakType,
-        currentBreakStart: null,
+        currentBreakStart: new Date(breakStartTime).toISOString(),
         ...(isMeeting ? { mom: trimmedMom } : {}),
         breaks: nextBreaks
       });
@@ -1772,6 +1968,8 @@ export function AttendanceTrackerWidget({
         }
         return;
       }
+
+      writePendingAutoBreak(userId, null);
 
       const confirmedBreaks = Array.isArray(result.attendance?.breaks)
         ? result.attendance.breaks
@@ -1913,6 +2111,7 @@ export function AttendanceTrackerWidget({
           }
         }
       } else if (result.attendance) {
+        writePendingAutoBreak(userId, null);
         const confirmedOutMs = result.attendance.checkOutTime
           ? new Date(result.attendance.checkOutTime).getTime()
           : nextSession.checkOutTime;
