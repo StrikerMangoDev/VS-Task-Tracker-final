@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -2792,6 +2792,7 @@ export default function TeamReportDashboard({
   const [attendanceState, setAttendanceState] = useState<Record<string, 'P' | 'AB' | 'HL'>>({});
   const [attendanceDetails, setAttendanceDetails] = useState<Record<string, any>>({});
   const [holidaysList, setHolidaysList] = useState<any[]>([]);
+  const loadedAttendanceMonthsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     fetch('/api/holidays', { cache: 'no-store' })
@@ -2808,6 +2809,7 @@ export default function TeamReportDashboard({
 
   // Helper to load attendance for a given month or date
   const loadAttendanceMonth = useCallback((monthStr: string) => {
+    loadedAttendanceMonthsRef.current.add(monthStr);
     fetch(`/api/attendance?month=${monthStr}&_t=${Date.now()}`, { cache: 'no-store' })
       .then(res => res.json())
       .then(data => {
@@ -2830,6 +2832,22 @@ export default function TeamReportDashboard({
     const currentMonthStr = format(new Date(), 'yyyy-MM');
     loadAttendanceMonth(currentMonthStr);
   }, [loadAttendanceMonth]);
+
+  // 1b. Load attendance months covering any active Custom date filter range
+  useEffect(() => {
+    if (dateFilter !== 'Custom' || !dateRange.from) return;
+    const fromD = new Date(dateRange.from);
+    const toD = new Date(dateRange.to || dateRange.from);
+    const cursor = new Date(fromD.getFullYear(), fromD.getMonth(), 1);
+    const endMonth = new Date(toD.getFullYear(), toD.getMonth(), 1);
+    while (cursor <= endMonth) {
+      const mStr = format(cursor, 'yyyy-MM');
+      if (!loadedAttendanceMonthsRef.current.has(mStr)) {
+        loadAttendanceMonth(mStr);
+      }
+      cursor.setMonth(cursor.getMonth() + 1);
+    }
+  }, [dateFilter, dateRange.from, dateRange.to, loadAttendanceMonth]);
 
   // 2. Performance Calendar: fetch attendance for the inspected month whenever opened or month navigated
   useEffect(() => {
@@ -2893,6 +2911,28 @@ export default function TeamReportDashboard({
       // Future workday -> Available
       return 'P';
     }
+  };
+
+  // True when a member is genuinely Absent (AB) or Weekly Off / Holiday (OFF) on dayStr.
+  // On Today, only treat as AB if explicitly marked ABSENT in DB so unchecked-in morning tasks still show.
+  const isUserAbsentOrOffOnDate = (targetUserId: string | undefined | null, dayStr: string): boolean => {
+    if (!targetUserId) return false;
+    const att = getAttendance(targetUserId, dayStr);
+    if (att === 'OFF') return true;
+    if (att !== 'AB') return false;
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
+    if (dayStr < todayStr) return true;
+    return attendanceState[`${targetUserId}_${dayStr}`] === 'AB';
+  };
+
+  const getSingleInspectedDateStr = (): string | null => {
+    if (dateFilter === 'Today') return format(new Date(), 'yyyy-MM-dd');
+    if (dateFilter === 'Custom' && dateRange.from) {
+      const fromStr = format(dateRange.from, 'yyyy-MM-dd');
+      const toStr = dateRange.to ? format(dateRange.to, 'yyyy-MM-dd') : fromStr;
+      if (fromStr === toStr) return fromStr;
+    }
+    return null;
   };
 
   const [activeAssignModule, setActiveAssignModule] = useState<string>(() => modules?.[0]?.id || '');
@@ -3736,15 +3776,22 @@ export default function TeamReportDashboard({
     }
 
     // Check if a specific calendar date satisfies the task timeline rule
+    const isTaskDone = t.status === 'COMPLETED' || t.status === 'VERIFIED';
+    const assignedUserId = t.assignedTo?.id || t.assignedToId;
+
     const dateMatchesTimeline = (date: Date) => {
       const d = new Date(date);
       d.setHours(0, 0, 0, 0);
 
-      // DAILY TASK: Starts on creation day (taskStart) and repeats every workday (Mon–Sat), excluding Sunday!
+      // DAILY TASK: Starts on creation day (taskStart) and repeats every workday (Mon–Sat), excluding Sunday / Holidays / Absent days!
       if (timelineType === 'DAILY') {
         if (d < taskStart) return false;
         if (recurringEnd && d > recurringEnd) return false;
         if (d.getDay() === 0) return false; // Sunday is an off day: daily tasks do not assign on Sundays
+        const dayStr = format(d, 'yyyy-MM-dd');
+        if (!isTaskDone && isUserAbsentOrOffOnDate(assignedUserId, dayStr)) {
+          return false;
+        }
         return true;
       }
 
@@ -7644,24 +7691,41 @@ export default function TeamReportDashboard({
                 <div className="space-y-2.5 max-h-[320px] overflow-y-auto pr-1">
                   {teamWiseTasks.map(({ user, totalTasks, completedTasks, pendingTasks, inProgressTasks, percent }: any) => {
                     const initials = (user?.name || 'U').substring(0, 2).toUpperCase();
+                    const singleInspectDayStr = getSingleInspectedDateStr();
+                    const isSingleDayAb = Boolean(
+                      singleInspectDayStr &&
+                      user?.id &&
+                      getAttendance(user.id, singleInspectDayStr) === 'AB' &&
+                      isUserAbsentOrOffOnDate(user.id, singleInspectDayStr)
+                    );
 
                     return (
                       <div 
                         key={user?.id}
                         className={cn(
                           "p-3 rounded-xl border transition-all flex flex-col gap-2",
-                          isSimple ? "bg-[#FAF9F6] border-[#E8E5DF]" : isLuxury ? "bg-white/30 border-white/50 backdrop-blur-xs" : "bg-gray-50/70 border-gray-100",
-                          totalTasks > 0 ? "hover:border-[#CC9630]/60 hover:shadow-xs" : "opacity-75"
+                          isSingleDayAb
+                            ? "bg-rose-50/70 border-rose-200"
+                            : isSimple ? "bg-[#FAF9F6] border-[#E8E5DF]" : isLuxury ? "bg-white/30 border-white/50 backdrop-blur-xs" : "bg-gray-50/70 border-gray-100",
+                          totalTasks > 0 ? "hover:border-[#CC9630]/60 hover:shadow-xs" : "opacity-85"
                         )}
                       >
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-[#DE5B49] to-[#CC9630] text-white flex items-center justify-center text-xs font-bold shrink-0 shadow-xs">
+                            <div className={cn(
+                              "w-7 h-7 rounded-full text-white flex items-center justify-center text-xs font-bold shrink-0 shadow-xs",
+                              isSingleDayAb ? "bg-rose-600" : "bg-gradient-to-tr from-[#DE5B49] to-[#CC9630]"
+                            )}>
                               {initials}
                             </div>
                             <div className="min-w-0">
                               <div className="text-xs font-bold text-gray-900 truncate flex items-center gap-1.5">
                                 <span>{user?.name || 'Unknown'}</span>
+                                {isSingleDayAb && (
+                                  <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-rose-600 text-white shadow-2xs">
+                                    AB
+                                  </span>
+                                )}
                                 {(user?.role?.name === 'DEPARTMENT_MANAGER' || user?.role?.name === 'SUPER_MANAGER') && (
                                   <span className="text-[9px] font-semibold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800">
                                     {user?.role?.name === 'SUPER_MANAGER' ? 'Super Manager' : 'Manager'}
@@ -7675,6 +7739,8 @@ export default function TeamReportDashboard({
                                     {pendingTasks > 0 && <span>• <span className="text-amber-700 font-semibold">{pendingTasks} pending</span></span>}
                                     {inProgressTasks > 0 && <span>• <span className="text-blue-700 font-semibold">{inProgressTasks} in progress</span></span>}
                                   </>
+                                ) : isSingleDayAb ? (
+                                  <span className="text-rose-700 font-bold">Absent (AB)</span>
                                 ) : (
                                   <span className="text-gray-400 italic">No tasks assigned</span>
                                 )}
@@ -7683,18 +7749,26 @@ export default function TeamReportDashboard({
                           </div>
 
                           <div className="text-right shrink-0">
-                            <span className={cn(
-                              "text-xs font-bold px-2 py-0.5 rounded-md inline-block",
-                              totalTasks > 0 
-                                ? (completedTasks === totalTasks ? "bg-green-100 text-green-800 border border-green-200" : "bg-blue-100 text-blue-800 border border-blue-200")
-                                : "bg-gray-100 text-gray-500 border border-gray-200"
-                            )}>
-                              {totalTasks} {totalTasks === 1 ? 'Task' : 'Tasks'}
-                            </span>
-                            {totalTasks > 0 && (
-                              <div className="text-[10px] font-semibold text-gray-500 mt-0.5">
-                                {percent}% done
-                              </div>
+                            {isSingleDayAb && totalTasks === 0 ? (
+                              <span className="text-xs font-black px-2.5 py-0.5 rounded-md inline-block bg-rose-600 text-white">
+                                AB
+                              </span>
+                            ) : (
+                              <>
+                                <span className={cn(
+                                  "text-xs font-bold px-2 py-0.5 rounded-md inline-block",
+                                  totalTasks > 0 
+                                    ? (completedTasks === totalTasks ? "bg-green-100 text-green-800 border border-green-200" : "bg-blue-100 text-blue-800 border border-blue-200")
+                                    : "bg-gray-100 text-gray-500 border border-gray-200"
+                                )}>
+                                  {totalTasks} {totalTasks === 1 ? 'Task' : 'Tasks'}
+                                </span>
+                                {totalTasks > 0 && (
+                                  <div className="text-[10px] font-semibold text-gray-500 mt-0.5">
+                                    {percent}% done
+                                  </div>
+                                )}
+                              </>
                             )}
                           </div>
                         </div>
@@ -7799,6 +7873,33 @@ export default function TeamReportDashboard({
               </Button>
             </div>
           </div>
+          {(() => {
+            const singleDayStr = getSingleInspectedDateStr();
+            if (!singleDayStr) return null;
+            const absentMembersOnDay = filterableMembers.filter((m: any) => {
+              if (!m?.id) return false;
+              if (selectedMemberId !== 'all' && m.id !== selectedMemberId) return false;
+              if (searchMember.trim() && !(m.name || '').toLowerCase().includes(searchMember.trim().toLowerCase())) return false;
+              return getAttendance(m.id, singleDayStr) === 'AB' && isUserAbsentOrOffOnDate(m.id, singleDayStr);
+            });
+            if (absentMembersOnDay.length === 0) return null;
+            return (
+              <div className="px-4 py-2.5 bg-rose-50/85 border-b border-rose-200/80 flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-bold text-rose-800">
+                  Absent (AB) on {format(new Date(`${singleDayStr}T12:00:00`), 'dd MMM yyyy')}:
+                </span>
+                {absentMembersOnDay.map((m: any) => (
+                  <span
+                    key={m.id}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white border border-rose-300 text-rose-800 font-bold text-[11px] shadow-2xs"
+                  >
+                    <span>{m.name}</span>
+                    <span className="px-1.5 py-0.2 rounded bg-rose-600 text-white text-[10px] font-black">AB</span>
+                  </span>
+                ))}
+              </div>
+            );
+          })()}
           <div className="p-0 overflow-x-auto">
             {(() => {
               const isAdditionalFilter = activeModuleName?.includes('additional');

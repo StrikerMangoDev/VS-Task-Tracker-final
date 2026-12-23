@@ -254,7 +254,10 @@ function doesTaskMatchRange(
   rangeDates: string[],
   holidaySet: Set<string>,
   fromStr: string,
-  toStr: string
+  toStr: string,
+  assignedToId?: string | null,
+  attLookup?: Map<string, { status: string }>,
+  todayStr?: string
 ): boolean {
   const isRecurring = meta.timelineType === 'DAILY' || meta.timelineType === 'WEEKLY' || meta.timelineType === 'MONTHLY';
   if (!isRecurring) {
@@ -290,6 +293,14 @@ function doesTaskMatchRange(
     if (meta.timelineType === 'DAILY') {
       const day = new Date(`${dStr}T12:00:00+05:30`).getDay();
       if (day === 0 || holidaySet.has(dStr)) continue;
+      const isDone = taskStatus === 'COMPLETED' || taskStatus === 'VERIFIED';
+      if (!isDone && assignedToId && attLookup && todayStr) {
+        const rec = attLookup.get(`${assignedToId}::${dStr}`);
+        const isAbsent =
+          (dStr < todayStr && (!rec || rec.status === 'ABSENT')) ||
+          (dStr === todayStr && rec?.status === 'ABSENT');
+        if (isAbsent) continue;
+      }
       return true;
     }
     if (meta.timelineType === 'WEEKLY') {
@@ -445,6 +456,9 @@ export async function GET(request: Request) {
         ? 'SOCIAL_MEDIA'
         : 'STANDARD';
 
+    const attLookup = new Map<string, (typeof attendances)[number]>();
+    attendances.forEach((a) => attLookup.set(`${a.userId}::${a.date}`, a));
+
     // Filter tasks inside [fromStr..toStr]
     const matchedTasks = tasks
       .filter((t) => {
@@ -455,16 +469,24 @@ export async function GET(request: Request) {
           return false;
         }
         const meta = parseTaskMeta(t);
-        return doesTaskMatchRange(meta, t.status, t.completedAt, rangeDates, holidaySet, fromStr, toStr);
+        return doesTaskMatchRange(
+          meta,
+          t.status,
+          t.completedAt,
+          rangeDates,
+          holidaySet,
+          fromStr,
+          toStr,
+          t.assignedToId,
+          attLookup,
+          todayStr
+        );
       })
       .map((t) => ({ task: t, meta: parseTaskMeta(t) }));
 
     // Attendance aggregation per member (respecting 6.5h rule)
     const attByUser = new Map<string, { present: number; halfDay: number; absent: number; workSeconds: number }>();
     members.forEach((m) => attByUser.set(m.id, { present: 0, halfDay: 0, absent: 0, workSeconds: 0 }));
-
-    const attLookup = new Map<string, (typeof attendances)[number]>();
-    attendances.forEach((a) => attLookup.set(`${a.userId}::${a.date}`, a));
 
     let totalPresentCount = 0;
     let totalHalfDayCount = 0;
