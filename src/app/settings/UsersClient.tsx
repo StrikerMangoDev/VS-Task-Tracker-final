@@ -105,6 +105,9 @@ export default function UsersClient({
 }) {
   const router = useRouter();
   const [users, setUsers] = useState(initialUsers);
+  const isAdminControlUser = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO'].includes(
+    (currentUserRole || '').toUpperCase()
+  );
   
   useEffect(() => {
     setUsers(initialUsers);
@@ -360,8 +363,12 @@ export default function UsersClient({
       departmentIds: isEditSuperManagerRole ? editDepartmentIds : undefined,
       password: editPassword.trim() || undefined,
       managerId: editManagerId === 'unassigned' ? null : editManagerId,
-      autoBreakEnabled: editAutoBreakEnabled,
-      checkInRequired: editCheckInRequired,
+      ...(isAdminControlUser
+        ? {
+            autoBreakEnabled: editAutoBreakEnabled,
+            checkInRequired: editCheckInRequired,
+          }
+        : {}),
     });
 
     if (res.success) {
@@ -496,8 +503,12 @@ export default function UsersClient({
       departmentId: finalDeptId,
       departmentIds: isSuperManagerRole ? departmentIds : undefined,
       managerId: managerId === 'unassigned' ? null : managerId,
-      autoBreakEnabled,
-      checkInRequired,
+      ...(isAdminControlUser
+        ? {
+            autoBreakEnabled,
+            checkInRequired,
+          }
+        : {}),
     });
     
     if (res.success) {
@@ -666,7 +677,7 @@ export default function UsersClient({
                         </div>
                       </td>
                       <td className="px-6 py-3">
-                        <div className="flex flex-col gap-1">
+                        <div className="flex items-center gap-1.5">
                           <span className="glass-pill inline-flex items-center px-3 py-1.5 rounded-full text-xs font-bold text-black w-fit" style={{ 
                             background: u.status === 'ACTIVE' || !u.status ? '#D1F4D9' : '#FDE8E8',
                             boxShadow: u.status === 'ACTIVE' || !u.status ? '0 0 10px rgba(74, 222, 128, 0.4), inset 0 0 6px 1px rgba(255, 255, 255, 0.9)' : '0 0 10px rgba(248, 113, 113, 0.4), inset 0 0 6px 1px rgba(255, 255, 255, 0.9)'
@@ -674,19 +685,16 @@ export default function UsersClient({
                             <span className={`w-2 h-2 rounded-full mr-2 ${u.status === 'ACTIVE' || !u.status ? 'bg-green-500 shadow-[0_0_5px_#22c55e]' : 'bg-red-500 shadow-[0_0_5px_#ef4444]'}`}></span>
                             {u.status || 'ACTIVE'}
                           </span>
-                          {(u.checkInRequired === false || u.autoBreakEnabled === false) && (
-                            <div className="flex flex-wrap gap-1">
-                              {u.checkInRequired === false && (
-                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 border border-sky-200">
-                                  Check-In Off
-                                </span>
-                              )}
-                              {u.autoBreakEnabled === false && (
-                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
-                                  Auto Break Off
-                                </span>
-                              )}
-                            </div>
+                          {isAdminControlUser && (u.checkInRequired === false || u.autoBreakEnabled === false) && (
+                            <span
+                              className="w-2 h-2 rounded-full bg-amber-500 shrink-0"
+                              title={[
+                                u.autoBreakEnabled === false ? 'Auto Break Off' : null,
+                                u.checkInRequired === false ? 'Check-In Off' : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' • ')}
+                            />
                           )}
                         </div>
                       </td>
@@ -1031,12 +1039,14 @@ export default function UsersClient({
               </p>
             </div>
 
-            <AttendanceSlideControls
-              autoBreakEnabled={autoBreakEnabled}
-              onChangeAutoBreak={setAutoBreakEnabled}
-              checkInRequired={checkInRequired}
-              onChangeCheckIn={setCheckInRequired}
-            />
+            {isAdminControlUser && (
+              <AttendanceSlideControls
+                autoBreakEnabled={autoBreakEnabled}
+                onChangeAutoBreak={setAutoBreakEnabled}
+                checkInRequired={checkInRequired}
+                onChangeCheckIn={setCheckInRequired}
+              />
+            )}
           </div>
           
           <DialogFooter>
@@ -1384,12 +1394,14 @@ export default function UsersClient({
               </p>
             </div>
 
-            <AttendanceSlideControls
-              autoBreakEnabled={editAutoBreakEnabled}
-              onChangeAutoBreak={setEditAutoBreakEnabled}
-              checkInRequired={editCheckInRequired}
-              onChangeCheckIn={setEditCheckInRequired}
-            />
+            {isAdminControlUser && (
+              <AttendanceSlideControls
+                autoBreakEnabled={editAutoBreakEnabled}
+                onChangeAutoBreak={setEditAutoBreakEnabled}
+                checkInRequired={editCheckInRequired}
+                onChangeCheckIn={setEditCheckInRequired}
+              />
+            )}
           </div>
           
           <DialogFooter>

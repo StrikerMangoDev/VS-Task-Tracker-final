@@ -9,6 +9,7 @@ import { validateStrongPassword } from '@/lib/auth/password-policy';
 import { clearLoginAttemptsByEmail } from '@/lib/auth/login-rate-limit';
 import {
   deleteUserAttendanceSettings,
+  getUserAttendanceSettings,
   upsertUserAttendanceSettings,
 } from '@/lib/user-attendance-settings';
 
@@ -192,9 +193,10 @@ export async function createUser(data: {
       }
     });
 
+    const canEditAttendanceControls = GLOBAL_ADMIN_ROLES.has(session.role.toUpperCase());
     const savedSettings = await upsertUserAttendanceSettings(user.id, {
-      autoBreakEnabled: data.autoBreakEnabled ?? true,
-      checkInRequired: data.checkInRequired ?? true,
+      autoBreakEnabled: canEditAttendanceControls ? (data.autoBreakEnabled ?? true) : true,
+      checkInRequired: canEditAttendanceControls ? (data.checkInRequired ?? true) : true,
       updatedById: session.userId,
     });
 
@@ -421,11 +423,14 @@ export async function updateUser(userId: string, data: {
       return updatedUser;
     });
 
-    const savedSettings = await upsertUserAttendanceSettings(userId, {
-      autoBreakEnabled: data.autoBreakEnabled,
-      checkInRequired: data.checkInRequired,
-      updatedById: session.userId,
-    });
+    const canEditAttendanceControls = GLOBAL_ADMIN_ROLES.has(session.role.toUpperCase());
+    const savedSettings = canEditAttendanceControls
+      ? await upsertUserAttendanceSettings(userId, {
+          autoBreakEnabled: data.autoBreakEnabled,
+          checkInRequired: data.checkInRequired,
+          updatedById: session.userId,
+        })
+      : await getUserAttendanceSettings(userId);
 
     invalidateUsersCache();
     revalidatePath('/settings');
