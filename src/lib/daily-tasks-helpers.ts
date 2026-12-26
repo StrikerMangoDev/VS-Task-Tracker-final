@@ -39,6 +39,7 @@ export function buildFreshRecurringOccurrenceDescription(
 
   let desc = (sourceDesc || '')
     .replace(/\s*\|\s*([A-Za-z_]+_)?ACHIEVED(_[A-Za-z]+)?:\d+/gi, '')
+    .replace(/\s*\|\s*CHANGES:\d+/gi, '')
     .replace(/\s*\|\s*IS_ACHIEVED_SAVED:(true|false)/gi, '')
     .replace(/\s*\|\s*PAUSED_BY_BREAK:1/gi, '')
     .replace(/PAUSED_BY_BREAK:1\s*\|\s*/gi, '')

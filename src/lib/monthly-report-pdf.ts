@@ -22,6 +22,7 @@ export interface PdfMemberSummaryRow {
   callsAchieved: number;
   amountTarget: number;
   amountAchieved: number;
+  changesCount?: number;
   workSeconds: number;
   scorePct: number;
 }
@@ -63,6 +64,7 @@ export interface PdfKeyTaskRow {
   assignees: string;
   status: string;
   countLabel: string;
+  changesCount?: number;
   checklistLines: string[];
   remark: string;
 }
@@ -94,6 +96,7 @@ export interface PdfReportData {
     totalCallsTarget: number;
     totalSalesAmount: number;
     totalSalesTarget: number;
+    totalChanges?: number;
   };
   memberRows: PdfMemberSummaryRow[];
   moduleRows: PdfModuleSummaryRow[];
@@ -330,7 +333,10 @@ export async function buildDepartmentReportPdfDoc(data: PdfReportData): Promise<
         {
           label: 'TARGET & ATTENDANCE',
           val: `${data.kpis.targetRate}%`,
-          sub: `${data.kpis.totalAchieved}/${data.kpis.totalTarget} Output | ${data.kpis.attendanceRate}% Present`,
+          sub:
+            data.reportMode === 'SOCIAL_MEDIA'
+              ? `${data.kpis.totalAchieved}/${data.kpis.totalTarget} Output | Changes: ${data.kpis.totalChanges ?? 0}`
+              : `${data.kpis.totalAchieved}/${data.kpis.totalTarget} Output | ${data.kpis.attendanceRate}% Present`,
           topColor: [37, 99, 235] as [number, number, number],
           bgColor: [244, 248, 255] as [number, number, number],
         },
@@ -363,9 +369,12 @@ export async function buildDepartmentReportPdfDoc(data: PdfReportData): Promise<
 
   // Team-Wise Summary Table
   curY = drawSectionHeading(doc, 'Team-Wise Summary', curY);
+  const isSocial = data.reportMode === 'SOCIAL_MEDIA';
   const memberHead = isSales
     ? [['Member', 'Role', 'P/HD/AB', 'Done (Due)', 'InProg / Pend', 'Calls (Ach/Tgt)', 'Sales Amt', 'Work Hrs', 'Score']]
-    : [['Team Member', 'Role', 'P/HD/AB', 'Asg', 'Done (Due)', 'In Progress', 'Pending', 'Output', 'Work Hrs', 'Score']];
+    : isSocial
+      ? [['Team Member', 'Role', 'P/HD/AB', 'Asg', 'Done (Due)', 'In Prog', 'Pend', 'Output', 'Changes', 'Work Hrs', 'Score']]
+      : [['Team Member', 'Role', 'P/HD/AB', 'Asg', 'Done (Due)', 'In Progress', 'Pending', 'Output', 'Work Hrs', 'Score']];
 
   const memberBody = data.memberRows.slice(0, 10).map((m) => {
     const dueComp = m.dueCompletedTasks ?? 0;
@@ -383,25 +392,41 @@ export async function buildDepartmentReportPdfDoc(data: PdfReportData): Promise<
           formatWorkHours(m.workSeconds),
           `${m.scorePct}%`,
         ]
-      : [
-          toAsciiSafe(m.name),
-          toAsciiSafe(m.role),
-          `${m.presentDays}/${m.halfDays}/${m.absentDays}`,
-          `${m.assignedTasks}`,
-          doneLabel,
-          `${inProg}`,
-          `${m.pendingTasks}`,
-          `${m.achieved}/${m.target}`,
-          formatWorkHours(m.workSeconds),
-          `${m.scorePct}%`,
-        ];
+      : isSocial
+        ? [
+            toAsciiSafe(m.name),
+            toAsciiSafe(m.role),
+            `${m.presentDays}/${m.halfDays}/${m.absentDays}`,
+            `${m.assignedTasks}`,
+            doneLabel,
+            `${inProg}`,
+            `${m.pendingTasks}`,
+            `${m.achieved}/${m.target}`,
+            `${m.changesCount ?? 0}`,
+            formatWorkHours(m.workSeconds),
+            `${m.scorePct}%`,
+          ]
+        : [
+            toAsciiSafe(m.name),
+            toAsciiSafe(m.role),
+            `${m.presentDays}/${m.halfDays}/${m.absentDays}`,
+            `${m.assignedTasks}`,
+            doneLabel,
+            `${inProg}`,
+            `${m.pendingTasks}`,
+            `${m.achieved}/${m.target}`,
+            formatWorkHours(m.workSeconds),
+            `${m.scorePct}%`,
+          ];
   });
 
   if (memberBody.length === 0) {
     memberBody.push(
       isSales
         ? ['No member activity in range', '-', '0/0/0', '0/0', '0 / 0', '0/0', 'Rs.0', '0h 00m', '0%']
-        : ['No member activity in range', '-', '0/0/0', '0', '0', '0', '0', '0/0', '0h 00m', '0%']
+        : isSocial
+          ? ['No member activity in range', '-', '0/0/0', '0', '0', '0', '0', '0/0', '0', '0h 00m', '0%']
+          : ['No member activity in range', '-', '0/0/0', '0', '0', '0', '0', '0/0', '0h 00m', '0%']
     );
   }
 
@@ -614,25 +639,46 @@ export async function buildDepartmentReportPdfDoc(data: PdfReportData): Promise<
   // 3. Key Tasks, Shared Checklists & Remarks Brief
   if (p2Y < 228) {
     p2Y = drawSectionHeading(doc, 'Key Tasks, Shared Checklists (Who Ticked) & Remarks Brief', p2Y);
-    const keyTaskRows = data.keyTasks.slice(0, 5).map((kt) => [
-      `${toAsciiSafe(kt.title)}\n(${toAsciiSafe(kt.taskType)})`,
-      toAsciiSafe(kt.timeline),
-      toAsciiSafe(kt.assignees),
-      toAsciiSafe(kt.status),
-      toAsciiSafe(kt.countLabel),
-      kt.checklistLines.length > 0
-        ? kt.checklistLines.slice(0, 3).map((l) => toAsciiSafe(l)).join('\n')
-        : 'No checklist',
-      toAsciiSafe(kt.remark || '-').slice(0, 60),
-    ]);
+    const keyTaskRows = data.keyTasks.slice(0, 5).map((kt) =>
+      isSocial
+        ? [
+            `${toAsciiSafe(kt.title)}\n(${toAsciiSafe(kt.taskType)})`,
+            toAsciiSafe(kt.timeline),
+            toAsciiSafe(kt.assignees),
+            toAsciiSafe(kt.status),
+            toAsciiSafe(kt.countLabel),
+            String(kt.changesCount ?? 0),
+            kt.checklistLines.length > 0
+              ? kt.checklistLines.slice(0, 3).map((l) => toAsciiSafe(l)).join('\n')
+              : 'No checklist',
+            toAsciiSafe(kt.remark || '-').slice(0, 60),
+          ]
+        : [
+            `${toAsciiSafe(kt.title)}\n(${toAsciiSafe(kt.taskType)})`,
+            toAsciiSafe(kt.timeline),
+            toAsciiSafe(kt.assignees),
+            toAsciiSafe(kt.status),
+            toAsciiSafe(kt.countLabel),
+            kt.checklistLines.length > 0
+              ? kt.checklistLines.slice(0, 3).map((l) => toAsciiSafe(l)).join('\n')
+              : 'No checklist',
+            toAsciiSafe(kt.remark || '-').slice(0, 60),
+          ]
+    );
 
     if (keyTaskRows.length === 0) {
-      keyTaskRows.push(['No tasks recorded in period', '-', '-', '-', '0/0', '-', '-']);
+      keyTaskRows.push(
+        isSocial
+          ? ['No tasks recorded in period', '-', '-', '-', '0/0', '0', '-', '-']
+          : ['No tasks recorded in period', '-', '-', '-', '0/0', '-', '-']
+      );
     }
 
     autoTable(doc, {
       startY: p2Y,
-      head: [['Task & Type', 'Timeline', 'Assigned To', 'Status', 'Count', 'Checklist & Who Ticked', 'Remark']],
+      head: isSocial
+        ? [['Task & Type', 'Timeline', 'Assigned To', 'Status', 'Count', 'Changes', 'Checklist & Who Ticked', 'Remark']]
+        : [['Task & Type', 'Timeline', 'Assigned To', 'Status', 'Count', 'Checklist & Who Ticked', 'Remark']],
       body: keyTaskRows,
       margin: { left: 10, right: 10 },
       theme: 'grid',

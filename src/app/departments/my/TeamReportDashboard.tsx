@@ -9,7 +9,13 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '@/components/ui/dialog';
 import { KpiCard } from '@/components/dashboard/KpiCard';
 import { format, startOfMonth, endOfMonth, addDays, subDays } from 'date-fns';
-import { Eye, Pencil, Calendar, LayoutDashboard, FileText, CheckCircle2, AlertCircle, PlusCircle, Target, Users, Play, CheckCircle, Pause, Trash2, Clock, Filter, History, ChevronDown, Check, Search, X, AlertTriangle, ClipboardList, Download, RotateCcw, Copy, Lock, Pin } from 'lucide-react';
+import { Eye, Pencil, Calendar, LayoutDashboard, FileText, CheckCircle2, AlertCircle, PlusCircle, Target, Users, Play, CheckCircle, Pause, Trash2, Clock, Filter, History, ChevronDown, Check, Search, X, AlertTriangle, ClipboardList, Download, RotateCcw, Copy, Lock, Pin, ExternalLink } from 'lucide-react';
+
+function normalizeRawDocHref(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed || /^(javascript|data|vbscript):/i.test(trimmed)) return '';
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
 import { cn, adjustDueDateTime } from '@/lib/utils';
 import { sumNonWorkingBreakSeconds, getIstDateString } from '@/lib/date/ist';
 import { hasDataAnalystAccess } from '@/lib/auth/data-analyst';
@@ -33,6 +39,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
   const isWebinarCalTask = isWebinarCalendarTask(task);
   const isSEODepartment = isSEO || (modules || []).some((m: any) => (m.name || '').toLowerCase().includes('seo')) || (task.title || '').toLowerCase().includes('seo') || (task.description || '').toLowerCase().includes('seo');
   const isEcommerceDepartment = (modules || []).some((m: any) => (m.name || '').toLowerCase().includes('commerce')) || (task.title || '').toLowerCase().includes('commerce') || (task.description || '').toLowerCase().includes('commerce');
+  const isSocialMediaOnly = !isSales && (departmentName || '').toLowerCase().includes('social');
   const isSocialDept = isSales ? false : ((departmentName || '').toLowerCase().includes('social') || (modules || []).some((m: any) => (m.name || '').toLowerCase().includes('social')) || (task.description || '').toLowerCase().includes('social'));
   const isStandardTaskDepartment = !isSocialDept && !isSales;
 
@@ -101,6 +108,10 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
 
     const descMatch = desc?.match(/DESC:([^|]+)/) || desc?.match(/DESCRIPTION:([^|]+)/);
     const description = descMatch ? descMatch[1].trim() : '';
+    const rawDocMatch = desc?.match(/RAW_DOC_LINK:([^|]+)/);
+    const rawDocumentLink = rawDocMatch ? rawDocMatch[1].trim() : '';
+    const changesMatch = desc?.match(/CHANGES:(\d+)/);
+    const changes = changesMatch ? changesMatch[1] : '0';
 
     const bannerTargetVal = bannerTargetMatch ? bannerTargetMatch[1] : '';
     const thumbTargetVal = thumbnailTargetMatch ? thumbnailTargetMatch[1] : '';
@@ -112,6 +123,8 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
       channelId: channelMatch ? channelMatch[1] : null,
       target: targetMatch ? targetMatch[1] : null,
       description,
+      rawDocumentLink,
+      changes,
       achieved: achievedMatch ? achievedMatch[1] : (callAchievedMatch ? callAchievedMatch[1] : ''),
       callAchieved: callAchievedMatch ? callAchievedMatch[1] : '',
       amountAchieved: amountAchievedMatch ? amountAchievedMatch[1] : '',
@@ -142,6 +155,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
   const [carouselAchieved, setCarouselAchieved] = useState(details.carouselAchieved || '');
   const [bannerAchieved, setBannerAchieved] = useState(details.bannerAchieved || '');
   const [thumbnailAchieved, setThumbnailAchieved] = useState(details.thumbnailAchieved || '');
+  const [changesVal, setChangesVal] = useState(details.changes || '0');
   const [isAchievedSaved, setIsAchievedSaved] = useState(details.isSaved);
   const [isSavingAchieved, setIsSavingAchieved] = useState(false);
 
@@ -155,6 +169,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
     setCarouselAchieved(details.carouselAchieved || '');
     setBannerAchieved(details.bannerAchieved || '');
     setThumbnailAchieved(details.thumbnailAchieved || '');
+    setChangesVal(details.changes || '0');
     setIsAchievedSaved(details.isSaved);
     if (task.completionRemark !== undefined) {
       setRemark(task.completionRemark || '');
@@ -284,7 +299,8 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
         return;
       }
     }
-    const hasAny = achievedVal || callAchieved || amountAchieved || shortAchieved || longAchieved || postAchieved || carouselAchieved || bannerAchieved || thumbnailAchieved;
+    const hasNonZeroChanges = isSocialMediaOnly && (parseInt(changesVal || '0', 10) > 0);
+    const hasAny = achievedVal || callAchieved || amountAchieved || shortAchieved || longAchieved || postAchieved || carouselAchieved || bannerAchieved || thumbnailAchieved || hasNonZeroChanges;
     if (!hasAny && !remark?.trim()) return;
     setIsSavingAchieved(true);
     try {
@@ -296,6 +312,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
           achieved: isSalesTodayReport ? (callAchieved || achievedVal) : (achievedVal || callAchieved),
           callAchieved: isSalesTodayReport ? callAchieved : undefined,
           amountAchieved: isSalesTodayReport ? amountAchieved : undefined,
+          changes: isSocialMediaOnly ? String(Math.max(0, parseInt(changesVal || '0', 10) || 0)) : undefined,
           shortAchieved,
           longAchieved,
           postAchieved,
@@ -719,6 +736,33 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
         </div>
       </div>
 
+      {/* Raw Document Link (if provided, before Key Points / Checklist) */}
+      {details.rawDocumentLink && (() => {
+        const href = normalizeRawDocHref(details.rawDocumentLink);
+        return (
+          <div className="bg-sky-50/70 border border-sky-200/80 rounded-2xl px-5 py-3.5 shadow-xs flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-sky-900 mb-0.5">
+                Raw Document Link
+              </div>
+              {href ? (
+                <a
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-semibold text-sky-700 hover:text-sky-900 hover:underline inline-flex items-center gap-1.5 break-all"
+                >
+                  <span>{details.rawDocumentLink}</span>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                </a>
+              ) : (
+                <p className="text-xs font-medium text-gray-700 break-all">{details.rawDocumentLink}</p>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Task Key Points & Checklist */}
       {!isSalesTodayReport && (
         <TaskChecklistInteractiveView
@@ -759,7 +803,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
         </div>
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
           {isAdditionalTask ? (
-            <div className="md:col-span-5 flex flex-col gap-1.5">
+            <div className={isSocialMediaOnly ? "md:col-span-3 flex flex-col gap-1.5" : "md:col-span-5 flex flex-col gap-1.5"}>
               <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">
                 Target Achieved
               </label>
@@ -944,7 +988,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
               </div>
             </>
           ) : !isSalesTodayReport ? (
-            <div className="md:col-span-5 flex flex-col gap-1.5">
+            <div className={isSocialMediaOnly ? "md:col-span-3 flex flex-col gap-1.5" : "md:col-span-5 flex flex-col gap-1.5"}>
               <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">
                 Target Achieved
               </label>
@@ -1006,6 +1050,37 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
             </>
           )}
 
+          {isSocialMediaOnly && !isSalesTodayReport && (
+            <div className="md:col-span-2 flex flex-col gap-1.5">
+              <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">
+                Changes
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                placeholder="0"
+                value={changesVal}
+                onKeyDown={(e) => {
+                  if (['e', 'E', '+', '-', '.'].includes(e.key)) {
+                    e.preventDefault();
+                  }
+                }}
+                onChange={(e) => {
+                  const val = e.target.value.replace(/[^0-9]/g, '');
+                  setChangesVal(val);
+                }}
+                onBlur={() => {
+                  if (changesVal.trim() === '') setChangesVal('0');
+                }}
+                disabled={isAchievedSaved || effectiveReadOnly || isSavingAchieved}
+                className={`h-12 px-4 py-2 text-base font-extrabold border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#CC9630] transition-all ${
+                  isAchievedSaved || effectiveReadOnly ? 'bg-gray-100 text-gray-700 cursor-not-allowed border-gray-200' : 'bg-white text-gray-900 border-gray-300 shadow-sm'
+                }`}
+              />
+            </div>
+          )}
+
           <div className={isAdditionalTask ? "md:col-span-5 flex flex-col gap-1.5" : (isVideoSub || isCreativeSub) ? "md:col-span-2 flex flex-col gap-1.5" : !isSalesTodayReport ? "md:col-span-5 flex flex-col gap-1.5" : "md:col-span-4 flex flex-col gap-1.5"}>
             <label className="text-xs font-extrabold text-gray-700 uppercase tracking-wider">Remark</label>
             <input 
@@ -1039,7 +1114,7 @@ function TaskTimerRow({ task, onStatusChange, modules, isReadOnly = false, curre
               <Button
                 type="button"
                 onClick={handleSaveAchieved}
-                disabled={isSavingAchieved || (isSalesTodayReport ? (callAchieved.trim() === '' || amountAchieved.trim() === '') : (!achievedVal && !callAchieved && !amountAchieved && !shortAchieved && !longAchieved && !postAchieved && !carouselAchieved && !bannerAchieved && !thumbnailAchieved && !remark?.trim()))}
+                disabled={isSavingAchieved || (isSalesTodayReport ? (callAchieved.trim() === '' || amountAchieved.trim() === '') : (!achievedVal && !callAchieved && !amountAchieved && !shortAchieved && !longAchieved && !postAchieved && !carouselAchieved && !bannerAchieved && !thumbnailAchieved && !(isSocialMediaOnly && parseInt(changesVal || '0', 10) > 0) && !remark?.trim()))}
                 className="h-12 w-full bg-emerald-600 hover:bg-emerald-700 text-white text-base font-extrabold rounded-xl shadow-md transition-all flex items-center justify-center gap-2"
               >
                 Save
@@ -1571,6 +1646,7 @@ export default function TeamReportDashboard({
   const [editMonthStartDay, setEditMonthStartDay] = useState<number>(1);
   const [editMonthEndDay, setEditMonthEndDay] = useState<number>(1);
   const [editDescription, setEditDescription] = useState('');
+  const [editRawDocumentLink, setEditRawDocumentLink] = useState('');
   const [editKeyPoints, setEditKeyPoints] = useState<TaskChecklistItem[]>([]);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
@@ -2784,8 +2860,12 @@ export default function TeamReportDashboard({
     if (descMatch && descMatch[1].trim()) {
       taskDescription = descMatch[1].trim();
     }
+    const rawDocMatch = descStr.match(/RAW_DOC_LINK:([^|]+)/);
+    const rawDocumentLink = rawDocMatch ? rawDocMatch[1].trim() : '';
+    const changesMatch = descStr.match(/CHANGES:(\d+)/);
+    const changesCount = changesMatch ? parseInt(changesMatch[1], 10) : 0;
 
-    return { brandName, taskType, taskName, assignBy, forClient, target, achieved, startDate, timelineType, weekDays, monthDay, monthStartDay, monthEndDay, timelineDisplay, taskDescription };
+    return { brandName, taskType, taskName, assignBy, forClient, target, achieved, startDate, timelineType, weekDays, monthDay, monthStartDay, monthEndDay, timelineDisplay, taskDescription, rawDocumentLink, changesCount };
   };
 
   // Attendance state: P = Present, AB = Absent, HL = Half Day / Leave, OFF = Weekly Off / Holiday
@@ -2992,6 +3072,7 @@ export default function TeamReportDashboard({
     isCustomTaskType?: boolean;
     taskName: string;
     description?: string;
+    rawDocumentLink?: string;
     keyPoints?: TaskChecklistItem[];
     assignBy: string;
     assignedToId: string;
@@ -3014,6 +3095,7 @@ export default function TeamReportDashboard({
       isCustomTaskType: false,
       taskName: '', 
       description: '',
+      rawDocumentLink: '',
       keyPoints: [],
       assignBy: defaultAssignBy, 
       assignedToId: currentUserRole === 'TEAM_MEMBER' ? currentUserId : '', 
@@ -3040,6 +3122,7 @@ export default function TeamReportDashboard({
         isCustomTaskType: false,
         taskName: '', 
         description: '',
+        rawDocumentLink: '',
         keyPoints: [],
         assignBy: defaultAssignBy,
         assignedToId: currentUserRole === 'TEAM_MEMBER' ? currentUserId : '', 
@@ -3250,6 +3333,7 @@ export default function TeamReportDashboard({
           taskType: r.taskType || (departmentTaskTypes?.[0]) || (isSEO ? 'On-Page SEO' : (isEcom ? 'Product Listing' : (isStandard ? `${departmentName} Task` : 'General Task'))),
           taskName: r.taskName || (isSEO ? (r.taskType || 'SEO Task') : 'Task'),
           description: r.description ? r.description.trim() : '',
+          rawDocumentLink: r.rawDocumentLink ? r.rawDocumentLink.trim() : '',
           keyPoints: r.keyPoints || [],
           assignBy: (r.assignBy !== undefined && r.assignBy.trim() !== '') ? r.assignBy.trim() : defaultAssignBy,
           taskTitle: fullTitle,
@@ -3285,6 +3369,7 @@ export default function TeamReportDashboard({
         isCustomTaskType: false,
         taskName: '', 
         description: '',
+        rawDocumentLink: '',
         keyPoints: [],
         assignBy: defaultAssignBy, 
         assignedToId: currentUserRole === 'TEAM_MEMBER' ? currentUserId : '', 
@@ -3337,6 +3422,7 @@ export default function TeamReportDashboard({
     setEditMonthEndDay(details.monthEndDay || details.monthStartDay || details.monthDay || 1);
     setEditMonthDay(details.monthStartDay || details.monthDay || 1);
     setEditDescription(details.taskDescription || '');
+    setEditRawDocumentLink(details.rawDocumentLink || '');
     setEditKeyPoints(parseChecklistFromDesc(task.description || ''));
   };
 
@@ -3483,6 +3569,16 @@ export default function TeamReportDashboard({
       }
       if (editDescription !== undefined) {
         updatedDesc = replaceOrAppend(updatedDesc, 'DESC', editDescription.replace(/\|/g, '-'));
+      }
+      const cleanEditRawDoc = editRawDocumentLink.trim().replace(/\|/g, '');
+      if (cleanEditRawDoc) {
+        updatedDesc = replaceOrAppend(updatedDesc, 'RAW_DOC_LINK', cleanEditRawDoc);
+      } else {
+        updatedDesc = updatedDesc
+          .replace(/\s*\|\s*RAW_DOC_LINK:[^|]*/gi, '')
+          .replace(/RAW_DOC_LINK:[^|]*\s*\|\s*/gi, '')
+          .replace(/RAW_DOC_LINK:[^|]*/gi, '')
+          .trim();
       }
       updatedDesc = encodeChecklistIntoDesc(updatedDesc, editKeyPoints);
 
@@ -5549,6 +5645,21 @@ export default function TeamReportDashboard({
                                         </div>
                                       )}
 
+                                      {/* Raw Document Link (Optional, above Checklist) */}
+                                      <div>
+                                        <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center justify-between">
+                                          <span>Raw Document Link (Optional)</span>
+                                          <span className="text-[11px] font-normal text-gray-400">Reference doc, Drive or Sheet URL</span>
+                                        </label>
+                                        <Input
+                                          type="text"
+                                          placeholder="https://docs.google.com/... or https://drive.google.com/..."
+                                          value={row.rawDocumentLink || ''}
+                                          onChange={(e) => updateNonCoreRow(row.id, 'rawDocumentLink', e.target.value)}
+                                          className="h-10 text-xs rounded-xl border border-gray-300/70 focus:outline-none focus:ring-2 focus:ring-[#CC9630]/30 focus:border-[#CC9630] bg-white/60 hover:bg-white/70 focus:bg-white/95 transition-all text-gray-800 placeholder:text-gray-400"
+                                        />
+                                      </div>
+
                                       {/* Key Points / Checklist (Before Task Description) */}
                                       <div className="pt-1">
                                         <TaskKeyPointsEditor
@@ -6734,12 +6845,15 @@ export default function TeamReportDashboard({
                                     <tr className="border-b border-slate-700/60 bg-slate-900/60 text-slate-400 font-bold text-[10px] uppercase tracking-wider">
                                       <th className="py-2.5 px-3.5">Task Type</th>
                                       <th className="py-2.5 px-3.5 text-center">Target Achieved</th>
+                                      {isSocialMediaDepartment && (
+                                        <th className="py-2.5 px-3.5 text-center">Changes</th>
+                                      )}
                                       <th className="py-2.5 px-3.5">Remark</th>
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-slate-700/50">
                                     {perf.dayTasks.map((t: any) => {
-                                      const { taskType, taskName, forClient, brandName } = parseTaskTitleDetails(t);
+                                      const { taskType, taskName, forClient, brandName, changesCount } = parseTaskTitleDetails(t);
                                       const desc = t.description || '';
                                       
                                       const matchTarget = desc.match(/TARGET:(\d+)/);
@@ -6931,6 +7045,14 @@ export default function TeamReportDashboard({
                                               );
                                             })()}
                                           </td>
+
+                                          {isSocialMediaDepartment && (
+                                            <td className="py-3 px-3.5 align-middle text-center whitespace-nowrap">
+                                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-amber-500/15 text-amber-200 font-bold text-xs border border-amber-500/30">
+                                                {changesCount}
+                                              </span>
+                                            </td>
+                                          )}
 
                                           {/* 3. Remark */}
                                           <td className="py-3 px-3.5 align-middle min-w-[150px]">
@@ -7369,7 +7491,7 @@ export default function TeamReportDashboard({
                         ) : (
                           <>
                             {completedTasks.map((t: any) => {
-                              const { taskType, taskName, forClient, target, achieved } = parseTaskTitleDetails(t);
+                              const { taskType, taskName, forClient, target, achieved, changesCount } = parseTaskTitleDetails(t);
                               const isSalesRep = isPermanentSalesTodayReportTask(t);
                               const repMetrics = isSalesRep ? parseSalesTodayReportMetrics(t) : null;
                               const assigneeName = t.assignedTo?.name || 'Member';
@@ -7386,6 +7508,9 @@ export default function TeamReportDashboard({
                                   ) : target > 0 && achieved !== target ? (
                                     <> (Target: <span className="font-semibold text-gray-900">{target}</span>)</>
                                   ) : null}
+                                  {isSocialMediaDepartment && (
+                                    <> <span className="font-semibold text-amber-700">(Changes: {changesCount})</span></>
+                                  )}
                                   {' completed — '}
                                   <span className="font-semibold text-gray-900">Assigned to {assigneeName}</span>
                                 </li>
@@ -7918,6 +8043,10 @@ export default function TeamReportDashboard({
                         <th className="p-3">Assign By</th>
                         <th className="p-3">Assigned To</th>
                         <th className="p-3 text-center whitespace-nowrap min-w-[70px]">Target</th>
+                        {isSocialMediaDepartment && (
+                          <th className="p-3 text-center whitespace-nowrap">Changes</th>
+                        )}
+                        <th className="p-3 text-center whitespace-nowrap">Raw Document Link</th>
                         <th className="p-3 text-center whitespace-nowrap min-w-[130px]">Start Date</th>
                         <th className="p-3 text-center whitespace-nowrap min-w-[120px]">Timeline</th>
                         <th className="p-3 text-center whitespace-nowrap min-w-[130px]">Due Date & Time</th>
@@ -7972,7 +8101,8 @@ export default function TeamReportDashboard({
                         });
 
                         if (nonCoreTasks.length === 0) {
-                          const colCount = (isSEODepartment || (!isSocialMediaDepartment && !isAdditionalFilter && !isStandardTaskDepartment && !isEcommerceDepartment && !isSalesDepartment)) ? 11 : 10;
+                          const baseCols = (isSEODepartment || (!isSocialMediaDepartment && !isAdditionalFilter && !isStandardTaskDepartment && !isEcommerceDepartment && !isSalesDepartment)) ? 12 : 11;
+                          const colCount = baseCols + (isSocialMediaDepartment ? 1 : 0);
                           return (
                             <tr>
                               <td colSpan={colCount} className="py-12 px-4 text-center text-gray-400 text-xs font-normal">
@@ -7995,7 +8125,7 @@ export default function TeamReportDashboard({
                         });
 
                         return sortedNonCoreTasks.map((task: any) => {
-                          const { brandName, taskType, taskName, assignBy, forClient, target, startDate, timelineType, timelineDisplay, weekDays, monthStartDay, monthEndDay } = parseTaskTitleDetails(task);
+                          const { brandName, taskType, taskName, assignBy, forClient, target, startDate, timelineType, timelineDisplay, weekDays, monthStartDay, monthEndDay, rawDocumentLink, changesCount } = parseTaskTitleDetails(task);
                           const isSalesTodayReportRow = isPermanentSalesTodayReportTask(task);
                           const isWebinarCalendarRow = isWebinarCalendarTask(task);
                           const salesReportMetrics = isSalesTodayReportRow ? parseSalesTodayReportMetrics(task) : null;
@@ -8068,6 +8198,31 @@ export default function TeamReportDashboard({
                                 ) : (
                                   <span className="text-gray-400 text-xs font-mono font-medium" title="No numeric target">-</span>
                                 )}
+                              </td>
+                              {isSocialMediaDepartment && (
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                    {changesCount}
+                                  </span>
+                                </td>
+                              )}
+                              <td className="p-3 text-center whitespace-nowrap">
+                                {(() => {
+                                  const href = rawDocumentLink ? normalizeRawDocHref(rawDocumentLink) : '';
+                                  if (!href) {
+                                    return <span className="text-gray-400 text-xs font-mono font-medium">-</span>;
+                                  }
+                                  return (
+                                    <a
+                                      href={href}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 hover:text-sky-900 transition-colors"
+                                    >
+                                      View
+                                    </a>
+                                  );
+                                })()}
                               </td>
                               <td className="p-3 text-center text-xs font-mono text-gray-600 whitespace-nowrap">
                                 {(timelineType === 'DAILY' || timelineType === 'WEEKLY' || timelineType === 'MONTHLY') ? (() => {
@@ -9011,6 +9166,21 @@ export default function TeamReportDashboard({
                       </span>
                     </div>
                   )}
+
+                  {/* Raw Document Link (Optional, above Checklist) */}
+                  <div>
+                    <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center justify-between">
+                      <span>Raw Document Link (Optional)</span>
+                      <span className="text-[11px] font-normal text-gray-400">Reference doc, Drive or Sheet URL</span>
+                    </label>
+                    <Input
+                      type="text"
+                      placeholder="https://docs.google.com/... or https://drive.google.com/..."
+                      value={editRawDocumentLink}
+                      onChange={(e) => setEditRawDocumentLink(e.target.value)}
+                      className="h-10 text-xs rounded-xl border border-gray-300/70 focus:outline-none focus:ring-2 focus:ring-[#CC9630]/30 focus:border-[#CC9630] bg-white/60 hover:bg-white/70 focus:bg-white/95 transition-all text-gray-800 placeholder:text-gray-400"
+                    />
+                  </div>
 
                   {/* Key Points / Checklist (Before Task Description) */}
                   </div>

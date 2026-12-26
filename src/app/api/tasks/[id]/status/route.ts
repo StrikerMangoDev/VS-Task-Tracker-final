@@ -35,7 +35,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
     const body = await request.json();
     const { 
-      action, remark, callAchieved, amountAchieved, achieved,
+      action, remark, callAchieved, amountAchieved, achieved, changes,
       shortAchieved, longAchieved, postAchieved, carouselAchieved, bannerAchieved, thumbnailAchieved
     } = body;
     const { id: taskId } = await params;
@@ -75,6 +75,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         .replace(/\s*\|\s*CAROUSEL_ACHIEVED:\d+/g, '')
         .replace(/\s*\|\s*BANNER_ACHIEVED:\d+/g, '')
         .replace(/\s*\|\s*THUMBNAIL_ACHIEVED:\d+/g, '')
+        .replace(/\s*\|\s*CHANGES:\d+/g, '')
         .replace(/\s*\|\s*IS_ACHIEVED_SAVED:(true|false)/g, '');
 
       const sVal = parseInt(shortAchieved as any, 10);
@@ -83,6 +84,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       const cVal = parseInt(carouselAchieved as any, 10);
       const thVal = parseInt(thumbnailAchieved as any, 10);
       const bVal = parseInt(bannerAchieved as any, 10);
+      const changesParsed =
+        changes !== undefined && changes !== null && changes !== ''
+          ? Math.max(0, parseInt(String(changes), 10))
+          : NaN;
 
       let calcTotal = achieved;
       if (calcTotal === undefined || calcTotal === null || calcTotal === '') {
@@ -109,13 +114,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       const cTag = !isNaN(cVal) ? ` | CAROUSEL_ACHIEVED:${cVal}` : '';
       const thTag = !isNaN(thVal) ? ` | THUMBNAIL_ACHIEVED:${thVal}` : '';
       const bTag = !isNaN(bVal) ? ` | BANNER_ACHIEVED:${bVal}` : '';
+      const changesTag = !isNaN(changesParsed) ? ` | CHANGES:${changesParsed}` : '';
       const savedTag = ` | IS_ACHIEVED_SAVED:true`;
 
       const updated = await withDbRetry(() =>
         prisma.task.update({
           where: { id: taskId },
           data: {
-            description: `${cleanDesc}${achTag}${callTag}${amtTag}${sTag}${lTag}${pTag}${cTag}${thTag}${bTag}${savedTag}`,
+            description: `${cleanDesc}${achTag}${callTag}${amtTag}${sTag}${lTag}${pTag}${cTag}${thTag}${bTag}${changesTag}${savedTag}`,
             completionRemark: remark !== undefined ? (remark || null) : (task.completionRemark || null),
             ...(isSalesTodayReport && task.status !== 'COMPLETED' && task.status !== 'VERIFIED'
               ? {

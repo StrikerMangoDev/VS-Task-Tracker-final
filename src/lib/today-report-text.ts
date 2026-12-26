@@ -99,6 +99,7 @@ function buildTodayReportDataset(data: PdfReportData): ReportTableDataset {
     kpis.totalSalesTarget > 0 ||
     kpis.totalCalls > 0 ||
     kpis.totalSalesAmount > 0;
+  const isSocial = !isSales && data.reportMode === 'SOCIAL_MEDIA';
 
   const overviewRows: string[][] = [
     ['Attendance', attendanceParts.join(', ')],
@@ -106,6 +107,9 @@ function buildTodayReportDataset(data: PdfReportData): ReportTableDataset {
   ];
   if (kpis.totalTarget > 0) {
     overviewRows.push(['Task Target Output', `${kpis.totalAchieved} / ${kpis.totalTarget} (${kpis.targetRate}%)`]);
+  }
+  if (isSocial) {
+    overviewRows.push(['Changes', String(kpis.totalChanges ?? 0)]);
   }
   if (isSales) {
     const callsText = kpis.totalCallsTarget > 0 ? `${kpis.totalCalls}/${kpis.totalCallsTarget}` : `${kpis.totalCalls}`;
@@ -118,11 +122,19 @@ function buildTodayReportDataset(data: PdfReportData): ReportTableDataset {
 
   const memberHeaders = isSales
     ? ['S. No.', 'Team Member', 'Attendance', 'Tasks Done', 'Target', 'Calls', 'Amount']
-    : ['S. No.', 'Team Member', 'Attendance', 'Tasks Done', 'Target'];
+    : isSocial
+      ? ['S. No.', 'Team Member', 'Attendance', 'Tasks Done', 'Target', 'Changes']
+      : ['S. No.', 'Team Member', 'Attendance', 'Tasks Done', 'Target'];
 
   const memberRows: string[][] =
     data.memberRows.length === 0
-      ? [isSales ? ['—', 'No active members', '—', '—', '—', '—', '—'] : ['—', 'No active members', '—', '—', '—']]
+      ? [
+          isSales
+            ? ['—', 'No active members', '—', '—', '—', '—', '—']
+            : isSocial
+              ? ['—', 'No active members', '—', '—', '—', '—']
+              : ['—', 'No active members', '—', '—', '—'],
+        ]
       : data.memberRows.map((m, idx) => {
           const mDone = (m.completedTasks || 0) + (m.dueCompletedTasks || 0);
           const statusText =
@@ -138,6 +150,8 @@ function buildTodayReportDataset(data: PdfReportData): ReportTableDataset {
           const row = [String(idx + 1), m.name, statusText, `${mDone}/${m.assignedTasks}`, targetCell];
           if (isSales) {
             row.push(String(m.callsAchieved), `₹${m.amountAchieved.toLocaleString('en-IN')}`);
+          } else if (isSocial) {
+            row.push(String(m.changesCount ?? 0));
           }
           return row;
         });
@@ -147,10 +161,16 @@ function buildTodayReportDataset(data: PdfReportData): ReportTableDataset {
       ? data.dailyTaskItems
       : data.keyTasks || [];
 
-  const taskHeaders = ['S. No.', 'Team Member', 'Task', 'Status', 'Achievement', 'Remark'];
+  const taskHeaders = isSocial
+    ? ['S. No.', 'Team Member', 'Task', 'Status', 'Achievement', 'Changes', 'Remark']
+    : ['S. No.', 'Team Member', 'Task', 'Status', 'Achievement', 'Remark'];
   const taskRows: string[][] =
     detailItems.length === 0
-      ? [['—', '—', 'No tasks scheduled for today', '—', '—', '—']]
+      ? [
+          isSocial
+            ? ['—', '—', 'No tasks scheduled for today', '—', '—', '—', '—']
+            : ['—', '—', 'No tasks scheduled for today', '—', '—', '—'],
+        ]
       : detailItems.map((item, idx) => {
           const taskLabel =
             item.taskType &&
@@ -177,7 +197,9 @@ function buildTodayReportDataset(data: PdfReportData): ReportTableDataset {
             item.remark && item.remark.trim() && item.remark.trim() !== '-'
               ? item.remark.trim()
               : 'No remark';
-          return [String(idx + 1), item.assignees, taskLabel, statusLabel, achievementCell, remarkCell];
+          return isSocial
+            ? [String(idx + 1), item.assignees, taskLabel, statusLabel, achievementCell, String(item.changesCount ?? 0), remarkCell]
+            : [String(idx + 1), item.assignees, taskLabel, statusLabel, achievementCell, remarkCell];
         });
 
   const pendingRows: string[][] = [];

@@ -321,6 +321,10 @@ export async function POST(request: Request) {
           : '';
 
         const descTag = assignment.description ? `DESC:${assignment.description.replace(/\|/g, '-')} | ` : '';
+        const cleanRawDocLink = typeof assignment.rawDocumentLink === 'string'
+          ? assignment.rawDocumentLink.trim().replace(/\|/g, '')
+          : '';
+        const rawDocTag = cleanRawDocLink ? `RAW_DOC_LINK:${cleanRawDocLink} | ` : '';
         const readableDesc = assignment.description 
           ? assignment.description 
           : `Complete ${assignment.target} task(s) for ${assignment.moduleName}.`;
@@ -329,7 +333,7 @@ export async function POST(request: Request) {
           prisma.task.create({
             data: {
               title: finalTitle,
-              description: `${forTag}${brandTag}${typeTag}${nameTag}${assignByTag}${startTag}${timelineTag}${weekDaysTag}${monthDayTag}${recurrenceMetaTags}${taskGroupTag}${checklistTag}${descTag}TARGET:${assignment.target} | ${shortTag}${longTag}${postTag}${carouselTag}${thumbnailTag}${bannerTag}MODULE:${effectiveModuleId} | CHANNEL:${assignment.channelId || 'NONE'} | ${readableDesc}`,
+              description: `${forTag}${brandTag}${typeTag}${nameTag}${assignByTag}${startTag}${timelineTag}${weekDaysTag}${monthDayTag}${recurrenceMetaTags}${taskGroupTag}${checklistTag}${descTag}${rawDocTag}TARGET:${assignment.target} | ${shortTag}${longTag}${postTag}${carouselTag}${thumbnailTag}${bannerTag}MODULE:${effectiveModuleId} | CHANNEL:${assignment.channelId || 'NONE'} | ${readableDesc}`,
               priority: 'HIGH',
               status: 'ASSIGNED',
               frequency: timelineType,

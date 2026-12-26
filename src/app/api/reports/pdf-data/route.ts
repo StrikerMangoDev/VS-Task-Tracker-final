@@ -85,6 +85,7 @@ interface ParsedTaskMeta {
   bannerAchieved: number;
   thumbnailTarget: number;
   thumbnailAchieved: number;
+  changesCount: number;
   remark: string;
 }
 
@@ -195,6 +196,7 @@ function parseTaskMeta(task: {
     bannerAchieved,
     thumbnailTarget,
     thumbnailAchieved,
+    changesCount: numTag(desc, 'CHANGES'),
     remark: (task.completionRemark || (remarkMatch ? remarkMatch[1].trim() : '')).trim(),
   };
 }
@@ -547,6 +549,7 @@ export async function GET(request: Request) {
     let totalCallsTarget = 0;
     let totalSalesAmount = 0;
     let totalSalesTarget = 0;
+    let totalChanges = 0;
 
     const moduleMap = new Map<string, { name: string; target: number; achieved: number; inProgress: number; pending: number }>();
     modules.forEach((mod) => moduleMap.set(mod.id, { name: mod.name, target: 0, achieved: 0, inProgress: 0, pending: 0 }));
@@ -565,6 +568,7 @@ export async function GET(request: Request) {
         callsAchieved: number;
         amountTarget: number;
         amountAchieved: number;
+        changesCount: number;
       }
     >();
     members.forEach((m) =>
@@ -580,6 +584,7 @@ export async function GET(request: Request) {
         callsAchieved: 0,
         amountTarget: 0,
         amountAchieved: 0,
+        changesCount: 0,
       })
     );
 
@@ -621,6 +626,9 @@ export async function GET(request: Request) {
       totalCallsTarget += meta.callsTarget;
       totalSalesAmount += meta.amountAchieved;
       totalSalesTarget += meta.amountTarget;
+      if (reportMode === 'SOCIAL_MEDIA') {
+        totalChanges += meta.changesCount;
+      }
 
       const ms = task.assignedToId ? memberStats.get(task.assignedToId) : undefined;
       if (ms) {
@@ -639,6 +647,9 @@ export async function GET(request: Request) {
         ms.callsAchieved += meta.callsAchieved;
         ms.amountTarget += meta.amountTarget;
         ms.amountAchieved += meta.amountAchieved;
+        if (reportMode === 'SOCIAL_MEDIA') {
+          ms.changesCount += meta.changesCount;
+        }
       }
 
       const modEntry = moduleMap.get(meta.moduleId) || moduleMap.values().next().value;
@@ -695,6 +706,7 @@ export async function GET(request: Request) {
         callsAchieved: st.callsAchieved,
         amountTarget: st.amountTarget,
         amountAchieved: st.amountAchieved,
+        ...(reportMode === 'SOCIAL_MEDIA' ? { changesCount: st.changesCount } : {}),
         workSeconds: att.workSeconds,
         scorePct,
       };
@@ -813,6 +825,19 @@ export async function GET(request: Request) {
         teamTotal: `${grandA} / ${grandT}`,
         isTotal: true,
       });
+
+      const changesByMember = new Map<string, number>();
+      matrixCols.forEach((c) => changesByMember.set(c.id, 0));
+      for (const { task, meta } of matchedTasks) {
+        if (task.assignedToId && changesByMember.has(task.assignedToId)) {
+          changesByMember.set(task.assignedToId, (changesByMember.get(task.assignedToId) || 0) + meta.changesCount);
+        }
+      }
+      matrixRows.push({
+        label: 'Changes',
+        values: matrixCols.map((c) => String(changesByMember.get(c.id) || 0)),
+        teamTotal: String(totalChanges),
+      });
     } else {
       // Sales or Standard Task-Type aggregation
       const byType = new Map<string, { totalA: number; totalT: number; taskCount: number; perMember: Map<string, { a: number; t: number }> }>();
@@ -925,6 +950,7 @@ export async function GET(request: Request) {
         assignees: assigneeNames,
         status: statusInfo.label,
         countLabel,
+        ...(reportMode === 'SOCIAL_MEDIA' ? { changesCount: meta.changesCount } : {}),
         checklistLines,
         remark: meta.remark || '-',
       });
@@ -949,6 +975,7 @@ export async function GET(request: Request) {
         assignees: task.assignedTo?.name || 'Member',
         status: statusInfo.label,
         countLabel,
+        ...(reportMode === 'SOCIAL_MEDIA' ? { changesCount: meta.changesCount } : {}),
         checklistLines: [],
         remark: meta.remark || '-',
       };
@@ -998,6 +1025,7 @@ export async function GET(request: Request) {
         totalCallsTarget,
         totalSalesAmount,
         totalSalesTarget,
+        ...(reportMode === 'SOCIAL_MEDIA' ? { totalChanges } : {}),
       },
       memberRows,
       moduleRows,
