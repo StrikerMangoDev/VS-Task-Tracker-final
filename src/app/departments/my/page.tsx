@@ -5,6 +5,7 @@ import TeamReportDashboard from './TeamReportDashboard';
 import { syncDailyTasksForToday } from '@/lib/daily-tasks';
 import { ensureSalesTodayReportTasksForToday } from '@/lib/sales-today-report';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
+import { ensureSocialMediaSubDepartments, sortSocialSubDepartments } from '@/lib/departments/social-media';
 import { resolveDepartmentTaskTypeMap } from '@/lib/task-types';
 
 export const dynamic = 'force-dynamic';
@@ -18,6 +19,7 @@ export default async function TeamReportsPage() {
   const user = payload ? await getCachedUser(payload.userId) : null;
   if (!user) return null;
 
+  await ensureSocialMediaSubDepartments();
   // Auto-sync daily tasks so they are fresh & assigned for today
   await syncDailyTasksForToday();
   await ensureSalesTodayReportTasksForToday().catch((err) =>
@@ -25,10 +27,25 @@ export default async function TeamReportsPage() {
   );
 
   const departmentId = user.departmentId;
-  const isTeamMember = user.role?.name === 'TEAM_MEMBER';
+  const userRoleName = (user.role?.name || '').toUpperCase();
+  const isTeamMember = userRoleName === 'TEAM_MEMBER';
+  const isAllSubDeptRole = [
+    'ADMIN',
+    'SUPER_ADMIN',
+    'SUPERADMIN',
+    'CEO',
+    'DATA_ANALYST',
+    'SUPER_MANAGER',
+    'DEPARTMENT_MANAGER',
+    'MANAGER',
+  ].includes(userRoleName);
 
   // Identify root department (e.g. Social Media for Editing / Graphics)
   const rootDeptId = user.department?.parentId || user.departmentId;
+  const lockedSubDept =
+    !isAllSubDeptRole && user.department?.parentId && user.department
+      ? { id: user.department.id, name: user.department.name }
+      : null;
 
   // Find all department IDs in the family (the parent and all its subdepartments)
   const deptFamily = rootDeptId
@@ -46,17 +63,25 @@ export default async function TeamReportsPage() {
       )
     : [];
 
-  const isSuperManager = user.role?.name === 'SUPER_MANAGER';
+  const isSuperManager = userRoleName === 'SUPER_MANAGER';
   const expandedScope = isSuperManager ? await resolveExpandedUserDepartmentIds(user.id) : null;
 
-  const allDeptIds = (isSuperManager && expandedScope && expandedScope.allDepartmentIds.length > 0)
-    ? expandedScope.allDepartmentIds
-    : (deptFamily.length > 0 
-        ? deptFamily.map(d => d.id) 
-        : (departmentId ? [departmentId] : []));
+  const allDeptIds = lockedSubDept
+    ? [lockedSubDept.id]
+    : (isSuperManager && expandedScope && expandedScope.allDepartmentIds.length > 0)
+      ? expandedScope.allDepartmentIds
+      : (deptFamily.length > 0 
+          ? deptFamily.map(d => d.id) 
+          : (departmentId ? [departmentId] : []));
 
   const rootDept = deptFamily.find(d => !d.parentId) || user.department;
   const departmentName = rootDept?.name || user.department?.name || 'Department';
+  const visibleSubDepartments = lockedSubDept
+    ? []
+    : sortSocialSubDepartments(deptFamily.filter((d) => Boolean(d.parentId))).map((d) => ({
+        id: d.id,
+        name: d.name,
+      }));
 
   // Parallelize all queries for this department family
   const [teamMembers, deptAssignableMembers, rawModules, teamReports, tasks] = await withDbRetry(() =>
@@ -204,6 +229,8 @@ export default async function TeamReportsPage() {
       teamMembers={allTeamMembers}
       assignableMembers={assignableMembers}
       departmentName={departmentName} 
+      subDepartments={visibleSubDepartments}
+      lockedSubDepartment={lockedSubDept}
       departmentTaskTypes={deptTaskTypeConfig?.taskTypes}
       isDepartmentTaskTypesCustomized={deptTaskTypeConfig?.isCustomized}
       currentUserRole={user.role?.name || ''}

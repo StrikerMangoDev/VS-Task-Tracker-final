@@ -6,6 +6,7 @@ import { syncDailyTasksForToday } from '@/lib/daily-tasks';
 import { ensureSalesTodayReportTasksForToday } from '@/lib/sales-today-report';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 import { ensureHrDepartment } from '@/lib/departments/hr';
+import { ensureSocialMediaSubDepartments, sortSocialSubDepartments } from '@/lib/departments/social-media';
 import { resolveDepartmentTaskTypeMap } from '@/lib/task-types';
 import DepartmentTasksClient from './DepartmentTasksClient';
 
@@ -26,6 +27,7 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
   const payload = token ? verifyToken(token) : null;
 
   await ensureHrDepartment();
+  await ensureSocialMediaSubDepartments();
   await syncDailyTasksForToday();
   await ensureSalesTodayReportTasksForToday().catch((err) =>
     console.error('Failed to ensure Sales Today Report tasks:', err)
@@ -58,7 +60,7 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
           avatarUrl: true,
           departmentId: true,
           role: { select: { id: true, name: true } },
-          department: { select: { id: true, name: true } },
+          department: { select: { id: true, name: true, parentId: true } },
           managedDepartments: { select: { departmentId: true } }
         }
       }),
@@ -72,7 +74,16 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
       }),
       prisma.task.findMany({
         include: { 
-          assignedTo: { select: { id: true, name: true, avatarUrl: true, email: true } },
+          assignedTo: {
+            select: {
+              id: true,
+              name: true,
+              avatarUrl: true,
+              email: true,
+              departmentId: true,
+              department: { select: { id: true, name: true, parentId: true } },
+            },
+          },
           createdBy: { select: { id: true, name: true } }
         },
         orderBy: { createdAt: 'desc' },
@@ -132,6 +143,7 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
     departmentsData.push({
       id: dept.id,
       name: dept.name,
+      subDepartments: sortSocialSubDepartments(dept.subDepartments || []),
       tasks: deptTasks,
       modules: deptModules,
       teamMembers: deptMembers,
@@ -140,6 +152,10 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
       isTaskTypesCustomized: Boolean(taskTypeMap[dept.id]?.isCustomized),
     });
   }
+
+  const currentUserSubDept = currentUser?.department?.parentId && currentUser.department
+    ? { id: currentUser.department.id, name: currentUser.department.name }
+    : null;
 
   return (
     <Suspense fallback={<div className="p-8 text-center text-gray-500">Loading department tasks...</div>}>
@@ -151,7 +167,9 @@ export default async function AdminDepartmentsTasksPage(props: PageProps) {
           name: currentUser?.name || 'System Admin',
           role: currentUser?.role?.name || 'ADMIN',
           departmentId: currentUser?.departmentId || '',
-          departmentName: currentUser?.department?.name || ''
+          departmentName: currentUser?.department?.name || '',
+          subDepartmentId: currentUserSubDept?.id || null,
+          subDepartmentName: currentUserSubDept?.name || null,
         }} 
       />
     </Suspense>

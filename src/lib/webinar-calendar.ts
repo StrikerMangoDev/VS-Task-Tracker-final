@@ -354,8 +354,6 @@ export function isEventTypeAllowedForSections(
  * - Other users inherit highest level (EDIT > VIEW > NONE) and union of granted sections.
  */
 export async function resolveUserWebinarPermission(userId: string): Promise<WebinarUserPermission> {
-  await ensureWebinarCalendarTables();
-
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
@@ -389,6 +387,7 @@ export async function resolveUserWebinarPermission(userId: string): Promise<Webi
     };
   }
   if (isWebinarGlobalAdmin(user.role?.name)) {
+    await ensureWebinarCalendarTables().catch(() => {});
     return {
       accessLevel: 'EDIT',
       allowedScope: 'BOTH',
@@ -397,6 +396,8 @@ export async function resolveUserWebinarPermission(userId: string): Promise<Webi
       canTickAutomation: true,
     };
   }
+
+  await ensureWebinarCalendarTables();
 
   const deptNames = [
     user.department?.name,

@@ -293,9 +293,22 @@ export async function POST(request: Request) {
         );
         const isCrossDeptAssignment = Boolean(assigneeDeptId && moduleDeptId && !isSameDeptFamily);
 
+        const isAssigneeInSubDept = Boolean(
+          assigneeDeptId &&
+          assigneeParentDeptId &&
+          (!moduleDeptId || isSameDeptFamily)
+        );
+        const rawSubDeptId = (assignment as { subDepartmentId?: unknown }).subDepartmentId;
+        const explicitSubDeptId =
+          typeof rawSubDeptId === 'string' && rawSubDeptId && rawSubDeptId !== 'all'
+            ? rawSubDeptId
+            : undefined;
+
         let targetDeptId = isCrossDeptAssignment
           ? assigneeDeptId
-          : (moduleDeptId || departmentId || session.departmentId);
+          : isAssigneeInSubDept
+            ? assigneeDeptId
+            : (explicitSubDeptId || moduleDeptId || departmentId || session.departmentId);
         if (!targetDeptId && assigneeDeptId) {
           targetDeptId = assigneeDeptId;
         }

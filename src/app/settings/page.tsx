@@ -3,6 +3,7 @@ import { verifyToken } from '@/lib/auth/jwt';
 import { prisma } from '@/lib/db/prisma';
 import { resolveExpandedUserDepartmentIds } from '@/lib/departments/user-departments';
 import { ensureHrDepartment } from '@/lib/departments/hr';
+import { ensureSocialMediaSubDepartments } from '@/lib/departments/social-media';
 import { listDepartmentTaskTypeConfigs } from '@/lib/task-types';
 import { ensureSalesTodayReportTasksForToday } from '@/lib/sales-today-report';
 import { listUserAttendanceSettingsMap } from '@/lib/user-attendance-settings';
@@ -33,6 +34,7 @@ export default async function SettingsPage() {
   }
 
   await ensureHrDepartment();
+  await ensureSocialMediaSubDepartments();
   await ensureSalesTodayReportTasksForToday().catch(() => {});
 
   let departments = await prisma.department.findMany({

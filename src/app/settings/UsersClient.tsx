@@ -248,7 +248,7 @@ export default function UsersClient({
     const rId = user.roleId || user.role?.id || '';
     setEditRoleId(rId);
     const userRole = roles.find(r => r.id === rId);
-    const isUserGlobalRole = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(userRole?.name || '');
+    const isUserGlobalRole = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'].includes(userRole?.name || '');
     const isUserSuperManager = userRole?.name === 'SUPER_MANAGER';
     const isUserDeptManager = userRole?.name === 'DEPARTMENT_MANAGER' || userRole?.name === 'MANAGER' || isUserSuperManager;
 
@@ -308,10 +308,31 @@ export default function UsersClient({
   });
 
   const editSelectedRole = roles.find((r: any) => r.id === editRoleId);
-  const isEditGlobalRole = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(editSelectedRole?.name || '');
+  const isEditGlobalRole = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'].includes(editSelectedRole?.name || '');
   const isEditSuperManagerRole = editSelectedRole?.name === 'SUPER_MANAGER';
   const isEditDeptManagerRole = editSelectedRole?.name === 'DEPARTMENT_MANAGER' || editSelectedRole?.name === 'MANAGER' || isEditSuperManagerRole;
   const showEditSubDept = !isEditGlobalRole && !isEditDeptManagerRole && editAvailableSubDepts.length > 0;
+  const editSocialSubDeptNames = (isEditSuperManagerRole
+    ? Array.from(
+        new Set(
+          allowedDepartments
+            .filter((d: any) => editDepartmentIds.includes(d.id) && (d.subDepartments || []).length > 0)
+            .flatMap((d: any) =>
+              [...(d.subDepartments || [])]
+                .sort((a: any, b: any) => {
+                  if (a.name?.toLowerCase().includes('edit')) return -1;
+                  if (b.name?.toLowerCase().includes('edit')) return 1;
+                  if (a.name?.toLowerCase().includes('graph')) return -1;
+                  if (b.name?.toLowerCase().includes('graph')) return 1;
+                  return a.name.localeCompare(b.name);
+                })
+                .map((s: any) => s.name)
+            )
+        )
+      )
+    : editAvailableSubDepts.map((s: any) => s.name)
+  );
+  const isEditSubDeptAllForRole = (isEditGlobalRole || isEditDeptManagerRole) && editSocialSubDeptNames.length > 0;
 
   const toggleEditDepartmentId = (deptId: string) => {
     setEditDepartmentIds((prev) =>
@@ -461,10 +482,31 @@ export default function UsersClient({
   );
 
   const selectedRole = roles.find((r: any) => r.id === roleId);
-  const isGlobalRole = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(selectedRole?.name || '');
+  const isGlobalRole = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'].includes(selectedRole?.name || '');
   const isSuperManagerRole = selectedRole?.name === 'SUPER_MANAGER';
   const isDeptManagerRole = selectedRole?.name === 'DEPARTMENT_MANAGER' || selectedRole?.name === 'MANAGER' || isSuperManagerRole;
   const showSubDept = !isGlobalRole && !isDeptManagerRole && availableSubDepts.length > 0;
+  const socialSubDeptNames = (isSuperManagerRole
+    ? Array.from(
+        new Set(
+          allowedDepartments
+            .filter((d: any) => departmentIds.includes(d.id) && (d.subDepartments || []).length > 0)
+            .flatMap((d: any) =>
+              [...(d.subDepartments || [])]
+                .sort((a: any, b: any) => {
+                  if (a.name?.toLowerCase().includes('edit')) return -1;
+                  if (b.name?.toLowerCase().includes('edit')) return 1;
+                  if (a.name?.toLowerCase().includes('graph')) return -1;
+                  if (b.name?.toLowerCase().includes('graph')) return 1;
+                  return a.name.localeCompare(b.name);
+                })
+                .map((s: any) => s.name)
+            )
+        )
+      )
+    : availableSubDepts.map((s: any) => s.name)
+  );
+  const isSubDeptAllForRole = (isGlobalRole || isDeptManagerRole) && socialSubDeptNames.length > 0;
   
   const isDeptValid = isGlobalRole || (isSuperManagerRole ? departmentIds.length > 0 : Boolean(departmentId && departmentId !== 'unassigned' && departmentId !== 'all'));
   const isSubDeptValid = isGlobalRole || isDeptManagerRole || availableSubDepts.length === 0 || Boolean(subDepartmentId && subDepartmentId !== 'unassigned');
@@ -860,7 +902,7 @@ export default function UsersClient({
                   onValueChange={(val) => {
                     setRoleId(val || '');
                     const newRole = roles.find(r => r.id === val);
-                    const isNewGlobal = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(newRole?.name || '');
+                    const isNewGlobal = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'].includes(newRole?.name || '');
                     if (newRole?.name === 'SUPER_MANAGER') {
                       setSubDepartmentId('unassigned');
                       if (departmentId && departmentId !== 'unassigned' && departmentId !== 'all' && departmentIds.length === 0) {
@@ -997,6 +1039,20 @@ export default function UsersClient({
                     ))}
                   </SelectContent>
                 </Select>
+              </div>
+            )}
+
+            {isSubDeptAllForRole && (
+              <div className="space-y-1.5 rounded-lg border border-amber-300/70 bg-amber-50/70 px-3 py-2.5">
+                <label className="text-xs font-semibold text-amber-900 flex items-center gap-1.5">
+                  <Building2 className="h-3.5 w-3.5 text-orange-600" /> Sub Department
+                </label>
+                <div className="text-sm font-bold text-[#2A2B2E]">
+                  All ({socialSubDeptNames.join(' & ')})
+                </div>
+                <p className="text-[11px] text-amber-800/80">
+                  Is role ko all sub-departments ka access milega (Dashboard &amp; Team Performance me sab show honge).
+                </p>
               </div>
             )}
 
@@ -1215,7 +1271,7 @@ export default function UsersClient({
                   onValueChange={(val) => {
                     setEditRoleId(val || '');
                     const newRole = roles.find(r => r.id === val);
-                    const isNewGlobal = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(newRole?.name || '');
+                    const isNewGlobal = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'].includes(newRole?.name || '');
                     if (newRole?.name === 'SUPER_MANAGER') {
                       setEditSubDepartmentId('unassigned');
                       if (editDepartmentId && editDepartmentId !== 'unassigned' && editDepartmentId !== 'all' && editDepartmentIds.length === 0) {
@@ -1352,6 +1408,20 @@ export default function UsersClient({
                     ))}
                   </SelectContent>
                 </Select>
+              </div>
+            )}
+
+            {isEditSubDeptAllForRole && (
+              <div className="space-y-1.5 rounded-lg border border-amber-300/70 bg-amber-50/70 px-3 py-2.5">
+                <label className="text-xs font-semibold text-amber-900 flex items-center gap-1.5">
+                  <Building2 className="h-3.5 w-3.5 text-orange-600" /> Sub Department
+                </label>
+                <div className="text-sm font-bold text-[#2A2B2E]">
+                  All ({editSocialSubDeptNames.join(' & ')})
+                </div>
+                <p className="text-[11px] text-amber-800/80">
+                  Is role ko all sub-departments ka access milega (Dashboard &amp; Team Performance me sab show honge).
+                </p>
               </div>
             )}
 

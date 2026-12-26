@@ -6,6 +6,7 @@ import { sumNonWorkingBreakSeconds, getIstDateString, type BreakLikeEntry } from
 import { syncAutoCheckouts } from '@/lib/attendance-auto-checkout';
 import { isPermanentSalesTodayReportTask } from '@/lib/sales-today-report-helpers';
 import { hasDataAnalystAccess } from '@/lib/auth/data-analyst';
+import { ensureSocialMediaSubDepartments } from '@/lib/departments/social-media';
 import type {
   PdfCategoryCard,
   PdfKeyTaskRow,
@@ -360,7 +361,27 @@ export async function GET(request: Request) {
       );
     }
 
-    const effectiveDeptId = requestedDeptId || currentUser.departmentId || '';
+    await ensureSocialMediaSubDepartments();
+
+    const isFullDeptRole = [
+      'ADMIN',
+      'SUPER_ADMIN',
+      'SUPERADMIN',
+      'CEO',
+      'DATA_ANALYST',
+      'DEPARTMENT_MANAGER',
+      'MANAGER',
+      'SUPER_MANAGER',
+    ].includes(currentUser.role?.name || '');
+
+    const userDeptHasParent = Boolean(
+      (currentUser.department as { parentId?: string | null } | null)?.parentId
+    );
+    const isLockedSubDeptUser = !isFullDeptRole && userDeptHasParent && Boolean(currentUser.departmentId);
+    const effectiveDeptId = isLockedSubDeptUser
+      ? (currentUser.departmentId || '')
+      : (requestedDeptId || currentUser.departmentId || '');
+
     const rootDeptObj = effectiveDeptId
       ? await withDbRetry(() =>
           prisma.department.findUnique({
@@ -370,6 +391,7 @@ export async function GET(request: Request) {
         )
       : null;
 
+    const isSubDeptScoped = Boolean(rootDeptObj?.parentId);
     const rootDeptId = rootDeptObj?.parentId || rootDeptObj?.id || currentUser.departmentId || '';
     const familyDepts = rootDeptId
       ? await withDbRetry(() =>
@@ -380,9 +402,18 @@ export async function GET(request: Request) {
         )
       : [];
 
-    const allDeptIds = familyDepts.length > 0 ? familyDepts.map((d) => d.id) : effectiveDeptId ? [effectiveDeptId] : [];
+    const allDeptIds = isSubDeptScoped && rootDeptObj
+      ? [rootDeptObj.id]
+      : familyDepts.length > 0
+        ? familyDepts.map((d) => d.id)
+        : effectiveDeptId
+          ? [effectiveDeptId]
+          : [];
     const rootDept = familyDepts.find((d) => !d.parentId) || rootDeptObj || currentUser.department;
-    const departmentName = rootDept?.name || 'Department';
+    const departmentName =
+      isSubDeptScoped && rootDeptObj?.name && rootDept?.name && rootDeptObj.id !== rootDept.id
+        ? `${rootDept.name} (${rootDeptObj.name})`
+        : (rootDept?.name || 'Department');
 
     const [members, modules, holidays] = await withDbRetry(() =>
       Promise.all([

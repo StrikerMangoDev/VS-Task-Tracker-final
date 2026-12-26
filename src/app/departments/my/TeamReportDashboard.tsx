@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '@/components/ui/dialog';
 import { KpiCard } from '@/components/dashboard/KpiCard';
+import DepartmentFilterBar from '@/components/dashboard/DepartmentFilterBar';
 import { format, startOfMonth, endOfMonth, addDays, subDays } from 'date-fns';
 import { Eye, Pencil, Calendar, LayoutDashboard, FileText, CheckCircle2, AlertCircle, PlusCircle, Target, Users, Play, CheckCircle, Pause, Trash2, Clock, Filter, History, ChevronDown, Check, Search, X, AlertTriangle, ClipboardList, Download, RotateCcw, Copy, Lock, Pin, ExternalLink } from 'lucide-react';
 
@@ -1459,6 +1460,10 @@ export default function TeamReportDashboard({
   modules,
   teamMembers,
   departmentName,
+  subDepartments = [],
+  lockedSubDepartment = null,
+  selectedSubDeptIdProp,
+  onSubDeptChange,
   departmentTaskTypes,
   isDepartmentTaskTypesCustomized = false,
   currentUserRole,
@@ -1590,6 +1595,44 @@ export default function TeamReportDashboard({
   const isSEODepartment = (departmentName || '')?.toLowerCase().includes('seo');
   const isEcommerceDepartment = (departmentName || '')?.toLowerCase().includes('commerce') || (departmentName || '')?.toLowerCase().includes('e-com');
   const isStandardTaskDepartment = !isSocialMediaDepartment && !isSalesDepartment;
+
+  const activeSubDeptsList: Array<{ id: string; name: string }> = Array.isArray(subDepartments) ? subDepartments : [];
+  const hasSubDepartments = activeSubDeptsList.length > 0 && isSocialMediaDepartment;
+  const activeSubDeptIdSet = new Set(activeSubDeptsList.map((s) => s.id));
+  const [internalSubDeptId, setInternalSubDeptId] = useState<string>('all');
+  const effectiveSubDeptId = lockedSubDepartment?.id
+    ? lockedSubDepartment.id
+    : (selectedSubDeptIdProp ?? internalSubDeptId);
+  const setEffectiveSubDeptId = (nextId: string) => {
+    if (lockedSubDepartment?.id) return;
+    if (onSubDeptChange) {
+      onSubDeptChange(nextId);
+    }
+    setInternalSubDeptId(nextId);
+  };
+  const activeSubDeptObj = activeSubDeptsList.find((s) => s.id === effectiveSubDeptId) || lockedSubDepartment || null;
+
+  const isMemberInSubDept = (u: any) => {
+    if (!hasSubDepartments || !effectiveSubDeptId || effectiveSubDeptId === 'all') return true;
+    const uDeptId = u?.departmentId || u?.department?.id;
+    return uDeptId === effectiveSubDeptId;
+  };
+
+  const isTaskInSubDept = (t: any) => {
+    if (!hasSubDepartments || !effectiveSubDeptId || effectiveSubDeptId === 'all') return true;
+    const tDeptId = t?.departmentId;
+    const assigneeDeptId = t?.assignedTo?.departmentId || t?.assignedTo?.department?.id;
+    if (assigneeDeptId && activeSubDeptIdSet.has(assigneeDeptId)) {
+      return assigneeDeptId === effectiveSubDeptId;
+    }
+    if (tDeptId && activeSubDeptIdSet.has(tDeptId)) {
+      return tDeptId === effectiveSubDeptId;
+    }
+    return tDeptId === effectiveSubDeptId || assigneeDeptId === effectiveSubDeptId;
+  };
+
+  const scopedTasks = localTasks.filter(isTaskInSubDept);
+  const scopedTeamMembers = (teamMembers || []).filter(isMemberInSubDept);
 
   const [internalDepartmentView, setInternalDepartmentView] = useState<'dashboard' | 'team_performance'>('dashboard');
   const departmentView: 'dashboard' | 'team_performance' = departmentViewProp ?? internalDepartmentView;
@@ -1740,7 +1783,9 @@ export default function TeamReportDashboard({
     setIsDownloadingReport(true);
     try {
       const { from, to } = getSelectedReportRange();
-      const deptId = modules?.[0]?.departmentId || '';
+      const deptId = (hasSubDepartments && effectiveSubDeptId && effectiveSubDeptId !== 'all')
+        ? effectiveSubDeptId
+        : (modules?.[0]?.departmentId || '');
       const params = new URLSearchParams({
         period: reportPeriodType,
         from,
@@ -1769,7 +1814,9 @@ export default function TeamReportDashboard({
     setTodayReportCopied(false);
     try {
       const todayIst = getIstDateString();
-      const deptId = modules?.[0]?.departmentId || '';
+      const deptId = (hasSubDepartments && effectiveSubDeptId && effectiveSubDeptId !== 'all')
+        ? effectiveSubDeptId
+        : (modules?.[0]?.departmentId || '');
       const params = new URLSearchParams({
         period: 'custom',
         from: todayIst,
@@ -1820,11 +1867,17 @@ export default function TeamReportDashboard({
   };
 
   useEffect(() => {
-    if (!selectedPerfUserId && teamMembers && teamMembers.length > 0) {
-      const self = teamMembers.find((m: any) => m.id === currentUserId);
-      setSelectedPerfUserId(self ? self.id : teamMembers[0].id);
+    setSelectedMemberId('all');
+  }, [effectiveSubDeptId]);
+
+  useEffect(() => {
+    if (hasSubDepartments && selectedPerfUserId && !scopedTeamMembers.some((m: any) => m.id === selectedPerfUserId)) {
+      setSelectedPerfUserId(scopedTeamMembers[0]?.id || '');
+    } else if (!selectedPerfUserId && scopedTeamMembers.length > 0) {
+      const self = scopedTeamMembers.find((m: any) => m.id === currentUserId);
+      setSelectedPerfUserId(self ? self.id : scopedTeamMembers[0].id);
     }
-  }, [teamMembers, currentUserId, selectedPerfUserId]);
+  }, [teamMembers, currentUserId, selectedPerfUserId, effectiveSubDeptId, hasSubDepartments]);
 
   const calendarGridDays = React.useMemo(() => {
     const year = perfMonthDate.getFullYear();
@@ -3033,10 +3086,20 @@ export default function TeamReportDashboard({
       list.push({ ...u, name: u.name || 'Member' });
     };
 
-    (teamMembers || []).forEach(pushUnique);
-    (assignableMembers || []).forEach(pushUnique);
-    (tasks || []).forEach((t: { assignedTo?: { id: string; name?: string | null; email?: string | null; department?: { id?: string; name?: string | null } | null; role?: { name?: string | null } | null } | null }) => {
-      if (t.assignedTo) pushUnique(t.assignedTo);
+    (teamMembers || []).filter(isMemberInSubDept).forEach(pushUnique);
+    (assignableMembers || []).filter((u: any) => {
+      if (!hasSubDepartments || !effectiveSubDeptId || effectiveSubDeptId === 'all') return true;
+      if (lockedSubDepartment?.id) return isMemberInSubDept(u) || u?.id === currentUserId;
+      const uDeptId = u?.departmentId || u?.department?.id;
+      if (uDeptId && activeSubDeptIdSet.has(uDeptId)) {
+        return uDeptId === effectiveSubDeptId;
+      }
+      return true;
+    }).forEach(pushUnique);
+    (tasks || []).forEach((t: { departmentId?: string | null; assignedTo?: { id: string; name?: string | null; email?: string | null; departmentId?: string | null; department?: { id?: string; name?: string | null } | null; role?: { name?: string | null } | null } | null }) => {
+      if (t.assignedTo && (!hasSubDepartments || !effectiveSubDeptId || effectiveSubDeptId === 'all' || isMemberInSubDept(t.assignedTo))) {
+        pushUnique(t.assignedTo);
+      }
     });
 
     if (currentUserId) {
@@ -3327,6 +3390,7 @@ export default function TeamReportDashboard({
           userId: assignedIds[0],
           userIds: assignedIds,
           moduleId: targetModId,
+          subDepartmentId: (hasSubDepartments && effectiveSubDeptId && effectiveSubDeptId !== 'all') ? effectiveSubDeptId : undefined,
           moduleName: modName,
           brandName: isSEO ? forVal : (isStandard ? '' : r.brandName),
           forClient: isSEO ? forVal : '',
@@ -3971,14 +4035,14 @@ export default function TeamReportDashboard({
     return true;
   };
 
-  const filteredTasks = localTasks.filter((t: any) => isTaskInDateFilter(t));
+  const filteredTasks = scopedTasks.filter((t: any) => isTaskInDateFilter(t));
 
   const usersToRenderRaw = (() => {
     const userMap = new Map<string, any>();
-    (teamMembers || []).forEach((u: any) => { if (u?.id) userMap.set(u.id, u); });
-    (teamReports || []).forEach((r: any) => { if (r?.user?.id) userMap.set(r.user.id, r.user); });
-    (tasks || []).forEach((t: any) => { if (t?.assignedTo?.id) userMap.set(t.assignedTo.id, t.assignedTo); });
-    if (userMap.size === 0 && currentUserId) {
+    (teamMembers || []).forEach((u: any) => { if (u?.id && isMemberInSubDept(u)) userMap.set(u.id, u); });
+    (teamReports || []).forEach((r: any) => { if (r?.user?.id && isMemberInSubDept(r.user)) userMap.set(r.user.id, r.user); });
+    (tasks || []).forEach((t: any) => { if (t?.assignedTo?.id && isMemberInSubDept(t.assignedTo) && isTaskInSubDept(t)) userMap.set(t.assignedTo.id, t.assignedTo); });
+    if (userMap.size === 0 && currentUserId && (!hasSubDepartments || effectiveSubDeptId === 'all' || Boolean(lockedSubDepartment))) {
       userMap.set(currentUserId, { id: currentUserId, name: ['SYSTEM_ADMIN', 'ADMIN'].includes(currentUserRole) ? 'System Admin' : (currentUserRole === 'DATA_ANALYST' ? 'Data Analyst' : 'Self'), role: { name: currentUserRole } });
     }
     return Array.from(userMap.values());
@@ -4682,6 +4746,17 @@ export default function TeamReportDashboard({
 
   return (
     <div className="space-y-6">
+      {hasSubDepartments && !lockedSubDepartment && !onSubDeptChange && (
+        <DepartmentFilterBar
+          label="SUB-DEPARTMENTS"
+          includeAll
+          allLabel="All"
+          departments={activeSubDeptsList.map((s) => ({ id: s.id, name: s.name }))}
+          selectedId={effectiveSubDeptId}
+          onSelect={setEffectiveSubDeptId}
+        />
+      )}
+
       {/* Header */}
       <div className={cn(
         "sticky top-2 z-30 relative overflow-hidden rounded-2xl px-4 sm:px-5 py-2.5 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2.5 transition-all",
@@ -4707,6 +4782,17 @@ export default function TeamReportDashboard({
               <>
                 <span className="text-amber-400">•</span>
                 <span className={cn("font-extrabold", isSimple ? "text-[#DE5B49]" : "text-[#B45309]")}>{departmentName}</span>
+              </>
+            )}
+            {activeSubDeptObj && (
+              <>
+                <span className="text-amber-400">•</span>
+                <span className={cn(
+                  "px-2 py-0.5 rounded-full text-[10px] font-extrabold border",
+                  isSimple ? "bg-[#FFF1EC] border-[#F6C4B4] text-[#9A3412]" : "bg-amber-100/90 border-amber-300 text-amber-900"
+                )}>
+                  {activeSubDeptObj.name}
+                </span>
               </>
             )}
           </div>
@@ -5984,11 +6070,11 @@ export default function TeamReportDashboard({
                 <Select value={selectedPerfUserId} onValueChange={(val) => setSelectedPerfUserId(val || '')}>
                   <SelectTrigger className="w-[260px] bg-white/60 border-gray-300 font-bold text-gray-800 rounded-xl shadow-xs">
                     <SelectValue placeholder="Select Member">
-                      {teamMembers.find((m: any) => m.id === selectedPerfUserId)?.name || 'Select Member'}
+                      {scopedTeamMembers.find((m: any) => m.id === selectedPerfUserId)?.name || 'Select Member'}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent className="bg-white/95 backdrop-blur-xl border shadow-lg z-[100]">
-                    {teamMembers.map((m: any) => (
+                    {scopedTeamMembers.map((m: any) => (
                       <SelectItem key={m.id} value={m.id} className="font-semibold text-gray-800">
                         {m.name || m.email} {m.role?.name ? `(${m.role.name})` : ''}
                       </SelectItem>
@@ -7204,7 +7290,7 @@ export default function TeamReportDashboard({
         <div className="space-y-6 animate-in fade-in-50 duration-200">
           {/* KPIs Row */}
           {(() => {
-        const kpiTasks = localTasks.filter((t: any) => {
+        const kpiTasks = scopedTasks.filter((t: any) => {
           const isDeptTask = t.isSystem || t.title === 'Team Report' || t.title === 'Daily Meeting' || t.title?.toLowerCase().includes('meeting');
           if (isDeptTask) return false;
           if (!isTaskForModule(t, moduleFilter)) return false;
@@ -7416,7 +7502,7 @@ export default function TeamReportDashboard({
                   assignedTo?: { id?: string; name?: string | null } | null;
                   assignedToId?: string | null;
                 };
-                const filteredForChecklist = (localTasks as SummaryChecklistRow[]).filter((t) => {
+                const filteredForChecklist = (scopedTasks as SummaryChecklistRow[]).filter((t) => {
                   if (t.title?.startsWith('Daily Target:') && !isSalesDepartment) return false;
                   const isDeptTask = t.isSystem || t.title === 'Team Report' || t.title === 'Daily Meeting' || t.title?.toLowerCase().includes('meeting');
                   if (isDeptTask) return false;
@@ -7587,7 +7673,7 @@ export default function TeamReportDashboard({
                     assigneeName?: string;
                   }> = [];
 
-                  const candidateTasks = localTasks.filter((t: any) => {
+                  const candidateTasks = scopedTasks.filter((t: any) => {
                     if (t.title?.startsWith('Daily Target:') && !isSalesDepartment) return false;
                     const isDeptTask = t.isSystem || t.title === 'Team Report' || t.title === 'Daily Meeting' || t.title?.toLowerCase().includes('meeting');
                     if (isDeptTask) return false;
@@ -8056,7 +8142,7 @@ export default function TeamReportDashboard({
                     </thead>
                     <tbody>
                       {(() => {
-                        const nonCoreTasks = localTasks.filter((t: any) => {
+                        const nonCoreTasks = scopedTasks.filter((t: any) => {
                           if (!isTaskForModule(t, moduleFilter)) return false;
                           const isDeptTask = t.isSystem || t.title === 'Team Report' || t.title === 'Daily Meeting';
                           if (isDeptTask) return false;

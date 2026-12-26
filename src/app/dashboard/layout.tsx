@@ -79,9 +79,10 @@ export default async function DashboardLayout({
   }
 
   const isSuperAdminUser = ['ADMIN', 'CEO', 'SUPER_ADMIN'].includes(user.role.name) || user.name.toLowerCase().includes('admin');
-  const webinarAccess = await resolveUserWebinarAccess(user.id).catch(() => 'NONE' as const);
+  const isGlobalWebinarAdmin = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO'].includes(user.role.name.toUpperCase());
+  const webinarAccess = await resolveUserWebinarAccess(user.id).catch(() => (isGlobalWebinarAdmin ? 'EDIT' as const : 'NONE' as const));
   const [webinarUnseen, attendanceSettings] = await Promise.all([
-    webinarAccess !== 'NONE'
+    isGlobalWebinarAdmin || webinarAccess !== 'NONE'
       ? listUserUnseenWebinarIds(user.id).catch(() => ({ entityIds: [], count: 0 }))
       : Promise.resolve({ entityIds: [], count: 0 }),
     getUserAttendanceSettings(user.id).catch(() => ({
@@ -96,7 +97,7 @@ export default async function DashboardLayout({
         <Sidebar
           role={user.role.name}
           departments={departments}
-          showWebinarCalendar={webinarAccess !== 'NONE'}
+          showWebinarCalendar={isGlobalWebinarAdmin || webinarAccess !== 'NONE'}
           webinarUnseenCount={webinarUnseen.count}
         />
       </Suspense>

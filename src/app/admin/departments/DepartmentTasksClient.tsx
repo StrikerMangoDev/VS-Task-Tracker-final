@@ -5,9 +5,15 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import TeamReportDashboard from '@/app/departments/my/TeamReportDashboard';
 import DepartmentFilterBar from '@/components/dashboard/DepartmentFilterBar';
 
+interface SubDepartmentItem {
+  id: string;
+  name: string;
+}
+
 interface DepartmentDataset {
   id: string;
   name: string;
+  subDepartments?: SubDepartmentItem[];
   tasks?: unknown[];
   modules?: unknown[];
   teamMembers?: unknown[];
@@ -31,6 +37,8 @@ interface CurrentUserProp {
   role?: string;
   departmentId?: string;
   departmentName?: string;
+  subDepartmentId?: string | null;
+  subDepartmentName?: string | null;
 }
 
 export default function DepartmentTasksClient({ 
@@ -82,8 +90,11 @@ export default function DepartmentTasksClient({
     return `/admin/departments?${params.toString()}`;
   };
 
+  const [selectedSubDeptId, setSelectedSubDeptId] = useState<string>('all');
+
   const handleSelectDepartment = (deptId: string) => {
     setActiveDeptId(deptId);
+    setSelectedSubDeptId('all');
     router.replace(buildDeptUrl(deptId, departmentView), { scroll: false });
   };
 
@@ -94,6 +105,11 @@ export default function DepartmentTasksClient({
     }
   };
 
+  const activeSubDepts = activeDept?.subDepartments || [];
+  const hasSocialSubDepts =
+    Boolean(activeDept?.name?.toLowerCase().includes('social media')) &&
+    activeSubDepts.length > 0;
+
   return (
     <div className="space-y-3 max-w-[1700px] mx-auto pb-12">
       <DepartmentFilterBar
@@ -101,6 +117,17 @@ export default function DepartmentTasksClient({
         selectedId={activeDept?.id || ''}
         onSelect={handleSelectDepartment}
       />
+
+      {hasSocialSubDepts && !currentUser?.subDepartmentId && (
+        <DepartmentFilterBar
+          label="SUB-DEPARTMENTS"
+          includeAll
+          allLabel="All"
+          departments={activeSubDepts.map((s) => ({ id: s.id, name: s.name }))}
+          selectedId={selectedSubDeptId}
+          onSelect={(subId) => setSelectedSubDeptId(subId || 'all')}
+        />
+      )}
 
       <div className="w-full min-w-0">
         {activeDept ? (
@@ -112,6 +139,14 @@ export default function DepartmentTasksClient({
             teamMembers={activeDept.teamMembers || []}
             assignableMembers={allAssignableMembers.length > 0 ? allAssignableMembers : (activeDept.teamMembers || [])}
             departmentName={activeDept.name} 
+            subDepartments={hasSocialSubDepts ? activeSubDepts : []}
+            lockedSubDepartment={
+              hasSocialSubDepts && currentUser?.subDepartmentId && currentUser?.subDepartmentName
+                ? { id: currentUser.subDepartmentId, name: currentUser.subDepartmentName }
+                : null
+            }
+            selectedSubDeptIdProp={hasSocialSubDepts ? selectedSubDeptId : 'all'}
+            onSubDeptChange={hasSocialSubDepts ? (subId: string) => setSelectedSubDeptId(subId || 'all') : undefined}
             departmentTaskTypes={activeDept.taskTypes}
             isDepartmentTaskTypesCustomized={activeDept.isTaskTypesCustomized}
             currentUserRole={currentUser?.role || 'ADMIN'}

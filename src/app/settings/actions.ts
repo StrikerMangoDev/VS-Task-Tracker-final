@@ -122,7 +122,8 @@ export async function createUser(data: {
     }
 
     const isSuperManagerTarget = roleObj?.name === 'SUPER_MANAGER';
-    const isGlobalRole = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(roleObj?.name || '');
+    const isGlobalRole = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'].includes(roleObj?.name || '');
+    const isFullSubDeptRole = isGlobalRole || isSuperManagerTarget || roleObj?.name === 'DEPARTMENT_MANAGER' || roleObj?.name === 'MANAGER';
 
     const cleanDeptIds = Array.from(
       new Set(
@@ -135,13 +136,24 @@ export async function createUser(data: {
     }
 
     const isAllDeptExplicit = data.departmentId === null || data.departmentId === 'all';
-    const targetDeptId = isSuperManagerTarget
+    let targetDeptId = isSuperManagerTarget
       ? (cleanDeptIds[0] || null)
       : isGlobalRole
         ? (isAllDeptExplicit || !data.departmentId || data.departmentId === 'unassigned' ? null : data.departmentId)
         : (session.role === 'DEPARTMENT_MANAGER' && (!data.departmentId || data.departmentId === 'unassigned'))
           ? session.departmentId
           : (data.departmentId || session.departmentId || null);
+
+    // Managers, Super Managers, and Admins always receive root department (All sub-departments access)
+    if (isFullSubDeptRole && targetDeptId) {
+      const deptRow = await prisma.department.findUnique({
+        where: { id: targetDeptId },
+        select: { id: true, parentId: true },
+      });
+      if (deptRow?.parentId) {
+        targetDeptId = deptRow.parentId;
+      }
+    }
 
     if (isSuperManagerTarget && cleanDeptIds.length === 0) {
       return { success: false, error: 'Please select at least 1 department for Super Manager.' };
@@ -328,7 +340,8 @@ export async function updateUser(userId: string, data: {
     }
 
     const isSuperManagerTarget = targetRole?.name === 'SUPER_MANAGER';
-    const isGlobalTarget = ['ADMIN', 'CEO', 'DATA_ANALYST'].includes(targetRole?.name || '');
+    const isGlobalTarget = ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'DATA_ANALYST'].includes(targetRole?.name || '');
+    const isFullSubDeptTarget = isGlobalTarget || isSuperManagerTarget || targetRole?.name === 'DEPARTMENT_MANAGER' || targetRole?.name === 'MANAGER';
     const cleanDeptIds = Array.from(
       new Set(
         (Array.isArray(data.departmentIds) ? data.departmentIds : [])
@@ -344,13 +357,24 @@ export async function updateUser(userId: string, data: {
     }
 
     const isAllDeptExplicit = data.departmentId === null || data.departmentId === 'all';
-    const targetDeptId = isSuperManagerTarget
+    let targetDeptId = isSuperManagerTarget
       ? (cleanDeptIds[0] || null)
       : isGlobalTarget && isAllDeptExplicit
         ? null
         : (data.departmentId && data.departmentId !== 'unassigned' && data.departmentId !== 'all')
           ? data.departmentId
           : (existingUser.departmentId || null);
+
+    // Managers, Super Managers, and Admins always receive root department (All sub-departments access)
+    if (isFullSubDeptTarget && targetDeptId) {
+      const deptRow = await prisma.department.findUnique({
+        where: { id: targetDeptId },
+        select: { id: true, parentId: true },
+      });
+      if (deptRow?.parentId) {
+        targetDeptId = deptRow.parentId;
+      }
+    }
 
     if (!isGlobalTarget && !targetDeptId) {
       return { success: false, error: 'Department is required for this role.' };
